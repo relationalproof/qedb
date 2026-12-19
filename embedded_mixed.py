@@ -5,11 +5,14 @@ import json
 import platform
 import random
 import shutil
+import sqlite3
 import statistics
 import struct
 import subprocess
 import sys
 import tempfile
+from collections import Counter
+from contextlib import closing
 from pathlib import Path
 
 from bench import build_turso
@@ -27,6 +30,34 @@ raw = subprocess.check_output(sys.argv[1:], timeout=300, text=True)
 rss = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss
 print(raw.strip(), rss // 1024 if sys.platform == 'darwin' else rss)
 """
+
+
+def inspect_seed(folder, rows):
+    # The benchmark seed is a single transaction with no history.
+    pages = Counter()
+    with (folder / "native").open("rb") as f:
+        f.seek(8192)
+        while frame := f.read(4096):
+            if len(frame) != 4096 or frame[:4] != b"QED1":
+                raise ValueError("invalid seed frame")
+            kind, _, _, count = struct.unpack_from("<IIII", frame, 4)
+            pages[kind, count] += 1
+    leaves = {n: qty for (kind, n), qty in pages.items() if kind == 1}
+    branches = sum(qty for (kind, n), qty in pages.items() if kind == 2)
+    if (sum(n * qty for n, qty in leaves.items()) != rows or
+            pages[3, branches + sum(leaves.values())] != 1 or
+            sum(pages.values()) != 1 + branches + sum(leaves.values())):
+        raise ValueError("expected one complete native seed transaction")
+    stats = dict(leaf_occupancy=leaves, branch_pages=branches)
+    with closing(sqlite3.connect(folder / "sqlite")) as conn:
+        if conn.execute("SELECT sqlite_compileoption_used('ENABLE_DBSTAT_VTAB')").fetchone()[0]:
+            counts = conn.execute("SELECT pagetype, count(*), sum(ncell), sum(payload), sum(unused) "
+                                  "FROM dbstat WHERE name='kv' GROUP BY pagetype")
+            stats["sqlite_pages"] = [
+                dict(kind=kind, pages=n, cells=cells, payload=payload, unused=unused)
+                for kind, n, cells, payload, unused in counts
+            ]
+    return stats
 
 
 def make_trace(path, workers, rows, writes, ratio):
@@ -96,6 +127,8 @@ def main():
         seed(folder, args.rows)
         data["seed_bytes"] = {name: (folder / name).stat().st_size
                               for name in ("native", "sqlite", "turso")}
+        data["seed_layout"] = inspect_seed(folder, args.rows)
+        print("seed layout", data["seed_layout"], flush=True)
         print("seed bytes", data["seed_bytes"], flush=True)
         trace = folder / "trace"
         oracle = folder / "expected"

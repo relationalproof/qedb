@@ -132,7 +132,7 @@ def churn(tmp):
 
 
 def concurrent(tmp):
-    from embedded_mixed import MIXED, make_trace, save_oracle, seed
+    from embedded_mixed import MIXED, inspect_seed, make_trace, save_oracle, seed
     from embedded_writes import verify
 
     # Include small limits, contention, and a key that every client updates.
@@ -142,6 +142,7 @@ def concurrent(tmp):
         folder = tmp / name
         folder.mkdir()
         seed(folder, 64)
+        assert inspect_seed(folder, 64)["leaf_occupancy"] == {64: 1}
         trace = folder / "keys"
         values = make_trace(trace, threads, 64, writes, 1)
         if name == "hot":

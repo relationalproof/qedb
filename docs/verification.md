@@ -73,7 +73,7 @@ still leave its own complete group recoverable. The tests require all
 previously acknowledged groups to survive, and exclude later staged
 groups from recovery. Background publication has no end-to-end proof.
 
-The [proof test](../check_proof.py) checks twenty-one deliberately broken builds.
+The [proof test](../check_proof.py) checks twenty-two deliberately broken builds.
 Rattle must reject a split that drops an entry, an overflow check that
 ignores an earlier maximum, a merge that omits the left prefix offset and
 a recovery decision that accepts an unvalidated previous group. It must
@@ -183,6 +183,15 @@ publication, checks that the next group has no wait window or
 retained size and reopens with 30 increments in 11 publications.
 Only the test build replaces the clock inputs and timed receive.
 The arithmetic contracts do not establish wall-clock latency.
+
+The twenty-second mutant leaves no room for the commit marker
+when 31 pages remain. The `image_batch` contract proves a positive
+size of at most 128 KiB, exactly 32 frames for at least 32 pages,
+and one frame per page plus the marker otherwise. The proof covers
+the size calculation. [Execution tests](../check.py) count writes,
+check frame checksums and cut a 64-page transaction short at six
+positions. Each retry must reproduce the successful file byte for
+byte. These checks exercise the writer and recovery on Linux.
 
 [Inline recovery tests](../check.py) cut a header write at each byte of
 a short publication and simulate short writes to either slot. They check

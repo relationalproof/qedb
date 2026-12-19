@@ -49,6 +49,13 @@ one of two alternating checksummed headers and syncs again. Reopening replays
 the longest valid published prefix. Space usage grows with each write
 transaction. Use a manual or automatic checkpoint to reclaim space.
 
+For full-page transactions and checkpoint bodies the writer combines
+up to 32 consecutive 4 KiB frames per positional write. The commit
+marker follows the last page in the same write when space permits.
+A full batch of 32 pages leaves the marker for the next write. The
+header is written separately. Recovery still validates each frame
+and uses the published prefix even if a write stops partway through.
+
 See [concurrent local sessions](sessions.md) for multi-client access.
 
 ### Read-only batch snapshots

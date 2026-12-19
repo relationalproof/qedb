@@ -264,15 +264,15 @@ def producer_rounds(tmp):
     print("PASS producer rounds, single and shared receipts, WAL frames and reopen")
 
 
-def shared_groups(tmp):
+def shared_groups(tmp, mode, flags):
     for policy in ("immediate", "adaptive", "pipeline", "adaptive-pipeline", "parallel"):
-        db = tmp / f"shared-{policy}"
-        cli = [ENGINE, "--db", db, "--wal-inline", "--check"]
+        db = tmp / f"shared-{mode}-{policy}"
+        cli = [ENGINE, "--db", db, *flags, "--check"]
         subprocess.run(cli, input=CREATE+";INSERT INTO kv VALUES(0,0);", text=True, check=True)
-        subprocess.run([ROOT / "bazel-bin/embedded/group_check", db, "inline", "ok", "shared", policy],
+        subprocess.run([ROOT / "bazel-bin/embedded/group_check", db, mode, "ok", "shared", policy],
                        timeout=20, check=True)
         assert subprocess.check_output(cli, input=SCAN+";", text=True) == "0|107\n"
-    print("PASS concurrent group receipts, group limits, rejected edits, drop and shutdown")
+    print("PASS concurrent group receipts, group limits, rejected edits, drop and shutdown", mode)
 
 
 def direct_limit(tmp):
@@ -516,10 +516,10 @@ if __name__ == "__main__":
             print("PASS byte-identical writer output with compact leaves", mode)
             encoded_updates(Path(tmp), mode, flags)
             grouped_routes(Path(tmp), mode, flags)
+            shared_groups(Path(tmp), mode, flags)
         compact_recovery(Path(tmp))
         compact_transactions(Path(tmp))
         direct_limit(Path(tmp))
-        shared_groups(Path(tmp))
         producer_rounds(Path(tmp))
         group_trials(Path(tmp))
         packed_transactions(Path(tmp), "packed")

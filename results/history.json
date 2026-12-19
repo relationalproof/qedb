@@ -11,5 +11,12 @@
   ["compact-mixed-100m.json", "Compact 100M", "944785b"],
   ["compact-reads-100m.json", "Compact 100M", "944785b"],
   ["reader-contention.json", "Shared reads", "95c6207"],
-  ["publication.json", "Page updates", "dd58f89"]
+  ["publication.json", "Page updates", "dd58f89"],
+  ["directory-reads-100m.json", "Leaf directory", "f7ebf6b"],
+  ["directory-long-100m.json", "Long trace", "f7ebf6b"],
+  ["directory-reads-1m.json", "Leaf directory", "f7ebf6b"],
+  ["directory-irregular-1m.json", "Irregular keys", "f7ebf6b"],
+  ["directory-long-regular-1m.json", "Long trace", "f7ebf6b"],
+  ["directory-long-irregular-1m.json", "Long irregular trace", "f7ebf6b"],
+  ["directory-repeat-1m.json", "Repeat", "f7ebf6b"]
 ]

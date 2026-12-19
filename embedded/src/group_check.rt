@@ -94,12 +94,17 @@ fn main() {
     };
     let action = args.next().unwrap();
     let fail = action == "fail";
-    let mut writer = Writer::open(&path, format).unwrap();
+    let policy = args.next().unwrap();
+    let mut writer = if args.next().as_deref() == Some("--compact") {
+        Writer::open_compact(&path, format)
+    } else {
+        Writer::open(&path, format)
+    }
+    .unwrap();
     if action == "churn" {
-        return churn(writer, args.next().as_deref() == Some("index"));
+        return churn(writer, policy == "index");
     }
     writer.build_point_index(4096).unwrap();
-    let policy = args.next().unwrap();
     let db = if policy == "adaptive" {
         // Leave room in group two for the adaptive wait to expire.
         writer.into_adaptive(5, 250)

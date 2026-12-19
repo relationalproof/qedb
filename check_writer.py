@@ -124,11 +124,12 @@ def churn(tmp):
         expected = rows(oracle.execute(SCAN))
     for mode, flags in [("default", []), ("wal", ["--wal"]), ("delta", ["--wal-delta"])]:
         for index in ("tree", "index"):
-            db = tmp / f"churn-{mode}-{index}"
-            subprocess.run([ROOT / "bazel-bin/embedded/group_check", db, mode, "churn", index],
-                           timeout=30, check=True)
-            cmd = [ENGINE, "--db", db, *flags, "--check", "--read-only"]
-            assert subprocess.check_output(cmd, input=SCAN + ";", text=True, timeout=15) == expected
+            for option in ([], ["--compact"]):
+                db = tmp / f"churn-{mode}-{index}-{len(option)}"
+                subprocess.run([ROOT / "bazel-bin/embedded/group_check", db, mode, "churn", index, *option],
+                               timeout=30, check=True)
+                cmd = [ENGINE, "--db", db, *flags, "--check", "--read-only"]
+                assert subprocess.check_output(cmd, input=SCAN + ";", text=True, timeout=15) == expected
     print("PASS incremental publication through splits, rollback, root collapse, page reuse and reopen")
 
 

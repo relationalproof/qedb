@@ -321,7 +321,44 @@ pub(crate) struct Publication {
     free_changed: bool,
 }
 
+// The preparer can advance past a syncing group. Pin only that group's
+// changed pages, including the final state of every newly allocated ID.
+pub(crate) struct FrozenPages {
+    root: usize,
+    existing: Vec<(usize, Arc<Page>)>,
+    added: Vec<Arc<Page>>,
+    free: Option<Vec<usize>>,
+}
+
+impl FrozenPages {
+    pub fn install(self, reader: &mut Pager) {
+        reader.pages.extend(self.added);
+        reader.marked.resize(reader.pages.len(), Mark::Clean);
+        for (id, page) in self.existing {
+            reader.pages[id] = page;
+        }
+        if let Some(free) = self.free {
+            reader.free = free;
+        }
+        reader.root = self.root;
+    }
+}
+
 impl Publication {
+    pub fn freeze(self, source: &Pager, base: usize) -> FrozenPages {
+        FrozenPages {
+            root: source.root,
+            existing: self
+                .ids
+                .into_iter()
+                .filter(|&id| id < base)
+                .map(|id| (id, source.pages[id].clone()))
+                .collect(),
+            added: source.pages[base..].to_vec(),
+            free: self.free_changed.then(|| source.free.clone()),
+        }
+    }
+
     // Called under the reader write lock only after the whole group syncs.
     // The log can contain repeated ids. Always install their final version.
     pub fn install(&mut self, source: &Pager, reader: &mut Pager) {

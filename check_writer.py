@@ -8,6 +8,7 @@ import struct
 import subprocess
 import tempfile
 from contextlib import closing
+from itertools import product
 from pathlib import Path
 
 from compat import CREATE, GET, MAX, MIN, SCAN, rows
@@ -123,10 +124,10 @@ def churn(tmp):
         oracle.execute("UPDATE kv SET value=8 WHERE id=34000")
         expected = rows(oracle.execute(SCAN))
     for mode, flags in [("default", []), ("wal", ["--wal"]), ("delta", ["--wal-delta"])]:
-        for index in ("tree", "index"):
+        for action, index in product(("churn", "pipe-churn"), ("tree", "index")):
             for option in ([], ["--compact"]):
-                db = tmp / f"churn-{mode}-{index}-{len(option)}"
-                subprocess.run([ROOT / "bazel-bin/embedded/group_check", db, mode, "churn", index, *option],
+                db = tmp / f"{action}-{mode}-{index}-{len(option)}"
+                subprocess.run([ROOT / "bazel-bin/embedded/group_check", db, mode, action, index, *option],
                                timeout=30, check=True)
                 cmd = [ENGINE, "--db", db, *flags, "--check", "--read-only"]
                 assert subprocess.check_output(cmd, input=SCAN + ";", text=True, timeout=15) == expected
@@ -255,19 +256,22 @@ def concurrent(tmp):
     # Include small limits, contention, and a key that every client updates.
     threads, writes = 8, 11
     for name, limit, indexed in [("single", 1, False), ("bounded", 3, True), ("hot", 32, True),
-                                 ("adaptive", 3, False), ("eager", 64, False), ("compact", 32, False)]:
+                                 ("adaptive", 3, False), ("eager", 64, False), ("compact", 32, False),
+                                 ("pipe-hot", 1, False), ("pipe-bounded", 3, False)]:
         folder = tmp / name
         folder.mkdir()
         seed(folder, 64)
         assert inspect_seed(folder, 64)["leaf_occupancy"] == {64: 1}
         trace = folder / "keys"
         values = make_trace(trace, threads, 64, writes, 1)
-        if name == "hot":
+        if name in ("hot", "pipe-hot"):
             trace.write_bytes(struct.pack("<qq", 0, MIN) * (threads * writes))
             values = {0: threads*writes+1}
         expected = "".join(f"{i*2}|{values.get(i, -i)}\n" for i in range(64))
         db = folder / "native"
         cmd = [MIXED, db, trace, str(threads), str(limit)]
+        if name.startswith("pipe-"):
+            cmd.append("pipeline")
         if indexed:
             cmd.append("index")
         if name in ("adaptive", "eager"):

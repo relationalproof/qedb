@@ -41,6 +41,7 @@ fn main() {
     let db = Arc::new(
         match mode.as_deref() {
             None | Some("index" | "compact" | "plain") => writer.into_grouped(limit),
+            Some("pipeline") => writer.into_pipelined(limit),
             Some("adaptive") => writer.into_adaptive(limit, args.next().unwrap().parse().unwrap()),
             _ => panic!("unknown mode"),
         }

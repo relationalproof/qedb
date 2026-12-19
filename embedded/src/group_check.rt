@@ -13,7 +13,7 @@ fn rendezvous(message: &str) {
 
 // Cross two tree levels, retire every old leaf, and reuse the free list.
 // Probe the published reader after each transition, before any reopen.
-fn churn(mut writer: Writer, indexed: bool) {
+fn churn(mut writer: Writer, indexed: bool, pipeline: bool) {
     const N: i64 = 34000;
     writer
         .write(&[Edit::Insert(0, 0), Edit::Insert(N, -N)])
@@ -21,7 +21,12 @@ fn churn(mut writer: Writer, indexed: bool) {
     if indexed {
         writer.build_point_index(1 << 20).unwrap();
     }
-    let db = writer.into_grouped(8).unwrap();
+    let db = if pipeline {
+        writer.into_pipelined(8)
+    } else {
+        writer.into_grouped(8)
+    }
+    .unwrap();
     db.get_many(&[], &mut []).unwrap();
     let keys = [N, i64::MAX, 0, i64::MIN, N];
     let mut values = [Some(77); 5];
@@ -197,8 +202,8 @@ fn main() {
     if policy.starts_with("refill") {
         return refill(writer, fail, policy == "refill-adaptive");
     }
-    if action == "churn" {
-        return churn(writer, policy == "index");
+    if action == "churn" || action == "pipe-churn" {
+        return churn(writer, policy == "index", action == "pipe-churn");
     }
     writer.build_point_index(4096).unwrap();
     let db = if policy == "adaptive" {

@@ -1,0 +1,117 @@
+// The preparation thread owns the candidate tree. Only the publisher
+// can touch the file, change the reader view or complete receipts.
+use super::{CLOSED, DbResult, Published, Receiver, Request, SyncSender, Writer, mpsc, thread};
+use crate::{
+    disk::{Record, Store},
+    pager::{FrozenPages, Publication},
+};
+
+struct Group {
+    records: Vec<Record>,
+    pages: FrozenPages,
+    replies: Vec<(Request, DbResult<()>)>,
+}
+
+pub(super) fn start(
+    mut writer: Writer,
+    requests: Receiver<Request>,
+    view: Published,
+    limit: usize,
+) -> DbResult<(thread::JoinHandle<()>, thread::JoinHandle<()>)> {
+    let store = writer.log.as_mut().ok_or(CLOSED)?.stage()?;
+    // A readiness token allows one handoff. Disconnecting on sync
+    // failure prevents even a completely prepared successor from writing.
+    let (ready, permit) = mpsc::sync_channel(1);
+    let (send, groups) = mpsc::sync_channel(0);
+    let publisher = thread::Builder::new()
+        .spawn(move || publish(store, view, ready, groups))
+        .map_err(|_| "cannot start WAL publisher")?;
+    let worker =
+        thread::Builder::new().spawn(move || prepare(writer, requests, limit, permit, send));
+    match worker {
+        Ok(handle) => Ok((handle, publisher)),
+        Err(_) => {
+            let _ = publisher.join();
+            Err("cannot start group writer")
+        }
+    }
+}
+
+fn prepare(
+    mut writer: Writer,
+    requests: Receiver<Request>,
+    limit: usize,
+    permit: Receiver<()>,
+    send: SyncSender<Group>,
+) {
+    while let Ok(first) = requests.recv() {
+        let base = writer.view.rows.pager.len();
+        let mut pages = Publication::default();
+        let mut replies = Vec::new();
+        let mut next = Some(first);
+        // Execute ready work during the previous sync. If the queue
+        // empties, wait for publication, then use the remaining slots
+        // for arrivals that would otherwise need another sync.
+        for pass in 0..2 {
+            if pass == 1 {
+                if permit.recv().is_err() {
+                    return;
+                }
+                if replies.len() < limit {
+                    next = requests.try_recv().ok();
+                }
+            }
+            while let Some(req) = next.take() {
+                let result = writer.apply_batch(&req.edits, Some(&mut pages));
+                replies.push((req, result));
+                if replies.len() == limit {
+                    break;
+                }
+                next = requests.try_recv().ok();
+            }
+        }
+        let records = writer.log.as_mut().unwrap().take_batch().unwrap();
+        let pages = pages.freeze(&writer.view.rows.pager, base);
+        if send
+            .send(Group {
+                records,
+                pages,
+                replies,
+            })
+            .is_err()
+        {
+            return;
+        }
+    }
+}
+
+fn publish(mut store: Store, view: Published, ready: SyncSender<()>, groups: Receiver<Group>) {
+    while ready.send(()).is_ok() {
+        let Ok(group) = groups.recv() else { return };
+        let Group {
+            records,
+            pages,
+            replies,
+        } = group;
+        if !records.is_empty() {
+            if let Err(error) = store.publish_batch(records) {
+                *view.write().unwrap() = None;
+                for (req, _) in replies {
+                    let _ = req.reply.send(Err(error));
+                }
+                return;
+            }
+            let mut guard = view.write().unwrap();
+            let snapshot = guard.as_mut().unwrap();
+            pages.install(&mut snapshot.rows.pager);
+            for (req, result) in &replies {
+                if result.is_ok() {
+                    snapshot.refresh(&req.edits);
+                }
+            }
+        }
+        for (req, result) in replies {
+            let _ = req.reply.send(result);
+        }
+    }
+}

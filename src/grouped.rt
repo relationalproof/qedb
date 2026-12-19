@@ -1,5 +1,7 @@
 // A single worker owns the exclusive store. Readers keep using the last
 // published view while the next group is being appended and synced.
+mod pipeline;
+
 use crate::{DbResult, Edit, Rows, Snapshot, Writer, disk::Log};
 use std::sync::{
     Arc, RwLock,
@@ -29,6 +31,7 @@ pub struct GroupedWriter {
     queue: Option<SyncSender<Request>>,
     view: Published,
     worker: Option<thread::JoinHandle<()>>,
+    publisher: Option<thread::JoinHandle<()>>,
 }
 
 impl Writer {
@@ -36,7 +39,21 @@ impl Writer {
         self.into_adaptive(limit, 0)
     }
 
-    pub fn into_adaptive(mut self, limit: usize, max_wait_us: usize) -> DbResult<GroupedWriter> {
+    pub fn into_adaptive(self, limit: usize, max_wait_us: usize) -> DbResult<GroupedWriter> {
+        self.start_grouped(limit, max_wait_us, false)
+    }
+
+    // One group may be prepared while the preceding group syncs.
+    pub fn into_pipelined(self, limit: usize) -> DbResult<GroupedWriter> {
+        self.start_grouped(limit, 0, true)
+    }
+
+    fn start_grouped(
+        mut self,
+        limit: usize,
+        max_wait_us: usize,
+        pipelined: bool,
+    ) -> DbResult<GroupedWriter> {
         if max_wait_us > 1000 {
             return Err("maximum group wait exceeds 1000 microseconds");
         }
@@ -60,13 +77,20 @@ impl Writer {
         let view = Arc::new(RwLock::new(Some(snapshot)));
         let published = view.clone();
         let (queue, rx) = mpsc::sync_channel(limit);
-        let worker = thread::Builder::new()
-            .spawn(move || self.serve(rx, published, limit, max_wait_us))
-            .map_err(|_| "cannot start group writer")?;
+        let (worker, publisher) = if pipelined {
+            let (worker, publisher) = pipeline::start(self, rx, published, limit)?;
+            (worker, Some(publisher))
+        } else {
+            let worker = thread::Builder::new()
+                .spawn(move || self.serve(rx, published, limit, max_wait_us))
+                .map_err(|_| "cannot start group writer")?;
+            (worker, None)
+        };
         Ok(GroupedWriter {
             queue: Some(queue),
             view,
             worker: Some(worker),
+            publisher,
         })
     }
 
@@ -201,6 +225,9 @@ impl GroupedWriter {
     }
 
     pub fn submit(&self, edits: Vec<Edit>) -> DbResult<Receipt> {
+        if self.publisher.is_some() && self.view.read().map_err(|_| CLOSED)?.is_none() {
+            return Err(CLOSED);
+        }
         let (reply, rx) = mpsc::channel();
         self.queue
             .as_ref()
@@ -220,6 +247,9 @@ impl Drop for GroupedWriter {
         drop(self.queue.take());
         if let Some(worker) = self.worker.take() {
             let _ = worker.join();
+        }
+        if let Some(publisher) = self.publisher.take() {
+            let _ = publisher.join();
         }
     }
 }

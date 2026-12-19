@@ -360,6 +360,24 @@ pub fn advance_ticket(ticket: u64, step: u64, last: u64) -> u64
     ticket + step
 }
 
+// Two matching publications in a live burst can end a timed wait
+// early. This threshold never caps the number of ready requests.
+#[total]
+pub fn collection_target(limit: usize, older: usize, last: usize, recent: bool) -> usize
+    ensures bounded { result ≤ limit }
+    ensures learned {
+        result < limit → (recent ≡ true) × (2 ≤ result) × (result ≡ older) × (result ≡ last)
+    }
+    ensures stable {
+        recent ≡ true → 2 ≤ last → older ≡ last → last < limit → result ≡ last
+    }
+{
+    if recent && last >= 2 && older == last && last < limit {
+        return last;
+    }
+    limit
+}
+
 // Budget in microseconds. An isolated request never starts a timer.
 // Only a live burst can spend up to 1/16 of the last publication time.
 #[total]

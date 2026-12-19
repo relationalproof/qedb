@@ -74,6 +74,9 @@ def main():
         print("PASS Rattle rejects selecting the shorter inline prefix")
         reject(layout, package, "ticket - (last - step) - 1", "ticket - (last - step)", "clause-wrap")
         print("PASS Rattle rejects skipping ticket zero when the queue wraps")
+        reject(layout, package, "older == last && last < limit", "older <= last && last < limit",
+               "clause-learned")
+        print("PASS Rattle rejects learning a wait target from different group sizes")
 
 
 if __name__ == "__main__":

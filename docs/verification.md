@@ -73,7 +73,7 @@ still leave its own complete group recoverable. The tests require all
 previously acknowledged groups to survive, and exclude later staged
 groups from recovery. Background publication has no end-to-end proof.
 
-The [proof test](../check_proof.py) checks twenty deliberately broken builds.
+The [proof test](../check_proof.py) checks twenty-one deliberately broken builds.
 Rattle must reject a split that drops an entry, an overflow check that
 ignores an earlier maximum, a merge that omits the left prefix offset and
 a recovery decision that accepts an unvalidated previous group. It must
@@ -158,6 +158,13 @@ even with the maximum 64-bit bound. The queue uses one step for the
 next ticket and a full lap for slot reuse. The contract covers the
 arithmetic. Choosing a complete lap, atomic reservation and interleavings
 are checked separately by execution tests.
+
+The twenty-first mutant accepts two different group sizes as the
+threshold for stopping an adaptive wait. Rattle proves that
+`collection_target` stays within the configured limit. Any smaller
+result must be at least two and equal both supplied sizes in a recent
+burst. It must return that size when those conditions hold. Tracking
+publications and sampling the clock are outside this proof.
 
 [Inline recovery tests](../check.py) cut a header write at each byte of
 a short publication and simulate short writes to either slot. They check

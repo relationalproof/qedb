@@ -114,5 +114,9 @@
   ["stage-paired.json", "Reduced staging", "b76ae8c"],
   ["stage-prior-repeat.json", "Prior staging repeat", "7118da0"],
   ["stage-paired-repeat.json", "Reduced staging repeat", "b76ae8c"],
-  ["stage-controls.json", "Reduced staging vs SQL", "b76ae8c"]
+  ["stage-controls.json", "Reduced staging vs SQL", "b76ae8c"],
+  ["barriers.json", "Sync and allocation", "6d8f5e6"],
+  ["barriers-repeat.json", "Sync and allocation repeat", "6d8f5e6"],
+  ["barrier-controls.json", "Short headers vs SQL", "6d8f5e6"],
+  ["barrier-controls-repeat.json", "Short headers vs SQL repeat", "6d8f5e6"]
 ]

@@ -89,6 +89,7 @@ def check_barrier_dashboard():
         assert series["fsync-extend"]["bytes"] == [0, 0, 0]
         assert series["fsync-reserve"]["sync_p50"] == [25, 25, 25]
         assert series["fdatasync-append"]["rate"] == [2e9/111, 2e9/105.5, 2e9/100]
+        assert series["fsync-append"]["setup_rate"] == [2e9/115, 2e9/109.5, 2e9/104]
         for changes in (dict(repeats=6), dict(samples=[case, case]), dict(modes=[]),
                         dict(samples=[dict(width=1, results={})]), dict(rounds=3)):
             try:

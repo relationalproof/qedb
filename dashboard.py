@@ -152,6 +152,7 @@ def barrier_studies(data, path, label, revision):
                 validate(run, width, rounds, mode)
             series[mode] = dict(
                 rate=summary([r["ns"] for r in runs], repeats, ops * 1e9),
+                setup_rate=summary([r["ns"] + r["setup_ns"] for r in runs], repeats, ops * 1e9),
                 sync_p50=summary([statistics.median_low(r["sync_ns"]) for r in runs], repeats),
                 setup=summary([r["setup_ns"] for r in runs], repeats),
                 bytes=summary([r["growth"] for r in runs], repeats, allow_zero=True))

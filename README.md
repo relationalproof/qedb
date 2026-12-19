@@ -113,6 +113,14 @@ file in a browser to compare throughput, write latency and group sizes
 across runs. The [benchmark index](results/README.md) includes the
 commands for adding local measurements.
 
+The [adaptive WAL study](results/burst.md) found that ending waits
+at a repeated group size cut collection time by **22–68%** at 8–64
+clients. With 95% reads, eight clients gained 8.0% in throughput over
+the previous adaptive writer. At 32 and 64 clients throughput fell
+2.0% and 2.4%. In paired write-only trials median p99 increased
+at all four client counts. Adaptive mode is opt-in. The immediate
+writer remains the default.
+
 The [caller handoff study](results/handoff.md) measured **1.87–2.51×**
 the previous single-client throughput on tmpfs. On Btrfs with one
 client, QI06 fell from 179 to 175 writes/s. With 256 clients QI06

@@ -32,6 +32,12 @@ Commit the samples, manifest and refreshed dashboard together.
 
 ## Studies
 
+The [adaptive WAL study](burst.md) compares a fixed deadline with
+early exits when the previous two groups had the same size. The
+report includes per-group timings, paired repeats and a 95% read mix.
+Choose **Mixed** and **Burst waits** to compare prior and current
+adaptive QI06 results with immediate grouping, QD04, SQLite and Turso.
+
 The [caller handoff study](handoff.md) measures the cost of sending
 uncontended writes to a worker. It includes single-client phase timings,
 paired tmpfs runs, grouped writes on Btrfs and a comparison of final

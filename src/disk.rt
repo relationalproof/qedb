@@ -166,6 +166,8 @@ pub struct Store {
     file: File,
     blocks: usize,
     active: usize,
+    // Bytes beyond each extent are known to be zero. Unknown slots use BLOCK.
+    header_ends: [usize; 2],
     legacy: bool,
     format: Format,
     published_since_open: bool,
@@ -260,7 +262,19 @@ struct Head {
 
 impl Head {
     fn encode(&self, slot: usize, format: Format, tail: &[u8]) -> Vec<u8> {
-        let mut buf = vec![0; BLOCK];
+        self.encode_prefix(slot, format, tail, BLOCK)
+    }
+
+    fn extent(tail: &[u8]) -> usize {
+        if tail.is_empty() {
+            32
+        } else {
+            layout::inline_end(get(tail, 8)).expect("inline frame must fit")
+        }
+    }
+
+    fn encode_prefix(&self, slot: usize, format: Format, tail: &[u8], size: usize) -> Vec<u8> {
+        let mut buf = vec![0; size];
         if format != Format::Default {
             buf[..4].copy_from_slice(match format {
                 Format::Inline => b"QI06",
@@ -277,10 +291,9 @@ impl Head {
         put(&mut buf, 8, self.blocks);
         // The first 32 bytes retain the physical group boundaries and
         // digest. The header checksum also covers the entire inline tail.
-        let mut end = 32;
+        let end = Self::extent(tail);
         if !tail.is_empty() {
             let used = get(tail, 8);
-            end = layout::inline_end(used).expect("inline frame must fit");
             put(&mut buf, 32, used);
             put(&mut buf, 36, get(tail, 16));
             buf[40..end].copy_from_slice(&tail[32..used]);
@@ -405,6 +418,7 @@ impl Store {
         let length = current(&file, path, checkpoint)?.len();
         let mut legacy = false;
         let mut active = 0;
+        let mut header_ends = [32; 2];
         let mut repair = None;
         let mut recovered = None;
         let mut delta = Vec::new();
@@ -430,6 +444,13 @@ impl Store {
             file.read_exact(&mut headers).map_err(|_| BAD)?;
             let a = Head::decode(&headers[..BLOCK], 0, format);
             let b = Head::decode(&headers[BLOCK..], 1, format);
+            // decode compares the full canonical block, including zero padding.
+            if format == Format::Inline {
+                header_ends = [
+                    a.as_ref().map_or(BLOCK, |(_, tail)| Head::extent(tail)),
+                    b.as_ref().map_or(BLOCK, |(_, tail)| Head::extent(tail)),
+                ];
+            }
             let selected = match (a, b) {
                 (Some(x), Some(y))
                     if layout::prefer_first(
@@ -505,6 +526,7 @@ impl Store {
                 file,
                 blocks,
                 active,
+                header_ends,
                 legacy,
                 format,
                 published_since_open: false,
@@ -920,6 +942,7 @@ impl Store {
             if let Some(head) = self.repair {
                 let target = 1 - self.active;
                 write_blocks(&self.file, target, &head.encode(target, self.format, &self.delta))?;
+                self.header_ends[target] = BLOCK;
             }
             self.file.sync_all().map_err(|_| IO)?;
             self.sync_before_reuse = false;
@@ -988,7 +1011,11 @@ impl Store {
             digest: self.digest,
         };
         let target = 1 - self.active;
-        write_blocks(&self.file, target, &head.encode(target, self.format, &self.delta))?;
+        let end = if self.format == Format::Inline { Head::extent(&self.delta) } else { BLOCK };
+        let size = layout::header_prefix(self.header_ends[target], end);
+        let header = head.encode_prefix(target, self.format, &self.delta, size);
+        write_blocks(&self.file, target, &header)?;
+        self.header_ends[target] = end;
         self.file.sync_all().map_err(|_| IO)?;
         self.active = target;
         self.published = self.blocks;

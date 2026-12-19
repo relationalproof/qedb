@@ -73,7 +73,7 @@ still leave its own complete group recoverable. The tests require all
 previously acknowledged groups to survive, and exclude later staged
 groups from recovery. Background publication has no end-to-end proof.
 
-The [proof test](../check_proof.py) checks twenty-two deliberately broken builds.
+The [proof test](../check_proof.py) checks twenty-three deliberately broken builds.
 Rattle must reject a split that drops an entry, an overflow check that
 ignores an earlier maximum, a merge that omits the left prefix offset and
 a recovery decision that accepts an unvalidated previous group. It must
@@ -192,6 +192,13 @@ the size calculation. [Execution tests](../check.py) count writes,
 check frame checksums and cut a 64-page transaction short at six
 positions. Each retry must reproduce the successful file byte for
 byte. These checks exercise the writer and recovery on Linux.
+
+The twenty-third mutant writes only the new header length when a slot
+shrinks. For two extents in 32..4096, `header_prefix` proves that the
+write length covers both extents, equals one of them and stays within
+one slot. The proof assumes the caller supplies accurate extents.
+The tests check actual write counts and byte lengths, zero padding
+after a spill, and interrupted reuse of a previously full slot.
 
 [Inline recovery tests](../check.py) cut a header write at each byte of
 a short publication and simulate short writes to either slot. They check

@@ -604,6 +604,8 @@ def test_update_batches(folder):
 
 
 def test_inline_wal(folder):
+    from wal_io import measure
+
     db = folder / "inline.qedb"
     args = ("--db", db, "--wal-inline", "--check")
     run("", "--wal-inline", fail=True)
@@ -619,21 +621,21 @@ def test_inline_wal(folder):
     assert db.read_bytes() == original
 
     inc = "UPDATE kv SET value=value+1 WHERE id=1;"
-    run(inc, *args)
+    assert measure([ENGINE, *args], inc) == (1, 45)
     first = db.read_bytes()
     assert first[4096:] == original[4096:]
     assert struct.unpack_from("<II", first, 32) == (37, 1)
     assert first[40:45] == bytes([64, 0, 1, 1, 1])
     # Reopen between commits. Reusing the page run must give the same
     # bytes as continuous publication. The physical prefix never moves.
-    run(inc, *args)
+    assert measure([ENGINE, *args], inc) == (1, 49)
     second = db.read_bytes()
     assert second[:4096] == first[:4096] and second[8192:] == original[8192:]
     assert struct.unpack_from("<II", second, 4096+32) == (41, 2)
     assert second[4096+45:4096+49] == bytes([0, 0, 1, 2])
     assert run(SCAN, *args) == "1|2\n"
     db.write_bytes(original)
-    run(inc * 2, *args)
+    assert measure([ENGINE, *args], inc * 2) == (2, 45 + 49)
     assert db.read_bytes() == second
     for cut in range(50):
         db.write_bytes(second[:4096+cut] + first[4096+cut:])
@@ -643,7 +645,7 @@ def test_inline_wal(folder):
         image[4096+offset] ^= 1
         db.write_bytes(image)
         assert run(SCAN, *args) == "1|1\n"
-        run(inc, *args)
+        assert measure([ENGINE, *args], inc) == (1, 4096)
         assert db.read_bytes() == second
 
     # A valid checksum cannot make a bad slot, key, tag or count legal.
@@ -673,11 +675,22 @@ def test_inline_wal(folder):
     full = db.read_bytes()
     assert len(full) == base and struct.unpack_from("<II", full, 32) == (4088, 1013)
     assert run(SCAN, *args) == "1|1\n"
-    run(inc, *args)
+    assert measure([ENGINE, *args], inc) == (2, 4096 + 32)
     spill = db.read_bytes()
     assert len(spill) == base + 4096 and spill[:4096] == full[:4096]
     assert struct.unpack_from("<II", spill, base+4) == (5, 4092)
     assert run(SCAN, *args) == "1|2\n"
+    # The slot about to be reused still contains a full inline tail.
+    # A short write that misses its last byte must leave the spill visible.
+    short_write(spill, inc, 4095, "1|2\n")
+    db.write_bytes(spill)
+    assert measure([ENGINE, *args], inc) == (1, 4096)
+    cleared = db.read_bytes()
+    assert cleared[45:4096] == bytes(4096-45) and run(SCAN, *args) == "1|3\n"
+    db.write_bytes(full)
+    assert measure([ENGINE, *args], inc * 2) == (3, 4096 + 32 + 4096)
+    assert db.read_bytes() == cleared
+    db.write_bytes(spill)
     # A header-only write can cross the checkpoint policy on reopen
     # when earlier batches already left reclaimable physical history.
     assert run(SCAN, *args, "--auto-checkpoint", "1") == "1|2\n"

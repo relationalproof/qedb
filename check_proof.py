@@ -81,6 +81,9 @@ def main():
                "if pages >= 32 { 32 } else if pages == 31 { 31 } else { pages + 1 }",
                "clause-final_batch")
         print("PASS Rattle rejects omitting the commit marker after 31 page images")
+        reject(layout, package, "if old > next { old } else { next }",
+               "if old > next { next } else { next }", "clause-clears")
+        print("PASS Rattle rejects leaving an old inline payload in a reused header")
 
 
 if __name__ == "__main__":

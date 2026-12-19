@@ -235,6 +235,14 @@ Records begin at offset 40. A nonempty end offset ranges from 37 to
 header. A publication with only inline edits has equal physical start
 and end positions and a zero group digest.
 
+Publication writes through the longer of the new payload and the
+previous payload in the **target** slot. An empty header needs 32 bytes.
+A shorter payload clears leftover bytes from the old one. A successful
+open validates all padding before allowing a short write. An invalid
+slot or a repair requires a full 4 KiB overwrite. The two slots, their
+checksums and the sync order are unchanged. Fewer bytes passed to the
+kernel need not mean fewer sectors written by the device.
+
 Recovery compares valid headers by physical frame count, then by
 packed end offset. A longer tail wins when the frame counts match.
 Recovery validates physical frames before applying the selected tail.

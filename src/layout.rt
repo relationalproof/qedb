@@ -256,6 +256,24 @@ pub fn inline_end(used: usize) -> Option<usize>
     Some(used + 8)
 }
 
+// A shorter QI06 header must clear the old payload in the target slot.
+// Fall back to a full block if either extent is outside the header.
+#[total]
+pub fn header_prefix(old: usize, next: usize) -> usize
+    ensures bounded { (32 ≤ result) × (result ≤ 4096) }
+    ensures clears { old ≤ 4096 → old ≤ result }
+    ensures covers { next ≤ 4096 → next ≤ result }
+    ensures exact {
+        32 ≤ old → old ≤ 4096 → 32 ≤ next → next ≤ 4096 →
+                (result ≡ old) ⊎ (result ≡ next)
+    }
+{
+    if old < 32 || old > 4096 || next < 32 || next > 4096 {
+        return 4096;
+    }
+    if old > next { old } else { next }
+}
+
 // A spill increases the physical block count. Between spills only
 // the length of the header payload increases. Ties use slot zero.
 #[total]

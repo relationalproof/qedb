@@ -63,7 +63,7 @@ impl Log {
         // leaf slot. Repeated keys may safely log their final value twice.
         let slots = if format == Format::Delta { slots } else { &[] };
         let changes = slots.iter().map(|&(page, index)| {
-            let (key, value) = pages[page].entries[index];
+            let (key, value) = pages[page].at(index);
             Change {
                 page,
                 index,
@@ -301,6 +301,7 @@ impl Store {
         format: Format,
         checkpoint: bool,
         read_only: bool,
+        compact: bool,
     ) -> DbResult<(Self, Pager)> {
         let mut file = OpenOptions::new()
             .read(true)
@@ -350,13 +351,13 @@ impl Store {
                 blocks = newest.blocks;
                 if format != Format::Default {
                     // Decode privately and expose the pager only after validation.
-                    recovered = Self::candidate(&mut file, newest, length, format)?;
+                    recovered = Self::candidate(&mut file, newest, length, format, compact)?;
                     let complete = recovered.is_some();
                     let mut prior = 0;
                     if !complete {
                         if let Some(h) = previous {
                             prior = h.blocks;
-                            recovered = Self::candidate(&mut file, h, length, format)?;
+                            recovered = Self::candidate(&mut file, h, length, format, compact)?;
                         }
                     }
                     blocks = layout::recovery_end(
@@ -394,7 +395,7 @@ impl Store {
         }
         let pager = match recovered {
             Some(pager) => pager,
-            None => Self::replay(&mut file, blocks, None, format)?,
+            None => Self::replay(&mut file, blocks, None, format, compact)?,
         };
         Ok((
             Store {
@@ -421,12 +422,13 @@ impl Store {
         head: Head,
         length: u64,
         format: Format,
+        compact: bool,
     ) -> DbResult<Option<Pager>> {
         if length < (head.blocks as u64 + 2) * 4096 {
             return Ok(None);
         }
         seek(file, 2)?;
-        match Self::replay(file, head.blocks, Some(head), format) {
+        match Self::replay(file, head.blocks, Some(head), format, compact) {
             Ok(pager) => Ok(Some(pager)),
             Err(BAD) if !head.complete(file, length)? => Ok(None),
             Err(err) => Err(err),
@@ -438,6 +440,7 @@ impl Store {
         blocks: usize,
         group: Option<Head>,
         format: Format,
+        compact: bool,
     ) -> DbResult<Pager> {
         let mut digest = 0;
         let start = match group {
@@ -481,12 +484,20 @@ impl Store {
                     let index = get(&data, at + 4);
                     let leaf = pages.get_mut(page).ok_or(BAD)?;
                     if !leaf.leaf
-                        || index >= leaf.entries.len()
-                        || leaf.entries[index].0 != integer(&data, at + 8)
+                        || index >= leaf.len()
+                        || leaf.at(index).0 != integer(&data, at + 8)
                     {
                         return Err(BAD);
                     }
-                    leaf.entries[index].1 = integer(&data, at + 16);
+                    leaf.edit_entries()[index].1 = integer(&data, at + 16);
+                }
+                if compact {
+                    // Re-encode only after applying the entire frame. A page
+                    // may occur repeatedly, and compression is idempotent.
+                    for i in 0..count {
+                        let at = layout::delta_offset(i).ok_or(BAD)?;
+                        pages[get(&data, at)].compress_leaf();
+                    }
                 }
                 continue;
             }
@@ -511,10 +522,14 @@ impl Store {
             }
             let mut page = Page::empty(kind == LEAF);
             page.next = next;
+            let entries = page.edit_entries();
+            entries.reserve_exact(count);
             for i in 0..count {
                 let at = 32 + i * 16;
-                page.entries
-                    .push((integer(&data, at), integer(&data, at + 8)));
+                entries.push((integer(&data, at), integer(&data, at + 8)));
+            }
+            if compact {
+                page.compress_leaf();
             }
             if id == pages.len() {
                 pages.push(page);
@@ -618,23 +633,16 @@ impl Store {
                 BRANCH
             };
             buf.fill(0);
-            if !layout::fits(page.entries.len()) {
+            if !layout::fits(page.len()) {
                 return Err("page overflow");
             }
-            for (i, &(k, v)) in page.entries.iter().enumerate() {
+            for i in 0..page.len() {
+                let (k, v) = page.at(i);
                 let at = 32 + i * 16;
                 buf[at..at + 8].copy_from_slice(&k.to_le_bytes());
                 buf[at + 8..at + 16].copy_from_slice(&v.to_le_bytes());
             }
-            let sum = Self::write(
-                file,
-                &mut buf,
-                block,
-                kind,
-                id,
-                page.next,
-                page.entries.len(),
-            )?;
+            let sum = Self::write(file, &mut buf, block, kind, id, page.next, page.len())?;
             digest = extend(digest, sum);
             block += 1;
         }

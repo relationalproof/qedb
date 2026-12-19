@@ -7,13 +7,68 @@ use std::sync::Arc;
 // An i128 can hold the sum of up to usize::MAX signed 64-bit values.
 type Summary = (i128, i128, i128);
 
+// A page is either editable or a pair of immutable columns. Keep the
+// packed form behind Arc so saving an undo image does not copy either
+// column when the first edit materializes the page.
+#[derive(Clone)]
+enum Entries {
+    Plain(Vec<(i64, i64)>),
+    Compact(Arc<Columns>),
+}
+
+struct Columns {
+    len: usize,
+    keys: Column,
+    values: Column,
+}
+
+enum Column {
+    Constant(i64),
+    Byte(i64, Vec<u8>),
+    Short(i64, Vec<u16>),
+    Word(i64, Vec<u32>),
+    Wide(Vec<i64>),
+}
+
+impl Column {
+    fn encode(rows: &[(i64, i64)], field: fn((i64, i64)) -> i64) -> Self {
+        let (mut low, mut high) = (field(rows[0]), field(rows[0]));
+        for &pair in &rows[1..] {
+            let x = field(pair);
+            low = low.min(x);
+            high = high.max(x);
+        }
+        // Every input is between these extrema. Even the widest narrow
+        // case has a nonnegative difference that fits in i64.
+        let offsets = rows.iter().map(|&pair| field(pair) - low);
+        match crate::layout::column_offset(low, high) {
+            Some(0) => Self::Constant(low),
+            Some(1..=255) => Self::Byte(low, offsets.map(|v| v as u8).collect()),
+            Some(256..=65535) => Self::Short(low, offsets.map(|v| v as u16).collect()),
+            Some(_) => Self::Word(low, offsets.map(|v| v as u32).collect()),
+            None => Self::Wide(rows.iter().map(|&pair| field(pair)).collect()),
+        }
+    }
+
+    #[inline]
+    fn at(&self, i: usize) -> i64 {
+        match self {
+            Self::Constant(v) => *v,
+            Self::Byte(base, data) => *base + data[i] as i64,
+            Self::Short(base, data) => *base + data[i] as i64,
+            Self::Word(base, data) => *base + data[i] as i64,
+            Self::Wide(data) => data[i],
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct Page {
     summary: Option<Summary>,
     count: usize,
     pub leaf: bool,
     pub next: usize,
-    pub entries: Vec<(i64, i64)>,
+    entries: Entries,
 }
 
 impl Page {
@@ -23,12 +78,118 @@ impl Page {
             count: 0,
             leaf,
             next: 0,
-            entries: Vec::new(),
+            entries: Entries::Plain(Vec::new()),
+        }
+    }
+
+    pub fn is_compact(&self) -> bool {
+        matches!(self.entries, Entries::Compact(_))
+    }
+
+    pub fn compress_leaf(&mut self) {
+        let Entries::Plain(rows) = &self.entries else {
+            return;
+        };
+        if !self.leaf || rows.len() < 32 {
+            return;
+        }
+        let keys = Column::encode(rows, |row| row.0);
+        let values = Column::encode(rows, |row| row.1);
+        if !matches!((&keys, &values), (Column::Wide(_), Column::Wide(_))) {
+            self.entries = Entries::Compact(Arc::new(Columns {
+                len: rows.len(),
+                keys,
+                values,
+            }));
+        }
+    }
+
+    #[inline]
+    pub fn len(&self) -> usize {
+        match &self.entries {
+            Entries::Plain(rows) => rows.len(),
+            Entries::Compact(cols) => cols.len,
+        }
+    }
+
+    #[inline]
+    pub fn at(&self, i: usize) -> (i64, i64) {
+        match &self.entries {
+            Entries::Plain(rows) => rows[i],
+            Entries::Compact(cols) => (cols.keys.at(i), cols.values.at(i)),
+        }
+    }
+
+    #[inline]
+    pub fn search(&self, key: i64) -> Result<usize, usize> {
+        match &self.entries {
+            Entries::Plain(rows) => rows.binary_search_by_key(&key, |pair| pair.0),
+            Entries::Compact(cols) => {
+                let mut lo = 0;
+                let mut hi = cols.len;
+                while lo < hi {
+                    let mid = (lo + hi) / 2;
+                    let k = cols.keys.at(mid);
+                    if k == key {
+                        return Ok(mid);
+                    }
+                    if k < key {
+                        lo = mid + 1;
+                    } else {
+                        hi = mid;
+                    }
+                }
+                Err(lo)
+            }
+        }
+    }
+
+    #[inline]
+    pub fn edit_entries(&mut self) -> &mut Vec<(i64, i64)> {
+        if let Entries::Compact(cols) = &self.entries {
+            let rows = (0..cols.len)
+                .map(|i| (cols.keys.at(i), cols.values.at(i)))
+                .collect();
+            self.entries = Entries::Plain(rows);
+        }
+        let Entries::Plain(rows) = &mut self.entries else {
+            unreachable!()
+        };
+        rows
+    }
+
+    pub fn point(&self, key: i64) -> Option<i64> {
+        match &self.entries {
+            Entries::Plain(rows) => {
+                let first = rows.first()?.0;
+                if key < first || key > rows[rows.len() - 1].0 {
+                    return None;
+                }
+                let offset = key.wrapping_sub(first) as usize;
+                if offset < rows.len() && rows[offset].0 == key {
+                    return Some(rows[offset].1);
+                }
+                let i = rows.binary_search_by_key(&key, |pair| pair.0).ok()?;
+                Some(rows[i].1)
+            }
+            Entries::Compact(cols) => {
+                let first = cols.keys.at(0);
+                if key < first || key > cols.keys.at(cols.len - 1) {
+                    return None;
+                }
+                let offset = key.wrapping_sub(first) as usize;
+                let i = if offset < cols.len && cols.keys.at(offset) == key {
+                    offset
+                } else {
+                    self.search(key).ok()?
+                };
+                Some(cols.values.at(i))
+            }
         }
     }
 
     pub fn unused(&self) -> bool {
-        !self.leaf && self.entries.is_empty()
+        !self.leaf && self.len() == 0
     }
 }
 
@@ -126,7 +287,7 @@ impl Pager {
             }
             page.next = ids[page.next];
             if !page.leaf {
-                for entry in &mut page.entries {
+                for entry in page.edit_entries() {
                     entry.1 = ids[entry.1 as usize] as i64;
                 }
             }
@@ -185,14 +346,14 @@ impl Pager {
     fn count(&mut self, id: usize) -> usize {
         let page = &self.pages[id];
         if page.leaf {
-            return page.entries.len();
+            return page.len();
         }
         if page.count != 0 {
             return page.count;
         }
         let mut count = 0;
-        for index in 0..page.entries.len() {
-            let child = self.pages[id].entries[index].1 as usize;
+        for index in 0..page.len() {
+            let child = self.pages[id].at(index).1 as usize;
             count += self.count(child);
         }
         Arc::make_mut(&mut self.pages[id]).count = count;
@@ -212,15 +373,16 @@ impl Pager {
         let mut summary = (0i128, 0i128, 0i128);
         let mut count = 0;
         if page.leaf {
-            for &(_, value) in &page.entries {
+            for i in 0..page.len() {
+                let value = page.at(i).1;
                 summary.0 += value as i128;
                 summary.1 = summary.1.min(summary.0);
                 summary.2 = summary.2.max(summary.0);
             }
-            count = page.entries.len();
+            count = page.len();
         } else {
-            for index in 0..page.entries.len() {
-                let child = self.pages[id].entries[index].1 as usize;
+            for index in 0..page.len() {
+                let child = self.pages[id].at(index).1 as usize;
                 let right = self.summarize(child)?;
                 summary = crate::layout::concatenate(summary, right).ok_or("integer overflow")?;
                 count += self.pages[child].count;
@@ -257,7 +419,7 @@ impl Pager {
                 self.update_slots.clear();
             }
         }
-        self.edit_page(id).entries[index].1 = value;
+        self.edit_page(id).edit_entries()[index].1 = value;
     }
 
     pub fn edit(&mut self, id: usize) -> &mut Page {
@@ -349,6 +511,14 @@ impl Pager {
             self.rebuild_free();
         }
         Ok(())
+    }
+
+    // Called before logging an embedded compact transaction. The first
+    // edit already detached these pages from any published or undo copy.
+    pub fn compress_dirty(&mut self) {
+        for &id in &self.dirty {
+            Arc::make_mut(&mut self.pages[id]).compress_leaf();
+        }
     }
 
     pub fn commit(&mut self, store: &mut Option<Log>) -> DbResult<()> {

@@ -91,6 +91,56 @@ def check_index(tmp, mode, flags):
     print("PASS embedded index payload, bitmap boundaries, signed limits and pinning", mode)
 
 
+def check_columns(tmp, mode, flags):
+    # Reach both sides of every offset width, plus constant values,
+    # the full signed range and the small-page fallback.
+    for i, span in enumerate((0, 255, 256, 65535, 65536, 2**32-1, 2**32, 2**64-1)):
+        count = 64
+        base = MAX - span if i % 2 else MIN
+        values = [base + (j * span // (count-1)) for j in range(count)]
+        random.Random(i).shuffle(values)
+        key_span = (2**64-1 if i == 7 else max(63, span) if i < 6 else 254)
+        keys = [MIN + j * key_span // (count-1) for j in range(count)]
+        pairs = list(zip(keys, values))
+        db = tmp / f"columns-{mode}-{i}"
+        sql = "BEGIN;" + CREATE + ";" + "".join(f"INSERT INTO kv VALUES({k},{v});" for k,v in pairs) + "COMMIT;"
+        subprocess.run([ENGINE, "--db", db, *flags], input=sql, text=True, check=True)
+        lookup = [LOOKUP, db, mode, "--compact"]
+        query = [MIN, MAX, -1, 0, 1, *keys, *[k+1 for k in keys if k < MAX]]
+        spans = [(MIN, MAX), (keys[1],keys[-2]), (0,-1), (keys[3]+1,keys[31])]
+        with closing(sqlite3.connect(":memory:")) as ref:
+            ref.executescript(sql)
+            expected = "".join(rows(ref.execute(GET, (k,))) + "OK\n" for k in query)
+            expected += "".join(rows(ref.execute(
+                "SELECT * FROM kv WHERE id BETWEEN ? AND ? ORDER BY id", args)) + "OK\n" for args in spans)
+        source = "".join(f"{k}\n" for k in query) + "".join(f"{a} {b}\n" for a,b in spans)
+        with subprocess.Popen(lookup, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                              stderr=subprocess.PIPE, text=True) as child:
+            assert child.stdout.readline() == "READY\n"
+            subprocess.run([ENGINE, "--db", db, *flags, "--repack"],
+                           input=f"DELETE FROM kv WHERE id={MIN};", text=True, check=True)
+            actual, err = child.communicate(source, timeout=10)
+            assert child.returncode == 0 and actual == expected
+            assert err == f"compact leaves {int(i != 7)}\n", err
+    # A small leaf stays plain. At 32 entries it supports a dense index
+    # as well as compact storage, including after replaying a value change.
+    db = tmp / f"small-{mode}"
+    cmd = [ENGINE, "--db", db, *flags]
+    sql = "BEGIN;" + CREATE + ";" + "".join(f"INSERT INTO kv VALUES({i},{i});" for i in range(31))
+    subprocess.run(cmd, input=sql + "COMMIT;", text=True, check=True)
+    for count in (31, 32):
+        if count == 32:
+            subprocess.run(cmd, input="INSERT INTO kv VALUES(31,31);UPDATE kv SET value=-32 WHERE id=31;",
+                           text=True, check=True)
+        proc = subprocess.run([LOOKUP, db, mode, "--compact", GET, "4096"],
+                              input="30\n31\n30 31\n", text=True, capture_output=True, check=True)
+        assert proc.stderr == f"compact leaves {count-31}\nindex payload {8*(count+1)}\n"
+        extra = "-32\n" if count == 32 else ""
+        tail = "31|-32\n" if count == 32 else ""
+        assert proc.stdout == f"READY\n30\nOK\n{extra}OK\n30|30\n{tail}OK\n"
+    print("PASS compact columns, signed endpoints, width transitions and pinned scans", mode)
+
+
 def check_workers(tmp):
     db = tmp / "parallel"
     seed = CREATE + ";" + "".join(f"INSERT INTO kv VALUES({2*i},{-i});" for i in range(600))
@@ -100,11 +150,11 @@ def check_workers(tmp):
     hits = make_trace(trace, count, 600, True)
     data = trace.read_bytes()
     assert 0 < hits < count and hits == sum(k % 2 == 0 for k, _ in struct.iter_unpack("<qq", data))
-    for extra in ([], ["16384"]):
+    for extra in ([], ["16384"], ["compact"], ["plain"]):
         cmd = [POINT, db, trace, "2", *extra]
         trace.write_bytes(data)
         output = subprocess.check_output(cmd, text=True, timeout=10)
-        assert len(output.split()) == (3 if extra else 1)
+        assert len(output.split()) == (3 if extra == ["16384"] else 2 if extra else 1)
         # Corrupt only the very last answer, outside both warmup prefixes.
         trace.write_bytes(data[:-1] + bytes([data[-1] ^ 1]))
         invalid = subprocess.run(cmd, capture_output=True, timeout=10)
@@ -119,4 +169,5 @@ if __name__ == "__main__":
         for label, flags in [("default", []), ("wal", ["--wal"]), ("delta", ["--wal-delta"])]:
             check(Path(tmp), label, flags)
             check_index(Path(tmp), label, flags)
+            check_columns(Path(tmp), label, flags)
         check_workers(Path(tmp))

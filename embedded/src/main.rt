@@ -12,7 +12,15 @@ fn run() -> DbResult<()> {
         Some("delta") => Format::Delta,
         _ => return Err("expected default, wal or delta"),
     };
-    let mut snapshot = Snapshot::open(&path, format)?;
+    let mut args = args.peekable();
+    let mut snapshot = if args.peek().map(String::as_str) == Some("--compact") {
+        args.next();
+        let snapshot = Snapshot::open_compact(&path, format)?;
+        eprintln!("compact leaves {}", snapshot.compact_leaf_count());
+        snapshot
+    } else {
+        Snapshot::open(&path, format)?
+    };
     let sql = args
         .next()
         .unwrap_or_else(|| "SELECT value FROM kv WHERE id=?".to_string());

@@ -35,6 +35,10 @@ fn command(db: &mut Writer, line: &str) -> DbResult<()> {
         }
         return Ok(());
     }
+    if line == "compact-leaves" {
+        println!("{}", db.view()?.compact_leaf_count());
+        return Ok(());
+    }
     let mut edits = Vec::new();
     for op in line.split(';') {
         let mut fields = op.split_ascii_whitespace();
@@ -64,7 +68,11 @@ fn run() -> DbResult<()> {
         Some("delta") => Format::Delta,
         _ => return Err("expected default, wal or delta"),
     };
-    let mut db = Writer::open(&path, format)?;
+    let mut db = match args.next().as_deref() {
+        Some("--compact") => Writer::open_compact(&path, format)?,
+        None => Writer::open(&path, format)?,
+        _ => return Err("unknown writer option"),
+    };
     println!("READY");
     io::stdout().flush().map_err(|_| "stdout")?;
     for line in io::stdin().lock().lines() {

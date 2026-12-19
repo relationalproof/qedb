@@ -24,8 +24,8 @@ SQL = {
 }
 
 
-def check(path, mode, flags):
-    writer = [WRITER, path, mode]
+def check(path, mode, flags, compact=False):
+    writer = [WRITER, path, mode] + (["--compact"] if compact else [])
     cli = [ENGINE, "--db", path, *flags, "--check"]
     commands, expected = [], ["READY\n"]
     with closing(sqlite3.connect(":memory:")) as ref:
@@ -51,6 +51,7 @@ def check(path, mode, flags):
             request("scan", rows(ref.execute(SCAN)))
 
         batch([("insert", i, i) for i in range(-512, 513, 2)])
+        request("compact-leaves", "3\n" if compact else "0\n")
         size = 8 * (1025 + 17)
         request(f"index {size}", f"{size}\n")
         batch([("delete", i) for i in range(-512, 200, 2)] + [("insert", 202, 1)])
@@ -138,7 +139,7 @@ def concurrent(tmp):
     # Include small limits, contention, and a key that every client updates.
     threads, writes = 8, 11
     for name, limit, indexed in [("single", 1, False), ("bounded", 3, True), ("hot", 32, True),
-                                 ("adaptive", 3, False), ("eager", 64, False)]:
+                                 ("adaptive", 3, False), ("eager", 64, False), ("compact", 32, False)]:
         folder = tmp / name
         folder.mkdir()
         seed(folder, 64)
@@ -155,7 +156,12 @@ def concurrent(tmp):
             cmd.append("index")
         if name in ("adaptive", "eager"):
             cmd.extend(["adaptive", "1000" if name == "adaptive" else "0"])
+        if name == "compact":
+            cmd.append("compact")
         output = subprocess.check_output(cmd, text=True, timeout=20)
+        if name == "compact":
+            opened, output = output.split("\n", 1)
+            assert int(opened) > 0
         _, count, _, _, groups = map(int, output.split())
         assert count == threads*writes and 1 <= groups <= count <= groups*limit
         verify("QEDB", db, expected, None)
@@ -176,6 +182,11 @@ if __name__ == "__main__":
         raise RuntimeError("writer tests require assertions")
     with tempfile.TemporaryDirectory() as tmp:
         for mode, flags in [("default", []), ("wal", ["--wal"]), ("delta", ["--wal-delta"])]:
-            check(Path(tmp) / mode, mode, flags)
+            plain = Path(tmp) / mode
+            compact = Path(tmp) / (mode + "-compact")
+            check(plain, mode, flags)
+            check(compact, mode, flags, compact=True)
+            assert plain.read_bytes() == compact.read_bytes()
+            print("PASS byte-identical writer output with compact leaves", mode)
         concurrent(Path(tmp))
         churn(Path(tmp))

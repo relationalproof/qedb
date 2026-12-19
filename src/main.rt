@@ -299,6 +299,7 @@ fn run() -> DbResult<()> {
             format,
             checkpoint,
             db.read_only,
+            false,
         )?;
         // A snapshot owns its pages. Release the shared lock before waiting
         // for input so a writer can advance or replace the native file.

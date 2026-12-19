@@ -42,7 +42,16 @@ impl Snapshot {
     // Recovery and structural validation happen once. Release the shared
     // file lock before returning. Later commits require a new snapshot.
     pub fn open(path: &str, format: Format) -> DbResult<Self> {
-        let (store, pager) = disk::Store::open(path, 1, format, false, true)?;
+        Self::load(path, format, false)
+    }
+
+    // Retain narrow columns for eligible leaves during log replay.
+    pub fn open_compact(path: &str, format: Format) -> DbResult<Self> {
+        Self::load(path, format, true)
+    }
+
+    fn load(path: &str, format: Format, compact: bool) -> DbResult<Self> {
+        let (store, pager) = disk::Store::open(path, 1, format, false, true, compact)?;
         drop(store);
         let rows = Rows { pager };
         rows.validate()?;
@@ -50,6 +59,16 @@ impl Snapshot {
             return Err("no table");
         }
         Ok(Self { rows, index: None })
+    }
+
+    // Diagnostic only. This walks the page directory.
+    pub fn compact_leaf_count(&self) -> usize {
+        self.rows
+            .pager
+            .pages
+            .iter()
+            .filter(|p| p.is_compact())
+            .count()
     }
 
     pub fn point_index_bytes(&self) -> usize {
@@ -168,13 +187,23 @@ pub struct Writer {
     view: Snapshot,
     log: Option<disk::Log>,
     failed: bool,
+    compact: bool,
 }
 
 impl Writer {
     // Take the native writer lock for this handle's lifetime. Create the
     // fixed schema once and sync it before returning a usable writer.
     pub fn open(path: &str, format: Format) -> DbResult<Self> {
-        let (store, pager) = disk::Store::open(path, 1, format, false, false)?;
+        Self::load(path, format, false)
+    }
+
+    // Retain narrow columns for eligible leaves during log replay.
+    pub fn open_compact(path: &str, format: Format) -> DbResult<Self> {
+        Self::load(path, format, true)
+    }
+
+    fn load(path: &str, format: Format, compact: bool) -> DbResult<Self> {
+        let (store, pager) = disk::Store::open(path, 1, format, false, false, compact)?;
         let mut rows = Rows { pager };
         rows.validate()?;
         let mut log = Some(disk::Log::Direct(store));
@@ -186,6 +215,7 @@ impl Writer {
             view: Snapshot { rows, index: None },
             log,
             failed: false,
+            compact,
         })
     }
 
@@ -226,6 +256,9 @@ impl Writer {
                     }
                 }
             }
+        }
+        if self.compact {
+            rows.pager.compress_dirty();
         }
         // A failed sync leaves the outcome uncertain. Never expose the
         // candidate state, retry the log append or accept another batch.

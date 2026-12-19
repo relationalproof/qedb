@@ -13,8 +13,17 @@ fn main() {
     let trace = std::fs::read(args.next().unwrap()).unwrap();
     let workers = args.next().unwrap().parse::<usize>().unwrap();
     assert!(workers > 0 && !trace.is_empty() && trace.len() % (16 * workers) == 0);
-    let mut snapshot = Snapshot::open(&file, Format::Delta).unwrap();
-    if let Some(budget) = args.next() {
+    let mode = args.next();
+    let start = Instant::now();
+    let mut snapshot = if mode.as_deref() == Some("compact") {
+        Snapshot::open_compact(&file, Format::Delta)
+    } else {
+        Snapshot::open(&file, Format::Delta)
+    }
+    .unwrap();
+    if matches!(mode.as_deref(), Some("plain" | "compact")) {
+        println!("{}", start.elapsed().as_nanos());
+    } else if let Some(budget) = mode {
         let start = Instant::now();
         let payload = snapshot.build_point_index(budget.parse().unwrap()).unwrap();
         println!("{} {}", payload, start.elapsed().as_nanos());
@@ -32,7 +41,9 @@ fn main() {
         let data = snapshot.clone();
         let gate = barrier.clone();
         threads.push(thread::spawn(move || {
-            let point = data.prepare_point("SELECT value FROM kv WHERE id=?").unwrap();
+            let point = data
+                .prepare_point("SELECT value FROM kv WHERE id=?")
+                .unwrap();
             let mut results = vec![0i64; keys.len()];
             for i in 0..keys.len().min(1024) {
                 if point.get(keys[i]).unwrap_or(i64::MIN) != expected[i] {

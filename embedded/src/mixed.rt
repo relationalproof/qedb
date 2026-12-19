@@ -23,15 +23,24 @@ fn main() {
     }
     let threads = mode.parse::<usize>().unwrap();
     let limit = args.next().unwrap().parse::<usize>().unwrap();
-    let mut writer = Writer::open(&path, Format::Delta).unwrap();
-    writer.write(&[Edit::Increment(0, 1)]).unwrap();
     let mode = args.next();
+    let start = std::time::Instant::now();
+    let mut writer = if mode.as_deref() == Some("compact") {
+        Writer::open_compact(&path, Format::Delta)
+    } else {
+        Writer::open(&path, Format::Delta)
+    }
+    .unwrap();
+    if matches!(mode.as_deref(), Some("plain" | "compact")) {
+        println!("{}", start.elapsed().as_nanos());
+    }
+    writer.write(&[Edit::Increment(0, 1)]).unwrap();
     if mode.as_deref() == Some("index") {
         assert!(writer.build_point_index(1 << 30).unwrap() > 0);
     }
     let db = Arc::new(
         match mode.as_deref() {
-            None | Some("index") => writer.into_grouped(limit),
+            None | Some("index" | "compact" | "plain") => writer.into_grouped(limit),
             Some("adaptive") => writer.into_adaptive(limit, args.next().unwrap().parse().unwrap()),
             _ => panic!("unknown mode"),
         }

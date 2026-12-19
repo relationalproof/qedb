@@ -16,6 +16,7 @@ import pipeline_order
 import pipeline_probe
 import shared_bench
 import stage_probe
+import stage_bench
 from burst_probe import observations
 from direct_io import sync_count
 from frame_io import barriers, parse_trace
@@ -367,6 +368,55 @@ def producer_frames():
     print("PASS QD04 warmup, frame counts, forced boundaries and whole SQL producer rounds")
 
 
+def staging_benchmark():
+    order = []
+    corrupt = False
+
+    def fake(folder, mode, workers, width, limit, rounds, rows, runner):
+        assert (mode, workers, width, limit) == ("shared-pipeline", 1, 170, 170)
+        order.append(runner.name)
+        (folder / "db").write_bytes(b"bad" if corrupt and runner.name == "middle" else b"good")
+        return dict(ns=100, groups=rounds, round_p50_ns=10, round_p99_ns=40,
+                    growth=2*BLOCK*rounds, cpu_us=2, rss_kib=64)
+
+    with tempfile.TemporaryDirectory() as tmp, patch.object(stage_bench, "trial", fake), \
+            patch.object(stage_bench, "seed_native"), patch.object(stage_bench, "make_trace"), \
+            patch.object(stage_bench, "save_oracle"), redirect_stdout(io.StringIO()):
+        folder = Path(tmp)
+        files = [folder / name for name in ("old", "middle", "new")]
+        for item in files:
+            item.touch()
+        output = folder / "test.json"
+        args = ["--prior", str(files[0]), "--inline", str(files[1]), "--json", str(output),
+                "--directory", tmp, "--widths", "170", "--repeats", "6"]
+        with patch.object(stage_bench, "MIXED", files[2]):
+            stage_bench.main(args)
+            assert len(order) == 18 and len(set(zip(order[::3], order[1::3], order[2::3]))) == 6
+            corrupt = True
+            try:
+                stage_bench.main(args)
+            except ValueError as error:
+                assert "file bytes" in str(error)
+            else:
+                raise AssertionError("accepted a changed pipeline file")
+        study, = dashboard.study(output, "test", "local")
+        assert study["series"]["Unique pages"]["group"] == [170] * 3
+        data = json.loads(output.read_text())
+        sample = data["samples"][0]
+        run = sample["results"]["Previous"][0]
+        for obj, key, bad in [(run, "groups", 13), (run, "growth", 23*BLOCK),
+                              (sample, "workers", 2), (data, "repeats", 3)]:
+            old, obj[key] = obj[key], bad
+            output.write_text(json.dumps(data))
+            obj[key] = old
+            try:
+                list(dashboard.study(output, "bad", "local"))
+            except ValueError:
+                continue
+            raise AssertionError("accepted invalid staging comparison")
+    print("PASS six staging orders, byte equality and fixed publication counts")
+
+
 def staging():
     # A repeated page on either side of the QD04 frame boundary must
     # count once within each group, and count again in the next group.
@@ -505,6 +555,7 @@ def main():
     paired_producers()
     producer_frames()
     staging()
+    staging_benchmark()
     producer_dashboard()
     inline_dashboard()
     ready_dashboard()

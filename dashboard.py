@@ -6,7 +6,7 @@ import re
 import statistics
 from pathlib import Path
 
-from producer_frames import check_growth
+from producer_frames import BLOCK, CAPACITY, check_growth
 
 RESULTS = Path(__file__).resolve().parent / "results"
 PAGE = RESULTS / "dashboard.html"
@@ -56,7 +56,8 @@ def reply_studies(data, path, label, revision):
 
 def producer_studies(data, path, label, revision):
     rows, rounds, repeats = data["rows"], data["rounds"], data["repeats"]
-    directory, limit = data["directory"], data["limit"]
+    directory = data["directory"]
+    staged = data.get("staged_pipeline")
     modes = {"Shared", "Separate", "Shared pipeline", "Separate pipeline"}
     if data.get("split_batches"):
         modes.update({"Batch", "Batch pipeline"})
@@ -73,19 +74,24 @@ def producer_studies(data, path, label, revision):
     if controls:
         modes.update(controls)
         env = [data["platform"], data["sqlite"], data["turso_core"]]
-    if (not 1 <= limit <= 65536 or min(rows, rounds, repeats) < 1 or repeats % len(modes)
-            or not data["samples"]):
+    if staged:
+        if controls or cap or gap or data.get("split_batches") or repeats % 6:
+            raise ValueError("invalid staged pipeline rotation")
+        modes = {"Previous", "Inline change", "Unique pages"}
+    if min(rows, rounds, repeats) < 1 or repeats % len(modes) or not data["samples"]:
         raise ValueError("invalid producer study")
     for case in data["samples"]:
         workers, width, ops = case["workers"], case["width"], case["operations"]
-        if (not 1 <= workers <= 256 or not 1 <= width <= limit or ops != workers * width * rounds
+        limit = width if staged else data["limit"]
+        if (not 1 <= limit <= 65536 or not 1 <= workers <= 256 or (staged and workers != 1)
+                or not 1 <= width <= limit or ops != workers * width * rounds
                 or set(case["results"]) != modes):
             raise ValueError("invalid producer workload")
         series = {}
         for name, runs in case["results"].items():
             capacity = min(workers * width, limit)
             maximum = ops
-            if name.startswith("Shared") or name in controls:
+            if staged or name.startswith("Shared") or name in controls:
                 capacity -= capacity % width
                 maximum //= width
             if any(not r["round_p50_ns"] <= r["round_p99_ns"] <= r["ns"]
@@ -99,15 +105,20 @@ def producer_studies(data, path, label, revision):
             series[name] = dict(rate=metric("ns", ops * 1e9), group=metric("groups", ops),
                                 round_p50=metric("round_p50_ns"), round_p99=metric("round_p99_ns"),
                                 cpu=[v / ops for v in metric("cpu_us")], rss=metric("rss_kib"))
-            if name not in controls and (cap or gap or controls or limit > 169 or any("growth" in r for r in runs)):
+            if name not in controls and (staged or cap or gap or controls or limit > 169 or any("growth" in r for r in runs)):
                 for r in runs:
                     if "growth" not in r:
                         raise ValueError("missing QD04 frame measurements")
                     check_growth(r["growth"], ops, r["groups"], capacity)
+                    if staged and r["growth"] != BLOCK * rounds * ((width + CAPACITY - 1) // CAPACITY):
+                        raise ValueError("wrong frame count for fixed publications")
                 series[name]["bytes"] = metric("growth")
         storage = "disk" if directory == "build" else directory
         title = f"{workers} producer{'s' if workers != 1 else ''} · {width} per round · {storage}"
         key = ["Producers", directory, workers, width, limit, rows, ops, env if controls else data["platform"]]
+        if staged:
+            key[0] = "Staging"
+            title = f"WAL staging · {rows:,} rows · {width:,} per round · {storage}"
         if cap or gap:
             key.extend([cap, gap])
             if cap:
@@ -123,7 +134,7 @@ def producer_studies(data, path, label, revision):
 
 def study(path, label, revision):
     data = json.loads(path.read_text())
-    if data.get("shared_groups"):
+    if data.get("shared_groups") or data.get("staged_pipeline"):
         yield from producer_studies(data, path, label, revision)
         return
     if data.get("parallel_replies"):

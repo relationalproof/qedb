@@ -44,9 +44,9 @@ Commands use one line each. The example prints `42`.
 ```sh
 ./bazel-bin/qedb --prepared <<'END'
 prepare 0 CREATE TABLE kv(id INTEGER PRIMARY KEY, value INTEGER NOT NULL)
+run 0
 prepare 1 INSERT INTO kv VALUES(?,?)
 prepare 2 SELECT SUM(value) FROM kv WHERE id BETWEEN ? AND ?
-run 0
 run 1 1 40
 run 1 2 2
 run 2 1 2

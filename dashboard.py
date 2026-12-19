@@ -120,6 +120,12 @@ def study(path, label, revision):
                         raise ValueError("invalid group or latency counters")
             elif not reads:
                 metrics["bytes"] = summary([v["growth"] for v in runs], repeats)
+            if reads and "profiles" in data:
+                profiles = data["profiles"][case][name]
+                metrics["rss"] = summary([p["rss_kib"] for p in profiles], repeats)
+            if "Compact" in results and name in ("QEDB", "Compact"):
+                opens = data["profiles"][case][name] if reads else runs
+                metrics["open"] = summary([r["open_ns"] for r in opens], repeats)
             if name == "Adaptive":
                 name = f"Adaptive {data['adaptive_us']} µs"
             elif name == "Prior":

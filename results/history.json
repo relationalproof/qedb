@@ -8,6 +8,8 @@
   ["embedded-mixed-10m.json", "10M rows", "dd58f89"],
   ["embedded-mixed-100m.json", "Original 100M", "e151580"],
   ["embedded-mixed-packed-100m.json", "Packed 100M", "a3ab43e"],
+  ["compact-mixed-100m.json", "Compact 100M", "944785b"],
+  ["compact-reads-100m.json", "Compact 100M", "944785b"],
   ["reader-contention.json", "Shared reads", "95c6207"],
   ["publication.json", "Page updates", "dd58f89"]
 ]

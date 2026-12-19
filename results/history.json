@@ -7,5 +7,6 @@
   ["embedded-mixed-adaptive.json", "Adaptive", "c3d8a2d"],
   ["embedded-mixed-10m.json", "10M rows", "dd58f89"],
   ["embedded-mixed-100m.json", "Original 100M", "e151580"],
+  ["reader-contention.json", "Shared reads", "95c6207"],
   ["publication.json", "Page updates", "dd58f89"]
 ]

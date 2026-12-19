@@ -23,6 +23,31 @@ def summary(values, count, reciprocal=None):
 
 def study(path, label, revision):
     data = json.loads(path.read_text())
+    if "contention" in data:
+        repeats, rows, writes = data["repeats"], data["rows"], data["writes"]
+        batch = data["batch_size"]
+        if min(rows, repeats, writes, batch) < 1 or not data["contention"]:
+            raise ValueError("invalid reader study")
+        for case in data["contention"]:
+            series = {}
+            readers = case["readers"]
+            for mode in ("scalar", "batch"):
+                runs = case["results"][mode]
+                for field in ("keys", "ns", "read_samples"):
+                    summary([r[field] for r in runs], repeats)
+                if any(r["keys"] % batch or sum(r[k + "_total_ns"] for k in
+                       ("wait", "sync", "refresh")) > r["ns"] for r in runs):
+                    raise ValueError("invalid reader counters")
+                rates = [r["keys"] * 1e9 / r["ns"] for r in runs]
+                metrics = {"rate": [min(rates), statistics.median(rates), max(rates)]}
+                for key in ("read_p99", "write_p99", "sync_p50", "sync_p99", "wait_p50", "wait_p99"):
+                    metrics[key] = summary([r[key + "_ns"] for r in runs], repeats)
+                series[mode] = metrics
+            yield dict(kind="Contention", title=f"{readers} reader{'s' if readers != 1 else ''} · one writer",
+                       detail=f"{batch} keys per round", label=label, revision=revision, file=path.name,
+                       rows=rows, ops=writes, repeats=repeats, env=[data["platform"], None, None],
+                       key=["Contention", readers, batch, rows, writes, data["platform"]], series=series)
+        return
     if "revisions" in data:
         repeats, writes = data["repeats"], data["writes"]
         if min(repeats, writes) < 1 or not data["samples"]:

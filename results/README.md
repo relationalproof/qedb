@@ -21,7 +21,7 @@ python3 dashboard.py --preview build/local.json
 ```
 
 Open `build/dashboard.html`. The preview also accepts output from
-`embedded_bench.py`, `embedded_writes.py` and `publication_bench.py`.
+`embedded_bench.py`, `embedded_writes.py` `publication_bench.py` and `reader_bench.py`.
 To preserve a run, save
 its JSON in `results/`, append its filename, label and short revision as
 a triple in `results/history.json`, and run `python3 dashboard.py`.
@@ -29,6 +29,10 @@ Commit the samples, manifest and refreshed dashboard together.
 `./test.sh` runs `python3 dashboard.py --check` to catch stale results.
 
 ## Studies
+
+The [reader contention study](reader-contention.md) times WAL sync,
+the writer waiting for the publication lock and batched lookups under
+continuous reads. The Contention tab shows the results by reader count.
 
 The [ten-million-row mixed study](publication.md) compares incremental
 snapshot publication with the previous writer, SQLite and Turso. It

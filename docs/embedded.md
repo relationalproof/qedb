@@ -210,7 +210,9 @@ keys. Errors leave the output unchanged. An empty batch still checks the
 writer's health. One shared lock covers the batch. The call copies scalar
 values into the reusable buffer without cloning pages or allocating a new
 snapshot. Large batches can delay publication, so keep unrelated reads
-in separate calls when they can observe different versions.
+in separate calls when they can observe different versions. The
+[reader contention study](../results/reader-contention.md) measures
+lookup throughput, sync time and publication lock waits.
 
 See the [mixed workload study](../results/embedded-mixed.md) for
 throughput, write latency and the number of requests per publication.

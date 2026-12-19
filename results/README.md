@@ -32,6 +32,14 @@ Commit the samples, manifest and refreshed dashboard together.
 
 ## Studies
 
+The [repeated-update study](bitmap-wal.md) compares transaction-local
+duplicate elimination and buffered writes. Under **Writes**, choose
+4,096 updates on 65,536 rows and compare the full table with **512 active keys**.
+**Sorted slots** shows the first implementation. **Bitmap WAL** adds
+a bounded bitmap and compares against the original writer and the
+buffered writer with sorting. The report also includes Linux syscall
+counts and a separate CPU diagnostic.
+
 The [multi-frame WAL study](multiframe.md) compares the previous and
 current direct writer, grouped and pipelined submissions, an index,
 SQLite and Turso. In **Writes**, select 1,024 updates per transaction

@@ -109,7 +109,15 @@ file in a browser to compare throughput, write latency and group sizes
 across runs. The [benchmark index](results/README.md) includes the
 commands for adding local measurements.
 
-With 1,024 random increments per transaction on 65,536 rows,
+With 4,096 increments per transaction on 512 active keys in a 65,536-row
+table, [logging each changed slot once](results/bitmap-wal.md) cut WAL
+growth over 48 commits from **4,800 KiB to 768 KiB**. QEDB handled
+589,489 updates/s, SQLite 271,048 and Turso 221,054. The QEDB median
+rose 6.2% with overlapping trial ranges. With all keys active, growth
+fell 4% and throughput fell 0.6%. QEDB uses typed edits and both
+controls use prepared SQL.
+
+In an earlier run with 1,024 random increments per transaction on 65,536 rows,
 [packing updates across WAL frames](results/multiframe.md) reduced file
 growth over 48 commits from **47.78 MiB to 1.31 MiB**. The direct writer
 reached **167,247 updates/s**, up 50.3% in a seven-trial comparison.

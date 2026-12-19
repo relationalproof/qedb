@@ -196,14 +196,14 @@ fn run() -> DbResult<()> {
             checkpoint = true;
             continue;
         }
-        if flag == "--wal" || flag == "--wal-delta" {
+        if matches!(flag.as_str(), "--wal" | "--wal-delta" | "--wal-packed") {
             if format != Format::Default {
                 return Err("choose one WAL format");
             }
-            format = if flag == "--wal" {
-                Format::Wal
-            } else {
-                Format::Delta
+            format = match flag.as_str() {
+                "--wal" => Format::Wal,
+                "--wal-packed" => Format::Packed,
+                _ => Format::Delta,
             };
             continue;
         }
@@ -249,7 +249,7 @@ fn run() -> DbResult<()> {
             "--export" if export.is_none() => export = Some(path),
             _ => {
                 return Err(
-                    "usage: qedb [--db FILE [--read-only | --serve SOCKET [--serializable] [--overlap] [--pipeline] [--group-wait-us W [--adaptive-group]]] [--wal | --wal-delta] [--checkpoint | --repack | --auto-checkpoint N] [--group-commit N] | --import FILE] [--export NEW_FILE] [--check] [--prepared]",
+                    "usage: qedb [--db FILE [--read-only | --serve SOCKET [--serializable] [--overlap] [--pipeline] [--group-wait-us W [--adaptive-group]]] [--wal | --wal-delta | --wal-packed] [--checkpoint | --repack | --auto-checkpoint N] [--group-commit N] | --import FILE] [--export NEW_FILE] [--check] [--prepared]",
                 );
             }
         }

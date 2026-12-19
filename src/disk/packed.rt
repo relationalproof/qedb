@@ -1,0 +1,118 @@
+// QP05 only. A frame starts a fresh page run. Tag bits 7..6 select
+// 0/1/2/4 page bytes (0 repeats the last page). Bits 5..3 and 2..0
+// store the signed key and value widths minus one, respectively.
+use super::{BAD, BLOCK, Change, DbResult, Page, get, layout, put};
+
+const PAGE_BYTES: [usize; 4] = [0, 1, 2, 4];
+
+fn page_code(previous: usize, page: usize) -> usize {
+    if previous == page {
+        0
+    } else if page <= u8::MAX as usize {
+        1
+    } else if page <= u16::MAX as usize {
+        2
+    } else {
+        3
+    }
+}
+
+// Drop redundant copies of the sign bit, retaining at least one.
+fn width(x: i64) -> usize {
+    let redundant = (x ^ (x >> 63)).leading_zeros() - 1;
+    8 - (redundant / 8) as usize
+}
+
+fn signed(bytes: &[u8]) -> DbResult<i64> {
+    let mut raw = [0; 8];
+    raw[..bytes.len()].copy_from_slice(bytes);
+    let shift = (8 - bytes.len()) * 8;
+    let x = (i64::from_le_bytes(raw) << shift) >> shift;
+    if width(x) != bytes.len() {
+        return Err(BAD);
+    }
+    Ok(x)
+}
+
+// A failed fit leaves every byte untouched. Retry on a fresh frame,
+// where the page number must be explicit even if the same run continues.
+pub(super) fn push(buf: &mut [u8], previous: usize, change: &Change) -> bool {
+    let start = get(buf, 8).max(32);
+    let code = page_code(previous, change.page);
+    let p = PAGE_BYTES[code];
+    let k = width(change.key);
+    let v = width(change.value);
+    let Some(end) = layout::packed_end(start, 2 + p + k + v) else {
+        return false;
+    };
+    buf[start] = ((code << 6) | ((k - 1) << 3) | (v - 1)) as u8;
+    buf[start + 1] = change.index as u8;
+    let at = start + 2;
+    buf[at..at + p].copy_from_slice(&(change.page as u32).to_le_bytes()[..p]);
+    buf[at + p..end - v].copy_from_slice(&change.key.to_le_bytes()[..k]);
+    buf[end - v..end].copy_from_slice(&change.value.to_le_bytes()[..v]);
+    let count = get(buf, 16);
+    put(buf, 8, end);
+    put(buf, 16, count + 1);
+    true
+}
+
+pub(super) fn replay(buf: &[u8], pages: &mut [Page], compact: bool) -> DbResult<()> {
+    let used = get(buf, 8);
+    let count = get(buf, 16);
+    if !(37..=BLOCK).contains(&used)
+        || get(buf, 12) != 0
+        || count == 0
+        || count > (used - 32) / 4
+        || buf[used..].iter().any(|&b| b != 0)
+    {
+        return Err(BAD);
+    }
+    let mut previous = 0;
+    let mut start = 32;
+    for _ in 0..count {
+        if start >= used {
+            return Err(BAD);
+        }
+        let tag = buf[start] as usize;
+        let code = tag >> 6;
+        let p = PAGE_BYTES[code];
+        let k = ((tag >> 3) & 7) + 1;
+        let v = (tag & 7) + 1;
+        let end = layout::packed_end(start, 2 + p + k + v).ok_or(BAD)?;
+        if end > used {
+            return Err(BAD);
+        }
+        let slot = buf[start + 1] as usize;
+        let at = start + 2;
+        let page = if p == 0 {
+            previous
+        } else {
+            let mut raw = [0; 4];
+            raw[..p].copy_from_slice(&buf[at..at + p]);
+            u32::from_le_bytes(raw) as usize
+        };
+        if page == 0 || page_code(previous, page) != code {
+            return Err(BAD);
+        }
+        let key = signed(&buf[at + p..end - v])?;
+        let value = signed(&buf[end - v..end])?;
+        if compact && previous != 0 && previous != page {
+            pages[previous].compress_leaf();
+        }
+        let leaf = pages.get_mut(page).ok_or(BAD)?;
+        if !leaf.leaf || slot >= leaf.len() || leaf.at(slot).0 != key {
+            return Err(BAD);
+        }
+        leaf.set_value(slot, value);
+        previous = page;
+        start = end;
+    }
+    if start != used {
+        return Err(BAD);
+    }
+    if compact {
+        pages[previous].compress_leaf();
+    }
+    Ok(())
+}

@@ -1,6 +1,8 @@
 // Two alternating 4 KiB headers publish a prefix of the append-only log.
 // QH02 syncs before and after publication. QW03 binds the new header
 // to all appended frames and validates the entire group during replay.
+mod packed;
+
 use crate::{
     DbResult, layout,
     pager::{Page, Pager},
@@ -18,6 +20,7 @@ const LEAF: usize = 1;
 const BRANCH: usize = 2;
 const COMMIT: usize = 3;
 const DELTA: usize = 4;
+const PACKED: usize = 5;
 const PER_FRAME: usize = 169;
 const BUFFER_FRAMES: usize = 32;
 
@@ -26,6 +29,7 @@ pub enum Format {
     Default,
     Wal,
     Delta,
+    Packed,
 }
 
 struct Change {
@@ -65,11 +69,12 @@ impl Log {
         // value transaction every occurrence reads the same final value.
         // Coalesce only after all edits (including overflow checks) ran,
         // before choosing images or copying records for a staged writer.
-        if format == Format::Delta && slots.len() > 1 {
+        let track = matches!(format, Format::Delta | Format::Packed);
+        if track && slots.len() > 1 {
             // Each leaf has at most 254 entries. A bit per slot avoids
             // sorting dense batches. Bound scratch space at 32 KiB and
             // avoid a table-sized allocation for sparse requests.
-            if pages.len() <= 1024 && pages.len() <= slots.len() * 4 {
+            if format == Format::Delta && pages.len() <= 1024 && pages.len() <= slots.len() * 4 {
                 let mut seen = vec![[0u64; 4]; pages.len()];
                 slots.retain(|&(page, index)| {
                     let word = &mut seen[page][index / 64];
@@ -86,7 +91,7 @@ impl Log {
         // A page image per dirty page plus a commit marker can be
         // smaller for dense updates on a few leaves. A preceding
         // partial frame can only make packed changes cheaper to append.
-        let slots = if format == Format::Delta
+        let slots = if track
             && layout::delta_frames(0, slots.len()).is_some_and(|n| n <= dirty.len() + 1)
         {
             slots.as_slice()
@@ -158,10 +163,11 @@ pub struct Store {
     repair: Option<Head>,
     group_size: usize,
     pending: usize,
-    // Encoded QD04 frames awaiting one contiguous write. Only the final
+    // Encoded delta frames awaiting one contiguous write. Only the final
     // frame may be partial. No frame here is part of a published header.
     delta: Vec<u8>,
     records: usize,
+    last_page: usize,
 }
 
 fn put(bytes: &mut [u8], at: usize, n: usize) {
@@ -199,8 +205,15 @@ fn padded_checksum(bytes: &[u8]) -> i64 {
     hash as i64
 }
 
-fn frame_size(kind: usize, count: usize) -> usize {
-    if kind == COMMIT {
+fn frame_size(kind: usize, count: usize, id: usize) -> usize {
+    if kind == PACKED {
+        // The packed frame's ID field stores the exclusive payload end.
+        if (32..=BLOCK).contains(&id) {
+            id
+        } else {
+            BLOCK
+        }
+    } else if kind == COMMIT {
         32
     } else if kind == DELTA {
         match layout::delta_offset(count.saturating_sub(1)) {
@@ -215,7 +228,7 @@ fn frame_size(kind: usize, count: usize) -> usize {
 }
 
 fn frame_checksum(bytes: &[u8]) -> i64 {
-    let size = frame_size(get(bytes, 4), get(bytes, 16));
+    let size = frame_size(get(bytes, 4), get(bytes, 16), get(bytes, 8));
     // Disk padding is untrusted. Hash every byte if any padding is nonzero.
     const ZERO: [u8; BLOCK] = [0; BLOCK];
     if bytes[size..] == ZERO[size..] {
@@ -236,10 +249,10 @@ impl Head {
     fn encode(&self, slot: usize, format: Format) -> Vec<u8> {
         let mut buf = vec![0; BLOCK];
         if format != Format::Default {
-            buf[..4].copy_from_slice(if format == Format::Delta {
-                b"QD04"
-            } else {
-                b"QW03"
+            buf[..4].copy_from_slice(match format {
+                Format::Packed => b"QP05",
+                Format::Delta => b"QD04",
+                _ => b"QW03",
             });
             put(&mut buf, 12, self.start);
             buf[16..24].copy_from_slice(&self.digest.to_le_bytes());
@@ -447,6 +460,7 @@ impl Store {
                 pending: 0,
                 delta: Vec::new(),
                 records: 0,
+                last_page: 0,
             },
             pager,
         ))
@@ -500,6 +514,13 @@ impl Store {
             let id = get(&data, 8);
             let next = get(&data, 12);
             let count = get(&data, 16);
+            if kind == PACKED {
+                if format != Format::Packed || root == 0 || pending != 0 {
+                    return Err(BAD);
+                }
+                packed::replay(&data, &mut pages, compact)?;
+                continue;
+            }
             if kind == DELTA {
                 // Only a whole publication may be recovered. One transaction
                 // can span multiple frames inside the same checksummed group.
@@ -702,7 +723,7 @@ impl Store {
         put(bytes, 12, next);
         put(bytes, 16, count);
         put(bytes, 20, block);
-        let sum = padded_checksum(&bytes[..frame_size(kind, count)]);
+        let sum = padded_checksum(&bytes[..frame_size(kind, count, id)]);
         bytes[24..32].copy_from_slice(&sum.to_le_bytes());
         sum
     }
@@ -726,14 +747,34 @@ impl Store {
         Ok(())
     }
 
+    fn buffer_packed(&mut self, change: Change) -> DbResult<()> {
+        let len = self.delta.len();
+        if len == 0 || !packed::push(&mut self.delta[len - BLOCK..], self.last_page, &change) {
+            if len == BUFFER_FRAMES * BLOCK {
+                self.flush_changes()?;
+            }
+            let start = self.delta.len();
+            self.delta.resize(start + BLOCK, 0);
+            if !packed::push(&mut self.delta[start..], 0, &change) {
+                return Err(BAD);
+            }
+        }
+        self.last_page = change.page;
+        Ok(())
+    }
+
     fn flush_changes(&mut self) -> DbResult<()> {
-        if self.records == 0 {
+        if self.delta.is_empty() {
             return Ok(());
         }
         let mut digest = self.digest;
         for (i, buf) in self.delta.chunks_exact_mut(BLOCK).enumerate() {
-            let count = (self.records - i * PER_FRAME).min(PER_FRAME);
-            let sum = Self::stamp(buf, self.blocks + i, DELTA, 0, 0, count);
+            let (kind, id, count) = if self.format == Format::Packed {
+                (PACKED, get(buf, 8), get(buf, 16))
+            } else {
+                (DELTA, 0, (self.records - i * PER_FRAME).min(PER_FRAME))
+            };
+            let sum = Self::stamp(buf, self.blocks + i, kind, id, 0, count);
             digest = extend(digest, sum);
         }
         // On a short write the pending group cannot be published on exit.
@@ -745,6 +786,7 @@ impl Store {
         self.blocks += self.delta.len() / BLOCK;
         self.delta.clear();
         self.records = 0;
+        self.last_page = 0;
         self.pending = pending;
         Ok(())
     }
@@ -792,7 +834,17 @@ impl Store {
             self.sync_before_reuse = false;
             self.repair = None;
         }
-        if changes.len() != 0 {
+        if self.format == Format::Packed && changes.len() != 0 {
+            // Conservatively budget a fresh run of 24-byte records. Even
+            // with explicit page IDs each packed record uses at most 22.
+            let extra = layout::delta_frames(0, changes.len()).ok_or(BAD)?;
+            if self.blocks + self.delta.len() / BLOCK + extra > u32::MAX as usize {
+                return Err("database block limit reached");
+            }
+            for change in changes {
+                self.buffer_packed(change)?;
+            }
+        } else if changes.len() != 0 {
             // Reserve the whole transaction before appending any of it.
             // pending counts transactions, including when a frame fills
             // halfway through one. Only publish at the end of this call.

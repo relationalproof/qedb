@@ -1,0 +1,965 @@
+{
+  "platform": "Linux-7.2.15-1-omarchy-x86_64-with-glibc2.44",
+  "prior": "qedb-70a8922",
+  "rows": 16384,
+  "transactions": 16,
+  "pairs": 10,
+  "directory": "build",
+  "mode": "paired",
+  "samples": {
+    "QH02-33": {
+      "prior": [
+        {
+          "ns": 203906462,
+          "user_us": 4645,
+          "system_us": 9363
+        },
+        {
+          "ns": 213832426,
+          "user_us": 6308,
+          "system_us": 8158
+        },
+        {
+          "ns": 564782318,
+          "user_us": 2916,
+          "system_us": 287980
+        },
+        {
+          "ns": 203115417,
+          "user_us": 2545,
+          "system_us": 10150
+        },
+        {
+          "ns": 197252508,
+          "user_us": 6633,
+          "system_us": 5699
+        },
+        {
+          "ns": 200103406,
+          "user_us": 963,
+          "system_us": 11566
+        },
+        {
+          "ns": 201311183,
+          "user_us": 2342,
+          "system_us": 10616
+        },
+        {
+          "ns": 201763842,
+          "user_us": 4071,
+          "system_us": 8475
+        },
+        {
+          "ns": 211967167,
+          "user_us": 689,
+          "system_us": 12241
+        },
+        {
+          "ns": 211536840,
+          "user_us": 2698,
+          "system_us": 9945
+        }
+      ],
+      "current": [
+        {
+          "ns": 188904554,
+          "user_us": 1209,
+          "system_us": 11357
+        },
+        {
+          "ns": 209315562,
+          "user_us": 5434,
+          "system_us": 12641
+        },
+        {
+          "ns": 207426266,
+          "user_us": 6054,
+          "system_us": 8121
+        },
+        {
+          "ns": 190616796,
+          "user_us": 1745,
+          "system_us": 8905
+        },
+        {
+          "ns": 199439921,
+          "user_us": 3681,
+          "system_us": 11004
+        },
+        {
+          "ns": 207843650,
+          "user_us": 3863,
+          "system_us": 8662
+        },
+        {
+          "ns": 207931535,
+          "user_us": 2909,
+          "system_us": 12288
+        },
+        {
+          "ns": 199669482,
+          "user_us": 3350,
+          "system_us": 10083
+        },
+        {
+          "ns": 217111699,
+          "user_us": 5303,
+          "system_us": 7545
+        },
+        {
+          "ns": 216703243,
+          "user_us": 3544,
+          "system_us": 13096
+        }
+      ]
+    },
+    "QW03-1": {
+      "prior": [
+        {
+          "ns": 102028668,
+          "user_us": 3439,
+          "system_us": 1137
+        },
+        {
+          "ns": 159553092,
+          "user_us": 0,
+          "system_us": 6214
+        },
+        {
+          "ns": 102528726,
+          "user_us": 0,
+          "system_us": 5555
+        },
+        {
+          "ns": 101567552,
+          "user_us": 0,
+          "system_us": 5804
+        },
+        {
+          "ns": 115562943,
+          "user_us": 731,
+          "system_us": 5185
+        },
+        {
+          "ns": 103060354,
+          "user_us": 911,
+          "system_us": 4485
+        },
+        {
+          "ns": 110027005,
+          "user_us": 0,
+          "system_us": 6604
+        },
+        {
+          "ns": 99067432,
+          "user_us": 1973,
+          "system_us": 4008
+        },
+        {
+          "ns": 98223608,
+          "user_us": 977,
+          "system_us": 4796
+        },
+        {
+          "ns": 111164820,
+          "user_us": 0,
+          "system_us": 7011
+        }
+      ],
+      "current": [
+        {
+          "ns": 101989254,
+          "user_us": 689,
+          "system_us": 4731
+        },
+        {
+          "ns": 101489045,
+          "user_us": 0,
+          "system_us": 4807
+        },
+        {
+          "ns": 105699896,
+          "user_us": 0,
+          "system_us": 6192
+        },
+        {
+          "ns": 103252815,
+          "user_us": 1048,
+          "system_us": 5271
+        },
+        {
+          "ns": 99741396,
+          "user_us": 0,
+          "system_us": 4953
+        },
+        {
+          "ns": 100171974,
+          "user_us": 1771,
+          "system_us": 3558
+        },
+        {
+          "ns": 132214185,
+          "user_us": 1892,
+          "system_us": 3723
+        },
+        {
+          "ns": 100454895,
+          "user_us": 1206,
+          "system_us": 4850
+        },
+        {
+          "ns": 107240186,
+          "user_us": 915,
+          "system_us": 5451
+        },
+        {
+          "ns": 106668644,
+          "user_us": 1180,
+          "system_us": 5723
+        }
+      ]
+    },
+    "QW03-31": {
+      "prior": [
+        {
+          "ns": 110953674,
+          "user_us": 996,
+          "system_us": 10085
+        },
+        {
+          "ns": 153453046,
+          "user_us": 1870,
+          "system_us": 7636
+        },
+        {
+          "ns": 115094824,
+          "user_us": 4806,
+          "system_us": 4932
+        },
+        {
+          "ns": 120786444,
+          "user_us": 5235,
+          "system_us": 4191
+        },
+        {
+          "ns": 123705390,
+          "user_us": 2757,
+          "system_us": 6632
+        },
+        {
+          "ns": 112674503,
+          "user_us": 3646,
+          "system_us": 6333
+        },
+        {
+          "ns": 119644410,
+          "user_us": 1716,
+          "system_us": 8536
+        },
+        {
+          "ns": 124947741,
+          "user_us": 3174,
+          "system_us": 9070
+        },
+        {
+          "ns": 111400212,
+          "user_us": 1206,
+          "system_us": 8358
+        },
+        {
+          "ns": 137207744,
+          "user_us": 3568,
+          "system_us": 9385
+        }
+      ],
+      "current": [
+        {
+          "ns": 117365365,
+          "user_us": 3207,
+          "system_us": 8745
+        },
+        {
+          "ns": 116746102,
+          "user_us": 2568,
+          "system_us": 9203
+        },
+        {
+          "ns": 110054386,
+          "user_us": 0,
+          "system_us": 10677
+        },
+        {
+          "ns": 112453428,
+          "user_us": 3165,
+          "system_us": 7923
+        },
+        {
+          "ns": 113137571,
+          "user_us": 3486,
+          "system_us": 6929
+        },
+        {
+          "ns": 119938412,
+          "user_us": 5966,
+          "system_us": 5972
+        },
+        {
+          "ns": 117925044,
+          "user_us": 4522,
+          "system_us": 10942
+        },
+        {
+          "ns": 126011697,
+          "user_us": 4920,
+          "system_us": 9789
+        },
+        {
+          "ns": 107701342,
+          "user_us": 3888,
+          "system_us": 5219
+        },
+        {
+          "ns": 120377626,
+          "user_us": 989,
+          "system_us": 10562
+        }
+      ]
+    },
+    "QW03-32": {
+      "prior": [
+        {
+          "ns": 117015017,
+          "user_us": 4174,
+          "system_us": 6362
+        },
+        {
+          "ns": 126042576,
+          "user_us": 928,
+          "system_us": 10035
+        },
+        {
+          "ns": 119263526,
+          "user_us": 2442,
+          "system_us": 8831
+        },
+        {
+          "ns": 114072215,
+          "user_us": 903,
+          "system_us": 9091
+        },
+        {
+          "ns": 112677098,
+          "user_us": 5041,
+          "system_us": 5048
+        },
+        {
+          "ns": 113487308,
+          "user_us": 3286,
+          "system_us": 6678
+        },
+        {
+          "ns": 109446405,
+          "user_us": 1858,
+          "system_us": 8290
+        },
+        {
+          "ns": 118279399,
+          "user_us": 0,
+          "system_us": 10623
+        },
+        {
+          "ns": 110478081,
+          "user_us": 3466,
+          "system_us": 6116
+        },
+        {
+          "ns": 112116816,
+          "user_us": 4485,
+          "system_us": 5372
+        }
+      ],
+      "current": [
+        {
+          "ns": 108750260,
+          "user_us": 4599,
+          "system_us": 5503
+        },
+        {
+          "ns": 111996690,
+          "user_us": 4411,
+          "system_us": 6147
+        },
+        {
+          "ns": 107798503,
+          "user_us": 3855,
+          "system_us": 5778
+        },
+        {
+          "ns": 109900268,
+          "user_us": 0,
+          "system_us": 9922
+        },
+        {
+          "ns": 144604453,
+          "user_us": 1741,
+          "system_us": 19311
+        },
+        {
+          "ns": 118335906,
+          "user_us": 3499,
+          "system_us": 6579
+        },
+        {
+          "ns": 108741393,
+          "user_us": 5428,
+          "system_us": 4099
+        },
+        {
+          "ns": 109561071,
+          "user_us": 4052,
+          "system_us": 5878
+        },
+        {
+          "ns": 112674322,
+          "user_us": 3503,
+          "system_us": 6154
+        },
+        {
+          "ns": 117441317,
+          "user_us": 4280,
+          "system_us": 5775
+        }
+      ]
+    },
+    "QW03-33": {
+      "prior": [
+        {
+          "ns": 115650376,
+          "user_us": 6079,
+          "system_us": 4035
+        },
+        {
+          "ns": 112299990,
+          "user_us": 3585,
+          "system_us": 6461
+        },
+        {
+          "ns": 132459164,
+          "user_us": 3890,
+          "system_us": 6081
+        },
+        {
+          "ns": 115289219,
+          "user_us": 4280,
+          "system_us": 5546
+        },
+        {
+          "ns": 112741328,
+          "user_us": 2358,
+          "system_us": 7246
+        },
+        {
+          "ns": 113347746,
+          "user_us": 4719,
+          "system_us": 6363
+        },
+        {
+          "ns": 113533895,
+          "user_us": 2761,
+          "system_us": 7341
+        },
+        {
+          "ns": 118815034,
+          "user_us": 5613,
+          "system_us": 4693
+        },
+        {
+          "ns": 113628623,
+          "user_us": 3715,
+          "system_us": 6592
+        },
+        {
+          "ns": 111102022,
+          "user_us": 1983,
+          "system_us": 8053
+        }
+      ],
+      "current": [
+        {
+          "ns": 113755632,
+          "user_us": 3103,
+          "system_us": 6273
+        },
+        {
+          "ns": 112595715,
+          "user_us": 4524,
+          "system_us": 4669
+        },
+        {
+          "ns": 110288816,
+          "user_us": 2227,
+          "system_us": 7692
+        },
+        {
+          "ns": 111446499,
+          "user_us": 913,
+          "system_us": 8349
+        },
+        {
+          "ns": 115226191,
+          "user_us": 4818,
+          "system_us": 4888
+        },
+        {
+          "ns": 113877359,
+          "user_us": 823,
+          "system_us": 8961
+        },
+        {
+          "ns": 110583269,
+          "user_us": 1194,
+          "system_us": 8479
+        },
+        {
+          "ns": 109791293,
+          "user_us": 3920,
+          "system_us": 5789
+        },
+        {
+          "ns": 118534478,
+          "user_us": 3607,
+          "system_us": 6302
+        },
+        {
+          "ns": 110892319,
+          "user_us": 4818,
+          "system_us": 4856
+        }
+      ]
+    },
+    "QW03-64": {
+      "prior": [
+        {
+          "ns": 123678490,
+          "user_us": 4199,
+          "system_us": 9394
+        },
+        {
+          "ns": 122541366,
+          "user_us": 6595,
+          "system_us": 7468
+        },
+        {
+          "ns": 121243831,
+          "user_us": 4747,
+          "system_us": 9643
+        },
+        {
+          "ns": 122833935,
+          "user_us": 1919,
+          "system_us": 11537
+        },
+        {
+          "ns": 139564066,
+          "user_us": 8048,
+          "system_us": 6122
+        },
+        {
+          "ns": 120349163,
+          "user_us": 9620,
+          "system_us": 3831
+        },
+        {
+          "ns": 121067831,
+          "user_us": 9262,
+          "system_us": 4213
+        },
+        {
+          "ns": 118609339,
+          "user_us": 5501,
+          "system_us": 8296
+        },
+        {
+          "ns": 122048471,
+          "user_us": 2375,
+          "system_us": 11827
+        },
+        {
+          "ns": 122712076,
+          "user_us": 6207,
+          "system_us": 7220
+        }
+      ],
+      "current": [
+        {
+          "ns": 121639224,
+          "user_us": 7151,
+          "system_us": 6364
+        },
+        {
+          "ns": 119383520,
+          "user_us": 6472,
+          "system_us": 6448
+        },
+        {
+          "ns": 123207747,
+          "user_us": 5809,
+          "system_us": 7466
+        },
+        {
+          "ns": 130777028,
+          "user_us": 6962,
+          "system_us": 5896
+        },
+        {
+          "ns": 118016537,
+          "user_us": 7818,
+          "system_us": 5214
+        },
+        {
+          "ns": 120316121,
+          "user_us": 6104,
+          "system_us": 7123
+        },
+        {
+          "ns": 119020670,
+          "user_us": 6769,
+          "system_us": 5852
+        },
+        {
+          "ns": 121464355,
+          "user_us": 8065,
+          "system_us": 4661
+        },
+        {
+          "ns": 131555790,
+          "user_us": 5812,
+          "system_us": 6859
+        },
+        {
+          "ns": 121952351,
+          "user_us": 4267,
+          "system_us": 8549
+        }
+      ]
+    },
+    "QD04-1": {
+      "prior": [
+        {
+          "ns": 98652273,
+          "user_us": 0,
+          "system_us": 5939
+        },
+        {
+          "ns": 99173370,
+          "user_us": 0,
+          "system_us": 5620
+        },
+        {
+          "ns": 126223215,
+          "user_us": 0,
+          "system_us": 5781
+        },
+        {
+          "ns": 93839272,
+          "user_us": 0,
+          "system_us": 5645
+        },
+        {
+          "ns": 97388722,
+          "user_us": 857,
+          "system_us": 5242
+        },
+        {
+          "ns": 93943848,
+          "user_us": 0,
+          "system_us": 5679
+        },
+        {
+          "ns": 98815268,
+          "user_us": 0,
+          "system_us": 5469
+        },
+        {
+          "ns": 93364190,
+          "user_us": 937,
+          "system_us": 4670
+        },
+        {
+          "ns": 97483209,
+          "user_us": 0,
+          "system_us": 5684
+        },
+        {
+          "ns": 94305787,
+          "user_us": 1556,
+          "system_us": 4495
+        }
+      ],
+      "current": [
+        {
+          "ns": 94442204,
+          "user_us": 0,
+          "system_us": 5932
+        },
+        {
+          "ns": 94959584,
+          "user_us": 2123,
+          "system_us": 3568
+        },
+        {
+          "ns": 98440806,
+          "user_us": 952,
+          "system_us": 4893
+        },
+        {
+          "ns": 97529376,
+          "user_us": 0,
+          "system_us": 6070
+        },
+        {
+          "ns": 94986425,
+          "user_us": 1911,
+          "system_us": 3861
+        },
+        {
+          "ns": 93753361,
+          "user_us": 1945,
+          "system_us": 3812
+        },
+        {
+          "ns": 95982393,
+          "user_us": 0,
+          "system_us": 5719
+        },
+        {
+          "ns": 93891530,
+          "user_us": 1586,
+          "system_us": 4088
+        },
+        {
+          "ns": 99190773,
+          "user_us": 1225,
+          "system_us": 4863
+        },
+        {
+          "ns": 100106401,
+          "user_us": 0,
+          "system_us": 5438
+        }
+      ]
+    },
+    "QP05-1": {
+      "prior": [
+        {
+          "ns": 99347968,
+          "user_us": 0,
+          "system_us": 5639
+        },
+        {
+          "ns": 100755650,
+          "user_us": 0,
+          "system_us": 5947
+        },
+        {
+          "ns": 102237480,
+          "user_us": 1494,
+          "system_us": 4452
+        },
+        {
+          "ns": 109628067,
+          "user_us": 0,
+          "system_us": 6309
+        },
+        {
+          "ns": 120489947,
+          "user_us": 1739,
+          "system_us": 4034
+        },
+        {
+          "ns": 98538730,
+          "user_us": 2405,
+          "system_us": 3691
+        },
+        {
+          "ns": 102099030,
+          "user_us": 2641,
+          "system_us": 4117
+        },
+        {
+          "ns": 102192335,
+          "user_us": 955,
+          "system_us": 5663
+        },
+        {
+          "ns": 99399014,
+          "user_us": 0,
+          "system_us": 6072
+        },
+        {
+          "ns": 97229924,
+          "user_us": 1499,
+          "system_us": 4496
+        }
+      ],
+      "current": [
+        {
+          "ns": 96996807,
+          "user_us": 1549,
+          "system_us": 4594
+        },
+        {
+          "ns": 96011377,
+          "user_us": 722,
+          "system_us": 5092
+        },
+        {
+          "ns": 95938841,
+          "user_us": 0,
+          "system_us": 5610
+        },
+        {
+          "ns": 96029462,
+          "user_us": 0,
+          "system_us": 5897
+        },
+        {
+          "ns": 103771398,
+          "user_us": 0,
+          "system_us": 5975
+        },
+        {
+          "ns": 98818244,
+          "user_us": 1107,
+          "system_us": 5447
+        },
+        {
+          "ns": 107503300,
+          "user_us": 1875,
+          "system_us": 5645
+        },
+        {
+          "ns": 110840121,
+          "user_us": 2244,
+          "system_us": 5584
+        },
+        {
+          "ns": 94618675,
+          "user_us": 716,
+          "system_us": 5025
+        },
+        {
+          "ns": 96941212,
+          "user_us": 645,
+          "system_us": 5202
+        }
+      ]
+    },
+    "QI06-1": {
+      "prior": [
+        {
+          "ns": 110459587,
+          "user_us": 0,
+          "system_us": 5447
+        },
+        {
+          "ns": 93404095,
+          "user_us": 3244,
+          "system_us": 2388
+        },
+        {
+          "ns": 95379011,
+          "user_us": 0,
+          "system_us": 5367
+        },
+        {
+          "ns": 93667881,
+          "user_us": 796,
+          "system_us": 4712
+        },
+        {
+          "ns": 98847679,
+          "user_us": 1069,
+          "system_us": 4290
+        },
+        {
+          "ns": 93637583,
+          "user_us": 0,
+          "system_us": 5546
+        },
+        {
+          "ns": 93733393,
+          "user_us": 0,
+          "system_us": 5448
+        },
+        {
+          "ns": 94956148,
+          "user_us": 0,
+          "system_us": 5327
+        },
+        {
+          "ns": 94957931,
+          "user_us": 0,
+          "system_us": 5495
+        },
+        {
+          "ns": 96795078,
+          "user_us": 1115,
+          "system_us": 4404
+        }
+      ],
+      "current": [
+        {
+          "ns": 98210373,
+          "user_us": 0,
+          "system_us": 5458
+        },
+        {
+          "ns": 95011401,
+          "user_us": 1843,
+          "system_us": 3642
+        },
+        {
+          "ns": 93499955,
+          "user_us": 906,
+          "system_us": 4487
+        },
+        {
+          "ns": 95716304,
+          "user_us": 1063,
+          "system_us": 4164
+        },
+        {
+          "ns": 95381516,
+          "user_us": 1452,
+          "system_us": 4203
+        },
+        {
+          "ns": 93276346,
+          "user_us": 0,
+          "system_us": 5140
+        },
+        {
+          "ns": 96075679,
+          "user_us": 5440,
+          "system_us": 0
+        },
+        {
+          "ns": 95814418,
+          "user_us": 0,
+          "system_us": 5331
+        },
+        {
+          "ns": 99065639,
+          "user_us": 0,
+          "system_us": 5483
+        },
+        {
+          "ns": 96588170,
+          "user_us": 0,
+          "system_us": 5363
+        }
+      ]
+    }
+  }
+}

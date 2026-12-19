@@ -32,6 +32,11 @@ Commit the samples, manifest and refreshed dashboard together.
 
 ## Studies
 
+The [WAL page study](frames.md) compares write counts, file bytes
+and time inside sync calls across all five native formats. Under
+**Writes**, choose **Page batches** for 16,384 rows to compare
+the QD04 writer with the prior build, an index, SQLite and Turso.
+
 The [adaptive pipeline study](window.md) records when waiting for
 another request added work to a group and when it returned empty.
 Under **Mixed** choose **Pipeline waits** for eight or 64 clients

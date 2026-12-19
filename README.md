@@ -113,6 +113,12 @@ file in a browser to compare throughput, write latency and group sizes
 across runs. The [benchmark index](results/README.md) includes the
 commands for adding local measurements.
 
+The [WAL page study](results/frames.md) follows a transaction that
+updates 33 leaves. Batching cut writes from 35 to 3 while keeping
+the same 140 KiB and sync points. The report compares full-page
+writes with small deltas and includes SQLite and Turso controls
+at 1, 32 and 8,192 updates per transaction.
+
 The [adaptive pipeline study](results/window.md) measures how
 often the preparer waits after every client has submitted a write.
 At eight clients, stopping at a repeated group size cut median

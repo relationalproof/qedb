@@ -83,14 +83,14 @@ main,.nav{padding:0 15px}.card{padding:18px 14px}.head{margin:18px 0}.filters{gr
 'use strict'
 const $ = id => document.getElementById(id)
 const studies = JSON.parse($('studies').textContent)
-const metrics = {rate:'Throughput',round_p50:'Round p50',round_p99:'Round p99',p50:'Write p50',p99:'Write p99',group:'Writes per group',cpu:'CPU per operation',bytes:'Log growth',refresh:'Reader refresh',rss:'Peak RSS',open:'QEDB open time',seed:'Initial file size',
+const metrics = {setup:'Allocation and setup sync',rate:'Throughput',round_p50:'Round p50',round_p99:'Round p99',p50:'Write p50',p99:'Write p99',group:'Writes per group',cpu:'CPU per operation',bytes:'Log growth',refresh:'Reader refresh',rss:'Peak RSS',open:'QEDB open time',seed:'Initial file size',
     joined:'Writes added during execution',queue_p50:'Queue p50',queue_p99:'Queue p99',refresh_p50:'Refresh p50',refresh_p99:'Refresh p99',
     read_p99:'Read round p99',write_p99:'Write p99',sync_p50:'File sync p50',sync_p99:'File sync p99',wait_p50:'Writer lock wait p50',wait_p99:'Writer lock wait p99'}
 const fmt = n => n.toLocaleString('en-US',{maximumFractionDigits:0})
 const names = {QEDB:'QEDB',Compact:'QEDB compact','Compact ce35fa7':'Prior compact','Compact 5a6a003':'Leaf search only',
     'Compact 5e4b6a0':'Prior compact','Compact 1941eb0':'Rank only','Compact a61971d':'Offset updates',Pipelined:'QEDB pipeline',Grouped:'QEDB grouped','Prior 40994a5':'Original WAL','Prior 8edd8bc':'Sort only','Prior 4cd4940':'Sort + buffer','Adaptive pipeline':'QD04 adaptive pipeline','Inline adaptive':'QI06 adaptive','Inline adaptive pipeline':'QI06 adaptive pipeline',Inline:'QEDB QI06','Inline pipeline':'QI06 pipeline',Packed:'QEDB QP05','Packed pipeline':'QP05 pipeline',Indexed:'QEDB + index',Serial:'QEDB serial',scalar:'QEDB · get',batch:'QEDB · get_many'}
 const name = key => names[key] || (key.startsWith('Adaptive') ? 'QEDB · '+key : key)
-const color = key => key==='Parallel replies'?'#05ae83':key==='Adaptive pipeline'?'#c45641':key.startsWith('Adaptive')?'#05ae83':({Previous:'#94a5ac','Inline change':'#658bd8','Unique pages':'#05ae83',Compact:'#05ae83','Compact ce35fa7':'#94a5ac','Compact 5a6a003':'#8468ad',
+const color = key => key.startsWith('fsync-')?'#186553':key.startsWith('fdatasync-')?'#658bd8':key==='Parallel replies'?'#05ae83':key==='Adaptive pipeline'?'#c45641':key.startsWith('Adaptive')?'#05ae83':({Previous:'#94a5ac','Inline change':'#658bd8','Unique pages':'#05ae83',Compact:'#05ae83','Compact ce35fa7':'#94a5ac','Compact 5a6a003':'#8468ad',
     'Compact 5e4b6a0':'#94a5ac','Compact 1941eb0':'#8468ad','Compact a61971d':'#8468ad',batch:'#186553',scalar:'#658bd8',QEDB:'#186553','Prior immediate':'#658bd8','Prior adaptive':'#8468ad',Batch:'#cf7041','Batch pipeline':'#a14e7c',Separate:'#658bd8',Shared:'#05ae83','Shared pipeline':'#186553','Shared adaptive':'#658bd8','Shared adaptive pipeline':'#8468ad','Separate pipeline':'#8468ad','Direct group':'#05ae83','Queued group':'#bf655b','Pipeline group':'#8468ad',Pipelined:'#8468ad',Grouped:'#bf655b','Prior 40994a5':'#94a5ac','Prior 8edd8bc':'#bf655b','Prior 4cd4940':'#8468ad','Inline adaptive':'#097c79','Inline adaptive pipeline':'#a14e7c',Inline:'#047caa','Inline pipeline':'#746047',Packed:'#8468ad','Packed pipeline':'#bf655b',Indexed:'#65b8a2',SQLite:'#658bd8',Turso:'#d5a251'}[key] || '#94a5ac')
 const key = item => JSON.stringify(item.key)
 function node(parent,tag,text='',cls=''){
@@ -134,7 +134,7 @@ function measures(){
 }
 function draw(){
     const all=matching(), s=all[Number($('run').value)], m=$('metric').value
-    const units={rate:{Reads:'queries/s',Mixed:'operations/s',WAL:'operations/s',Writes:'updates/s',Contention:'keys/s'}[s.kind],round_p50:'ms',round_p99:'ms',p50:'ms',p99:'ms',group:'writes',cpu:'µs',bytes:'KiB',refresh:'µs',rss:'MiB',open:'ms',seed:'MB',read_p99:'µs',write_p99:'ms',sync_p50:'ms',sync_p99:'ms',wait_p50:'µs',wait_p99:'µs',queue_p50:'µs',queue_p99:'µs',refresh_p50:'µs',refresh_p99:'µs',joined:'writes'}
+    const units={setup:'ms',rate:{Reads:'queries/s',Mixed:'operations/s',WAL:'operations/s',Writes:'updates/s',Contention:'keys/s'}[s.kind],round_p50:'ms',round_p99:'ms',p50:'ms',p99:'ms',group:'writes',cpu:'µs',bytes:'KiB',refresh:'µs',rss:'MiB',open:'ms',seed:'MB',read_p99:'µs',write_p99:'ms',sync_p50:'ms',sync_p99:'ms',wait_p50:'µs',wait_p99:'µs',queue_p50:'µs',queue_p99:'µs',refresh_p50:'µs',refresh_p99:'µs',joined:'writes'}
     const value=n=>m==='rate'?fmt(n):(n/({bytes:1024,rss:1024,read_p99:1000,wait_p50:1000,wait_p99:1000,queue_p50:1000,queue_p99:1000,refresh_p50:1000,refresh_p99:1000,joined:1,group:1,cpu:1,refresh:1000}[m]||1e6)).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2})
     const rows=Object.entries(s.series).filter(([,v])=>v[m]).map(([id,v])=>[id,...v[m]])
     const max=Math.max(1,...rows.map(r=>r[3]))
@@ -153,7 +153,9 @@ function draw(){
         node(line,'span',value(lo)+' – '+value(hi),'spread')
     }
     const alt=rows.find(r=>r[0].startsWith('Adaptive'))
-    $('summary').textContent=s.kind==='WAL' ?
+    $('summary').textContent=s.series['fsync-append'] ?
+        'One sync per group of independent increments. Reserve keeps the file length. Extend grows it before warmup, so timed growth is zero. Throughput excludes allocation and its setup sync. Only the experimental builds use fdatasync.' :
+        s.kind==='WAL' ?
         'Experimental QEDB builds. Both policies tested late arrivals here. The final policy admits them only in immediate mode. Queue time covers submission to execution. Sync, lock wait and refresh are per group.' :
         m==='cpu' ? 'Total user and system CPU time across all runner threads divided by timed operations. Includes startup, warmup and shutdown. Excludes seed creation and the independent reopen check.' :
         m==='open' ? 'QEDB only. Opening includes full WAL replay and tree validation. The throughput timer starts after setup and warmup.' :

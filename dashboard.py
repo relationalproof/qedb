@@ -132,8 +132,40 @@ def producer_studies(data, path, label, revision):
                    series=series)
 
 
+def barrier_studies(data, path, label, revision):
+    from barrier_bench import MODES, validate
+    rows, rounds, repeats = data["rows"], data["rounds"], data["repeats"]
+    directory = data["directory"]
+    if (rows < 2 or rounds < 1 or repeats < 1 or repeats % (2 * len(MODES))
+            or data["modes"] != MODES or not data["samples"]):
+        raise ValueError("invalid QD04 barrier study")
+    seen = set()
+    for case in data["samples"]:
+        width = case["width"]
+        if not 1 <= width <= 65536 or width in seen or set(case["results"]) != set(MODES):
+            raise ValueError("invalid QD04 barrier comparison")
+        seen.add(width)
+        ops = width * rounds
+        series = {}
+        for mode, runs in case["results"].items():
+            for run in runs:
+                validate(run, width, rounds, mode)
+            series[mode] = dict(
+                rate=summary([r["ns"] for r in runs], repeats, ops * 1e9),
+                sync_p50=summary([statistics.median_low(r["sync_ns"]) for r in runs], repeats),
+                setup=summary([r["setup_ns"] for r in runs], repeats),
+                bytes=summary([r["growth"] for r in runs], repeats, allow_zero=True))
+        yield dict(kind="Writes", title=f"QD04 sync · {width:,} per group · {directory}",
+                   detail=f"One key · {rounds} direct groups", rows=rows, ops=ops, repeats=repeats,
+                   label=label, revision=revision, file=path.name, env=[data["platform"], None, None],
+                   key=["Barriers", directory, rows, rounds, width, data["platform"]], series=series)
+
+
 def study(path, label, revision):
     data = json.loads(path.read_text())
+    if data.get("barrier_probe"):
+        yield from barrier_studies(data, path, label, revision)
+        return
     if data.get("shared_groups") or data.get("staged_pipeline"):
         yield from producer_studies(data, path, label, revision)
         return

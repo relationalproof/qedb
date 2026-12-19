@@ -56,6 +56,35 @@ def check_publications():
     print("PASS QD04 grouped counters, allocation sizes, alternating headers and sync failure")
 
 
+def check_barrier_dashboard():
+    results = {}
+    for mode in barrier_bench.MODES:
+        growth = 0 if mode.endswith("-extend") else 8192
+        results[mode] = [dict(ns=100+i, sync_ns=[25, 45], setup_ns=4, growth=growth,
+                              bytes=8256, calls=4) for i in range(12)]
+    case = dict(width=1, results=results)
+    data = dict(barrier_probe=True, rows=2, rounds=2, repeats=12, modes=barrier_bench.MODES,
+                platform="test", directory="build", samples=[case])
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "sync.json"
+        def read(**changes):
+            path.write_text(json.dumps({**data, **changes}))
+            return list(dashboard.study(path, "test", "local"))
+        study, = read()
+        series = study["series"]
+        assert series["fsync-extend"]["bytes"] == [0, 0, 0]
+        assert series["fsync-reserve"]["sync_p50"] == [25, 25, 25]
+        assert series["fdatasync-append"]["rate"] == [2e9/111, 2e9/105.5, 2e9/100]
+        for changes in (dict(repeats=6), dict(samples=[case, case]), dict(modes=[]),
+                        dict(samples=[dict(width=1, results={})]), dict(rounds=3)):
+            try:
+                read(**changes)
+            except ValueError:
+                continue
+            raise AssertionError("accepted invalid barrier study")
+    print("PASS dashboard barrier measurements and invalid studies")
+
+
 def check_frame_trace():
     seek = 'lseek(3, 8192, SEEK_SET) = 8192 <0.000004>'
     sync = 'fsync(3) = 0 <0.001234>'
@@ -610,6 +639,7 @@ def main():
     check_bursts()
     compare_barriers()
     check_publications()
+    check_barrier_dashboard()
     check_frame_trace()
     # Each submission can wait through the same sync. Queue totals can
     # exceed wall time, unlike non-overlapping phases on the writer.

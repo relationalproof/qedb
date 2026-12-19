@@ -196,8 +196,19 @@ def embedded_test(package):
             }""")
     applied = "replies.push((req, result));"
     assert source.count(applied) == 1
+    anchor = "    let mut older = 0;"
+    assert source.count(anchor) == 1
+    source = source.replace(anchor, anchor + """
+    let mut pause = std::env::var("QEDB_REFILL_GATE").ok();
+    let refill = pause.is_some();""")
     path.write_text(source.replace(applied, applied + """
-                if !bursts && replies.len() == 1 {
+                if let Some(path) = pause.take() {
+                    let mut gate = std::os::unix::net::UnixStream::connect(path).unwrap();
+                    let mut cmd = [0u8; 1];
+                    std::io::Read::read_exact(&mut gate, &mut cmd).unwrap();
+                    assert_eq!(cmd[0], b'Y');
+                }
+                if !bursts && !refill && replies.len() == 1 {
                     eprintln!("staged");
                 }"""))
     folder = package / "embedded"
@@ -385,6 +396,48 @@ def shared_gate(exe, test, tmp, policy, fail):
                     child.kill()
     actual = subprocess.check_output(cli, input=SCAN, text=True)
     assert actual in (("0|0\n", "0|2\n") if fail else ("0|32\n",))
+
+
+def batch_gate(exe, test, tmp, policy, fail):
+    db, gate = tmp / "data", str(tmp / "batch")
+    cli = [exe, "--db", db, "--wal-inline", "--check"]
+    subprocess.run(cli, input=CREATE+";INSERT INTO kv VALUES(0,0);", text=True, check=True)
+    env = dict(os.environ, QEDB_REFILL_GATE=gate, QEDB_SYNC_GATE=gate, QEDB_WAITERS="1")
+    cmd = [test, db, "inline", "fail" if fail else "ok", "batch-gate", policy]
+    with socket.socket(socket.AF_UNIX) as listener:
+        listener.settimeout(10)
+        listener.bind(gate)
+        listener.listen()
+        with subprocess.Popen(cmd, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                              stderr=subprocess.PIPE, bufsize=0) as child:
+            def expect(msg, stream=child.stdout):
+                assert select.select([stream], [], [], 10)[0], msg
+                assert stream.readline() == msg + b"\n", msg
+            try:
+                expect(b"started")
+                with closing(listener.accept()[0]) as applied:
+                    child.stdin.write(b"go\n")
+                    # Four consecutive tickets cross the wrap. Only three fit.
+                    expect(b"admitted")
+                    applied.sendall(b"Y")
+                with closing(listener.accept()[0]) as first:
+                    child.stdin.write(b"go\n")
+                    expect(b"waiting", child.stderr)
+                    first.sendall(b"N" if fail == 1 else b"Y")
+                if fail != 1:
+                    with closing(listener.accept()[0]) as second:
+                        expect(b"prefix")
+                        # This notification requires a still pending receipt.
+                        expect(b"waiting", child.stderr)
+                        second.sendall(b"N" if fail == 2 else b"Y")
+                expect(b"done")
+                assert child.wait(10) == 0
+            finally:
+                if child.poll() is None:
+                    child.kill()
+    # An unsuccessful sync can still leave its own complete header visible.
+    allowed = ((15,), (0, 7), (7, 15))[fail]
+    assert subprocess.check_output(cli, input=SCAN, text=True) in [f"0|{v}\n" for v in allowed]
 
 
 def queue_order(exe, test, tmp, fail):
@@ -699,6 +752,11 @@ if __name__ == "__main__":
                 with tempfile.TemporaryDirectory() as tmp:
                     shared_gate(Path(sys.argv[1]).resolve(), grouped, Path(tmp), policy, fail)
         print("PASS group reservation across ticket wrap, blocked admission, visibility and sync failure")
+        for policy in ("immediate", "pipeline", "adaptive-pipeline", "parallel"):
+            for fail in (0, 1, 2):
+                with tempfile.TemporaryDirectory() as tmp:
+                    batch_gate(Path(sys.argv[1]).resolve(), grouped, Path(tmp), policy, fail)
+        print("PASS batch prefix visibility, pending receipt, failed first or second sync and reopen")
         print("PASS stalled producer, ticket wrap, FIFO, full queue and blocked sender failure")
         with tempfile.TemporaryDirectory() as tmp:
             collect_during_sync(Path(sys.argv[1]).resolve(), test, Path(tmp))

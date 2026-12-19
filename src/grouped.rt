@@ -70,10 +70,11 @@ impl Completion {
     }
 }
 
-// All members of a reservation reach the publisher together, in
-// ticket order. Only the last one signals the caller. A failed or
-// abandoned reservation delivers no individual success results.
+// Publications complete in ticket order. Only the last ticket signals
+// the caller, even when earlier transactions have already committed.
+// A failed or abandoned batch delivers no individual success results.
 struct Outcomes {
+    together: bool,
     results: Mutex<Vec<DbResult<()>>>,
     done: Arc<Completion>,
 }
@@ -107,7 +108,8 @@ impl Reply {
     fn required(&self) -> usize {
         match self.0.as_ref().unwrap() {
             Target::One(_) => 1,
-            Target::Member(_, remaining) => *remaining,
+            Target::Member(group, remaining) if group.together => *remaining,
+            Target::Member(_, _) => 1,
         }
     }
 
@@ -484,15 +486,26 @@ impl GroupedWriter {
         Ok(())
     }
 
-    // Reserve one contiguous run. Populate the head last, so once
-    // visible it is safe to drain the whole run without another wait.
+    // All transactions share a publication and one receipt.
     pub fn submit_group(&self, transactions: Vec<Vec<Edit>>) -> DbResult<GroupReceipt> {
+        self.reserve_batch(transactions, true)
+    }
+
+    // A prefix can commit before the rest. An outer wait error does
+    // not undo that prefix. Keep one receipt and consecutive tickets.
+    pub fn submit_batch(&self, transactions: Vec<Vec<Edit>>) -> DbResult<GroupReceipt> {
+        self.reserve_batch(transactions, false)
+    }
+
+    // Populate the head last, so once visible all members are admitted.
+    fn reserve_batch(&self, transactions: Vec<Vec<Edit>>, together: bool) -> DbResult<GroupReceipt> {
         let count = transactions.len();
         if count == 0 || count > self.queue.capacity() {
             return Err("invalid group size");
         }
         self.prepare_submit(true)?;
         let group = Arc::new(Outcomes {
+            together,
             results: Mutex::new(Vec::with_capacity(count)),
             done: Arc::new(Completion {
                 status: Mutex::new(Status::Pending),

@@ -266,13 +266,14 @@ def producer_rounds(tmp):
 
 def shared_groups(tmp, mode, flags):
     for policy in ("immediate", "adaptive", "pipeline", "adaptive-pipeline", "parallel"):
-        db = tmp / f"shared-{mode}-{policy}"
-        cli = [ENGINE, "--db", db, *flags, "--check"]
-        subprocess.run(cli, input=CREATE+";INSERT INTO kv VALUES(0,0);", text=True, check=True)
-        subprocess.run([ROOT / "bazel-bin/embedded/group_check", db, mode, "ok", "shared", policy],
-                       timeout=20, check=True)
-        assert subprocess.check_output(cli, input=SCAN+";", text=True) == "0|107\n"
-    print("PASS concurrent group receipts, group limits, rejected edits, drop and shutdown", mode)
+        for method in ("shared", "batch"):
+            db = tmp / f"{method}-{mode}-{policy}"
+            cli = [ENGINE, "--db", db, *flags, "--check"]
+            subprocess.run(cli, input=CREATE+";INSERT INTO kv VALUES(0,0);", text=True, check=True)
+            subprocess.run([ROOT / "bazel-bin/embedded/group_check", db, mode, "ok", method, policy],
+                           timeout=20, check=True)
+            assert subprocess.check_output(cli, input=SCAN+";", text=True) == "0|107\n"
+    print("PASS concurrent group and batch receipts, group limits, rejected edits, drop and shutdown", mode)
 
 
 def direct_limit(tmp):

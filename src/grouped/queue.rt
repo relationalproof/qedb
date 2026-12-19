@@ -193,8 +193,8 @@ impl Inbox {
                 }
             }
         }
-        // Leave a run at the head for the next publication if it
-        // cannot fit in this one. Never skip over its first ticket.
+        // Only submit_group requires the entire run to fit. A batch
+        // can use the remaining slots without skipping any tickets.
         let required = state.request.as_ref()?.reply.required();
         if required > self.room {
             return None;

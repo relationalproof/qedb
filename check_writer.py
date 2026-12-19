@@ -228,6 +228,26 @@ def compact_recovery(tmp):
     print("PASS compact full delta frame, repeated slots, fallback, repair and plain reopen")
 
 
+def compact_transactions(tmp):
+    from embedded_writes import QEDB, seed, verify
+
+    folder = tmp / "compact-transactions"
+    folder.mkdir()
+    seed(folder, 512)
+    db = folder / "native"
+    trace = folder / "trace"
+    keys = [(i*17) % 512 for i in range(338)]
+    trace.write_bytes(b"".join(struct.pack("<q", 2*k) for k in keys))
+    before = db.stat().st_size
+    mode, elapsed, growth = subprocess.check_output(
+        [QEDB, db, trace, "169", "compact"], text=True, timeout=10).split()
+    assert mode == "compact" and int(elapsed) > 0 and int(growth) == 2*4096
+    assert db.stat().st_size == before + 3*4096  # Includes warmup.
+    expected = "".join(f"{2*i}|{-i + keys.count(i) + (i == 0)}\n" for i in range(512))
+    verify("Compact", db, expected, None)
+    print("PASS compact synchronous runner, full frames and recovered increments")
+
+
 def concurrent(tmp):
     from embedded_mixed import MIXED, inspect_seed, make_trace, save_oracle, seed
     from embedded_writes import verify
@@ -287,5 +307,6 @@ if __name__ == "__main__":
             encoded_updates(Path(tmp), mode, flags)
             grouped_routes(Path(tmp), mode, flags)
         compact_recovery(Path(tmp))
+        compact_transactions(Path(tmp))
         concurrent(Path(tmp))
         churn(Path(tmp))

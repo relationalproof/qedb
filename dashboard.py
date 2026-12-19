@@ -126,7 +126,8 @@ def study(path, label, revision):
             if reads and "profiles" in data:
                 profiles = data["profiles"][case][name]
                 metrics["rss"] = summary([p["rss_kib"] for p in profiles], repeats)
-            if "Compact" in results and (name in ("QEDB", "Compact") or name.startswith("Compact ")):
+            native_open = name in ("QEDB", "Compact") or name.startswith("Compact ")
+            if (mixed or reads) and "Compact" in results and native_open:
                 opens = data["profiles"][case][name] if reads else runs
                 metrics["open"] = summary([r["open_ns"] for r in opens], repeats)
             if name == "Adaptive":

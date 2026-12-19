@@ -8,8 +8,14 @@ fn main() {
     let path = args.next().unwrap();
     let trace = std::fs::read(args.next().unwrap()).unwrap();
     let batch = args.next().unwrap().parse::<usize>().unwrap();
-    let mut db = Writer::open(&path, Format::Delta).unwrap();
-    if args.next().as_deref() == Some("index") {
+    let mode = args.next();
+    let mut db = match mode.as_deref() {
+        Some("compact") => Writer::open_compact(&path, Format::Delta),
+        None | Some("index") => Writer::open(&path, Format::Delta),
+        _ => panic!("unknown writer mode"),
+    }
+    .unwrap();
+    if mode.as_deref() == Some("index") {
         assert!(db.build_point_index(1 << 30).unwrap() > 0);
     }
     let mut edits = Vec::new();
@@ -28,5 +34,9 @@ fn main() {
         db.write(group).unwrap();
     }
     let elapsed = start.elapsed();
+    if mode.as_deref() == Some("compact") {
+        // Older runners silently treated unknown modes as ordinary writers.
+        print!("compact ");
+    }
     println!("{} {}", elapsed.as_nanos(), size() - before);
 }

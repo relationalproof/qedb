@@ -42,6 +42,8 @@ def main():
     parser.add_argument("--transactions", type=int, default=48)
     parser.add_argument("--repeats", type=int, default=5)
     parser.add_argument("--prior", type=Path)
+    parser.add_argument("--compact", action="store_true", help="also run the compact writer")
+    parser.add_argument("--prior-compact", type=Path, help="previous engine with the compact write runner")
     parser.add_argument("--json", type=Path)
     args = parser.parse_args()
     if min(args.rows, args.transactions, args.repeats, *args.batches) <= 0:
@@ -56,6 +58,11 @@ def main():
                "Turso": ([turso, "--write-bench"], "turso"), "Indexed": ([QEDB], "native")}
     data = dict(platform=platform.platform(), rows=args.rows, transactions=args.transactions,
                 repeats=args.repeats, sqlite=sqlite3.sqlite_version, turso_core=version, samples={})
+    if args.compact or args.prior_compact:
+        engines["Compact"] = ([QEDB], "native")
+    if args.prior_compact:
+        previous = "Compact " + args.prior_compact.name.removeprefix("write-")
+        engines[previous] = ([args.prior_compact.resolve()], "native")
     if args.prior:
         engines["Prior"] = ([args.prior.resolve()], "native")
         data["prior"] = args.prior.name
@@ -86,10 +93,18 @@ def main():
                         invocation = [*cmd, path, trace, str(batch)]
                         if name == "Indexed":
                             invocation.append("index")
+                        elif name.startswith("Compact"):
+                            invocation.append("compact")
                         result = subprocess.check_output(invocation, timeout=120, text=True)
+                        if name.startswith("Compact"):
+                            if not result.startswith("compact "):
+                                raise ValueError("runner did not confirm compact mode")
+                            result = result.removeprefix("compact ")
                         ns, growth = map(int, result.split())
                         if ns <= 0 or growth < 0:
                             raise ValueError("invalid timing or WAL growth")
+                        if name in ("QEDB", "Compact", "Indexed") and batch <= 169 and growth != 4096 * args.transactions:
+                            raise ValueError("expected one delta frame per synchronous transaction")
                         verify(name, path, expected, turso)
                         samples[name].append(dict(ns=ns, growth=growth))
                         print(batch, rep, name, round(count * 1e9 / ns), growth, flush=True)

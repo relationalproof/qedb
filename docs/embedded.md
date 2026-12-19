@@ -78,7 +78,9 @@ Choose compact mode when memory is a priority and values on each leaf
 cluster within a narrow range. Wide random values, short leaves and
 frequent edits can limit the benefit. The optional dense index still
 allocates separately. `compact_leaf_count()` walks the page directory,
-so use it for diagnostics outside a query loop. The CLI's
+so use it for diagnostics outside a query loop. See the
+[100-million-row comparison](../results/compact-100m.md) for open times,
+peak RSS and throughput. The CLI's
 [`--repack`](cli.md#reclaiming-log-space) separately controls disk layout.
 
 ## Optional dense point index

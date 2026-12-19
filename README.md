@@ -90,9 +90,8 @@ checks [Rattle contracts](src/layout.rt) for page operations, signed sum
 bounds, delta record layout, recovery decisions, key versions,
 read interval merging, signed counter arithmetic, point index offsets,
 adaptive wait budgets, repack sizes and compact column offsets.
-Thirteen deliberately broken variants must
-fail verification. The proofs cover
-specific properties. They do not establish correctness of the entire engine.
+Thirteen deliberately broken variants must fail verification. The
+proofs cover specific properties. They do not establish correctness of the entire engine.
 
 The [compatibility goal](GOAL.md) requires every declared case to match
 SQLite. The latest run passed **71/71** against SQLite 3.54.1. Twelve probes
@@ -106,6 +105,13 @@ Download the [offline dashboard](results/dashboard.html) and open the
 file in a browser to compare throughput, write latency and group sizes
 across runs. The [benchmark index](results/README.md) includes the
 commands for adding local measurements.
+
+The [compact embedded handles](docs/embedded.md#compact-in-memory-leaves)
+cut peak RSS from **1,656 to 437 MiB** with 100 million rows, 32 clients
+and 95% reads. Mixed throughput fell from 76,805 to 74,385 operations/s.
+Single-threaded random point throughput fell by 38.6%. Ordinary handles
+remain the default. The [memory study](results/compact-100m.md) covers
+open time, write latency, controls and the impact of random 64-bit data.
 
 With [100 million rows inserted in order](results/packed-100m.md),
 packing leaves cut the initial QEDB file from **3.251 GB to 1.625 GB**.

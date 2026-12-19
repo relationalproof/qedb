@@ -31,6 +31,11 @@ Commit the samples, manifest and refreshed dashboard together.
 
 ## Studies
 
+The [compact memory study](compact-100m.md) compares the two embedded
+representations at 100 million rows and checks sensitivity to the key
+and value range at one million rows. Choose Compact 100M in Mixed or
+Point reads to compare throughput, peak RSS and native open latency.
+
 The [100-million-row study](packed-100m.md) accounts for file size
 by page component and compares original and packed loads. Choose the
 100,000,000-row workloads in Mixed to compare memory, throughput,

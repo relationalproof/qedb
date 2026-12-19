@@ -24,8 +24,11 @@ fn example(path: &str) -> DbResult<()> {
 }
 ```
 
-Choose `Format::Default`, `Format::Wal` or `Format::Delta` to match the
-writer. Opening takes a shared file lock for recovery and loads the tree.
+Choose `Format::Default`, `Format::Wal`, `Format::Delta` or `Format::Packed`
+to match the writer. The last option selects [QP05 variable-width
+records](cli.md#variable-width-wal-records). Use `packed` in the lookup
+and writer examples and `--wal-packed` when creating the file with the CLI.
+Opening takes a shared file lock for recovery and loads the tree.
 The library releases the lock and validates the in-memory tree before
 returning. A missing file, wrong format or missing table fails the open.
 Reopen to observe later commits. Share a snapshot across threads with
@@ -86,8 +89,8 @@ write, preserving rollback and published versions. This can retain an
 older base or a wider encoding after an extreme value changes. Other
 edits expand the leaf. The writer recompresses expanded leaves before
 logging. Recovery uses the same offset update and recompresses expanded
-leaves after the complete delta frame. Ordinary handles can read the
-same logs and checkpoints.
+leaves after the complete QD04 delta frame or each QP05 page run.
+Ordinary handles can read the same logs and checkpoints.
 
 An immutable `Snapshot::open_compact` also builds a leaf directory if
 there are at least two leaves and at least one is compressed. Each leaf

@@ -73,7 +73,7 @@ still leave its own complete group recoverable. The tests require all
 previously acknowledged groups to survive, and exclude later staged
 groups from recovery. Background publication has no end-to-end proof.
 
-The [proof test](../check_proof.py) checks sixteen deliberately broken builds.
+The [proof test](../check_proof.py) checks seventeen deliberately broken builds.
 Rattle must reject a split that drops an entry, an overflow check that
 ignores an earlier maximum, a merge that omits the left prefix offset and
 a recovery decision that accepts an unvalidated previous group. It must
@@ -132,6 +132,19 @@ inject corruption and short writes around both 32-frame boundaries in
 a 73-frame publication. A [Linux probe](../wal_io.py) compares complete
 files and write syscall counts against an earlier CLI.
 
+The seventeenth mutant accepts a record that ends one byte beyond
+a QP05 frame. The `packed_end` contract checks that the record begins
+after the 32-byte header, spans 4 to 22 bytes and ends at or before
+byte 4,096. It also proves completeness for valid inputs. The contract
+covers arithmetic on the supplied record width. Encoding and decoding
+the tag and signed values are tested separately.
+
+The [storage suite](../check.py) exercises every signed byte transition,
+exact frame fill, page reuse, truncated groups, malformed records with
+recomputed checksums and short writes across two 128 KiB buffer flushes.
+The [writer tests](../check_writer.py) compare QP05 direct and pipelined
+files byte for byte when each transaction has its own sync.
+
 The codec, minimum selection, casts to smaller widths and page ownership
 are covered by execution tests. The [snapshot suite](../check_embed.py)
 compares compact point reads and scans with SQLite at each width boundary
@@ -188,7 +201,7 @@ requires a second signal for a transaction that grows the tree, with
 unchanged file size. A third group starts during the second sync. Each
 of the first two syncs is failed in turn in separate runs. The test
 checks receipts and reopens the file to exclude every later edit.
-It runs on all three formats with indexed and compact tree readers.
+It runs on all four formats with indexed and compact tree readers.
 At a group limit of one, the writer suite also compares whole files
 against direct writes at 169, 170 and 339 edits per transaction.
 
@@ -197,7 +210,7 @@ publication at file sync during a tree split. A second request deletes
 the new rows before hitting a duplicate and rolling back. Readers must
 see the old root before publication and the complete grown tree after
 success. Forced sync failure must exclude later queued edits on reopen.
-Across all three formats the [writer suite](../check_writer.py) exercises
+Across all four formats the [writer suite](../check_writer.py) exercises
 34,001 keys, root growth and collapse, failed edits, free page reuse,
 indexed reads and fallback to the tree. It checks every key in the live
 view at each transition and compares a final reopened scan with SQLite.

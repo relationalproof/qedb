@@ -131,6 +131,59 @@ In [pipelined sessions](sessions.md#pipelined-writes), consecutive updates
 to one key can use a single record for the final value of that run.
 The Rattle `delta_offset` contract checks every record boundary.
 
+### Variable-width WAL records
+
+Use `--db FILE --wal-packed` on a **new file** to select experimental
+QP05. Pass the same flag for reads, writes, checkpoints and repacks.
+QD04 and QP05 reject each other's files. There is no in-place conversion.
+The default format stays QH02. Older binaries cannot open QP05.
+
+```sh
+dir=$(mktemp -d)
+./bazel-bin/qedb --db "$dir/data" --wal-packed <<'SQL'
+BEGIN;
+CREATE TABLE kv(id INTEGER PRIMARY KEY, value INTEGER NOT NULL);
+INSERT INTO kv VALUES(7,40);
+COMMIT;
+UPDATE kv SET value=value+2 WHERE id=7;
+SQL
+echo 'SELECT value FROM kv WHERE id=7;' |
+    ./bazel-bin/qedb --db "$dir/data" --wal-packed --read-only
+```
+
+The result is `42`. QP05 uses the same single-sync protocol and
+full-page images as QD04. It changes the format marker on both
+headers and uses frame type 5 for value updates. These changes affect
+log growth after writes. Initial snapshots and checkpoints use the
+same amount of space as QD04.
+
+For value-only transactions, the writer deduplicates slots and orders
+them by page and slot after applying all edits. It enumerates a bitmap
+when the page directory has at most 1,024 entries and no more entries
+than updates. Other batches with multiple slots use in-place sorting.
+The 4,096-edit tracking limit and image fallback are unchanged. The
+writer conservatively budgets 24 bytes per record for the fallback
+decision and block limit, so a dense edit may use images even when the
+variable encoding would fit in fewer frames.
+
+Each 4 KiB frame starts with a 32-byte header. The field at byte 8
+gives the exclusive end of the records. The field at 12 is zero and
+the field at 16 counts records. Unused bytes must be zero. Records are
+little-endian and never cross frames.
+
+| Field | Encoding |
+|---|---|
+| Tag | Bits 7–6 select 0, 1, 2 or 4 page bytes. Bits 5–3 and 2–0 store the key and value byte counts minus one. |
+| Leaf slot | One unsigned byte |
+| Page | Unsigned page ID in its shortest supported width. Zero bytes repeat the previous page within this frame. |
+| Key and final value | Each uses the shortest signed two's complement representation, 1 to 8 bytes. |
+
+The first record of every frame carries an explicit page ID. Each
+record takes 4 to 22 bytes. Replay validates widths, payload length,
+padding, leaf identity, slot and exact key. The complete checksummed
+group is the unit of publication and recovery. The same limitations
+on power-loss testing apply as for QW03.
+
 ### Reclaiming log space
 
 Run a manual checkpoint on an existing database with the matching format.

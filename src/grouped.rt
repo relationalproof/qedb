@@ -44,46 +44,19 @@ enum Status {
     Done(DbResult<()>),
 }
 
-// Each pipeline has one publisher. Its waiters can span multiple
-// groups, so a broadcast only tells them to check their own status.
-struct Gate {
-    registration: Mutex<()>,
-    changed: Condvar,
-}
-
-impl Gate {
-    fn broadcast(&self) {
-        // A waiter holds registration from checking its status until
-        // sleeping. Cross that lock after releasing every status lock.
-        drop(self.registration.lock().unwrap());
-        self.changed.notify_all();
-    }
-}
-
-enum Wake {
-    Direct(Condvar),
-    Shared(Arc<Gate>),
-}
-
 struct Completion {
     status: Mutex<Status>,
-    wake: Wake,
+    ready: Condvar,
 }
 
 impl Completion {
-    fn store(&self, result: DbResult<()>) -> bool {
+    fn finish(&self, result: DbResult<()>) {
         let mut status = self.status.lock().unwrap();
         let waiting = matches!(*status, Status::Waiting);
         *status = Status::Done(result);
-        waiting
-    }
-
-    fn finish(&self, result: DbResult<()>) {
-        if self.store(result) {
-            match &self.wake {
-                Wake::Direct(ready) => ready.notify_one(),
-                Wake::Shared(gate) => gate.broadcast(),
-            }
+        drop(status);
+        if waiting {
+            self.ready.notify_one();
         }
     }
 }
@@ -94,16 +67,9 @@ struct Reply(Option<Arc<Completion>>);
 
 impl Reply {
     fn pair() -> (Reply, Receipt) {
-        Self::with_gate(None)
-    }
-
-    fn with_gate(gate: Option<Arc<Gate>>) -> (Reply, Receipt) {
         let completion = Arc::new(Completion {
             status: Mutex::new(Status::Pending),
-            wake: match gate {
-                Some(shared) => Wake::Shared(shared),
-                None => Wake::Direct(Condvar::new()),
-            },
+            ready: Condvar::new(),
         });
         (Reply(Some(completion.clone())), Receipt(completion))
     }
@@ -126,24 +92,13 @@ pub struct Receipt(Arc<Completion>);
 impl Receipt {
     // Dropping a receipt does not cancel an accepted request.
     pub fn wait(self) -> DbResult<()> {
-        let mut registration = match &self.0.wake {
-            Wake::Shared(gate) => Some(gate.registration.lock().unwrap()),
-            Wake::Direct(_) => None,
-        };
         let mut status = self.0.status.lock().unwrap();
         loop {
             if let Status::Done(result) = *status {
                 return result;
             }
             *status = Status::Waiting;
-            match &self.0.wake {
-                Wake::Direct(ready) => status = ready.wait(status).unwrap(),
-                Wake::Shared(gate) => {
-                    drop(status);
-                    registration = Some(gate.changed.wait(registration.take().unwrap()).unwrap());
-                    status = self.0.status.lock().unwrap();
-                }
-            }
+            status = self.0.ready.wait(status).unwrap();
         }
     }
 }
@@ -156,7 +111,6 @@ struct Foreground {
 }
 
 pub struct GroupedWriter {
-    gate: Option<Arc<Gate>>,
     foreground: Option<Arc<Foreground>>,
     queue: Arc<Queue>,
     view: Published,
@@ -247,10 +201,6 @@ impl Writer {
             (worker, None)
         };
         Ok(GroupedWriter {
-            gate: pipelined.then(|| Arc::new(Gate {
-                registration: Mutex::new(()),
-                changed: Condvar::new(),
-            })),
             foreground,
             queue,
             view,
@@ -421,7 +371,7 @@ impl GroupedWriter {
                 initial.queued.store(true, Ordering::Release);
             }
         }
-        let (reply, receipt) = Reply::with_gate(self.gate.clone());
+        let (reply, receipt) = Reply::pair();
         self.queue.send(Request { edits, reply })?;
         Ok(receipt)
     }

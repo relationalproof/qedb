@@ -107,30 +107,6 @@ fn prepare(
     }
 }
 
-// Requests in this group all came from the same writer. Save one
-// reference only when someone is already parked. Notify on unwind too.
-struct Broadcast(Option<super::Arc<super::Gate>>);
-
-impl Drop for Broadcast {
-    fn drop(&mut self) {
-        if let Some(gate) = &self.0 {
-            gate.broadcast();
-        }
-    }
-}
-
-fn complete(replies: Vec<(Request, DbResult<()>)>, failure: Option<&'static str>) {
-    let mut broadcast = Broadcast(None);
-    for (mut req, result) in replies {
-        let completion = req.reply.0.take().unwrap();
-        let result = if let Some(error) = failure { Err(error) } else { result };
-        if completion.store(result) && broadcast.0.is_none() {
-            let super::Wake::Shared(gate) = &completion.wake else { unreachable!() };
-            broadcast.0 = Some(gate.clone());
-        }
-    }
-}
-
 fn publish(
     mut store: Store,
     view: Published,
@@ -150,7 +126,9 @@ fn publish(
             let started = (cap != 0).then(Instant::now);
             if let Err(error) = store.publish_batch(records) {
                 *view.write().unwrap() = None;
-                complete(replies, Some(error));
+                for (req, _) in replies {
+                    req.reply.send(Err(error));
+                }
                 return;
             }
             let mut guard = view.write().unwrap();
@@ -177,6 +155,8 @@ fn publish(
                 });
             }
         }
-        complete(replies, None);
+        for (req, result) in replies {
+            req.reply.send(result);
+        }
     }
 }

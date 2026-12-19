@@ -222,7 +222,17 @@ consumes the writer and starts one publication thread. A limit from
 1 through 65,536 bounds both the queue length and the number of requests
 taken in one group. A full queue blocks submission. The worker takes the
 first request and drains available work up to the limit without waiting
-for a timer. Requests that arrive during sync can share the next sync.
+for a timer. In immediate mode it checks the queue again after applying
+these requests and before sync. It takes additional queued requests
+in order until the queue is empty or the group is full. Rejected
+requests count toward the limit. This step never waits for an arrival.
+Requests that arrive during sync can share the next sync.
+
+An early request may therefore wait for more edits in its group, even
+when the initial queue was short. Each request can contain many edits,
+so the request limit leaves total service time unbounded. A limit of
+one disables grouping. See the [WAL timing study](../results/wal-refill.md)
+for the effect on submission delays and write latency.
 
 ```rust
 use qedb_embed::{DbResult, Edit, Format, Writer};
@@ -318,6 +328,8 @@ and refreshing the reader view. A single deadline starts when the worker
 takes the first request. Further arrivals never restart it. The first
 group and isolated requests after idle have no deliberate delay.
 
-This budget bounds the requested wait. Queueing, operating system
-scheduling and file sync are separate costs. See the [adaptive results](../results/embedded-mixed-adaptive.md)
+With a nonzero cap the group closes before execution. Requests that
+arrive during execution wait for the next group. The budget bounds the
+requested wait. Queueing, operating system scheduling and file sync
+are separate costs. See the [adaptive results](../results/embedded-mixed-adaptive.md)
 for the throughput and write latency tradeoff.

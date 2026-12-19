@@ -130,6 +130,15 @@ publication, roll back a failed batch and reuse pages after directory
 invalidation. The sync gate also exercises compact
 publication during splits with both successful and failed syncs.
 
+A separate gate holds the embedded worker after applying one edit.
+Four requests arrive with three slots left. The immediate worker
+admits three requests and the adaptive worker keeps its original
+cutoff. The test checks queue order, rollback of a duplicate insert,
+isolation until sync and a separate publication for waiting requests.
+Injecting a sync failure must fail every receipt and prevent waiting
+writes from reaching the log. These execution tests run on all three
+file formats.
+
 The `increment` contract requires the exact mathematical sum
 when it fits a signed 64-bit integer and rejection otherwise.
 

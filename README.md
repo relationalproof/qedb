@@ -107,6 +107,13 @@ file in a browser to compare throughput, write latency and group sizes
 across runs. The [benchmark index](results/README.md) includes the
 commands for adding local measurements.
 
+The embedded writer now [checks for queued writes before WAL sync](results/wal-refill.md).
+With 32 clients and equal reads and writes on 4,096 rows, immediate
+grouping handled **7,971 operations/s**, up from 5,212. SQLite handled
+5,334 and Turso 5,408. The trial ranges overlap. With 95% reads the
+adaptive writer led at 85,445 operations/s. The report includes write
+p99, earlier runs and a separate instrumented comparison.
+
 On an open [compact snapshot](docs/embedded.md#compact-in-memory-leaves)
 of 100 million evenly spaced keys, eight threads handled **28.56 million
 prepared lookups/s**. SQLite handled 3.66 million and Turso 2.18 million

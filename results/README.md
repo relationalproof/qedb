@@ -22,7 +22,8 @@ python3 dashboard.py --preview build/local.json
 ```
 
 Open `build/dashboard.html`. The preview also accepts output from
-`embedded_bench.py`, `embedded_writes.py`, `publication_bench.py` and `reader_bench.py`.
+`embedded_bench.py`, `embedded_writes.py`, `publication_bench.py`,
+`reader_bench.py` and `wal_probe.py`.
 To preserve a run, save
 its JSON in `results/`, append its filename, label and short revision as
 a triple in `results/history.json`, and run `python3 dashboard.py`.
@@ -30,6 +31,15 @@ Commit the samples, manifest and refreshed dashboard together.
 `./test.sh` runs `python3 dashboard.py --check` to catch stale results.
 
 ## Studies
+
+The [WAL group study](wal-refill.md) compares accepting queued requests
+during execution with closing the batch before its first edit. Choose
+**WAL timing** for submission delays, sync and reader publication.
+Choose **Mixed** for the regular builds alongside SQLite and Turso.
+For the workloads with 96 writes per client, select **Immediate only**
+for the final policy. The two earlier experiments applied the change
+to both collection policies. WAL timing uses instrumented experimental
+builds and 64 writes per client.
 
 The [irregular key and WAL study](rank.md) measures compact rank tables,
 value updates and grouped read routing. Select the one-million-row

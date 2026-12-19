@@ -131,6 +131,37 @@ def embedded_test(package):
     # when the publisher is still waiting at its previous sync.
     path = package / "src/grouped/pipeline.rt"
     source = path.read_text()
+    # Freeze elapsed time for the burst schedule. At round seven the
+    # previous publication is exactly one cap old. A timed receive
+    # reports the attempt without depending on timer precision.
+    for anchor, replacement in [
+        ("let mut older = 0;", """let mut older = 0;
+    let bursts = std::env::var("QEDB_BURSTS").is_ok();
+    let mut round = 0;"""),
+        ("struct Window {", "struct Window { age: Option<Duration>,"),
+        ("window = Some(Window {", "window = Some(Window { age: None,"),
+        ("let Ok(grant) = permit.recv() else { return };", """let Ok(mut grant) = permit.recv() else { return };
+                if bursts {
+                    if let Some(w) = &mut grant {
+                        w.age = Some(Duration::from_micros(if round == 7 { w.cap as u64 } else { 0 }));
+                        w.service_us = 16 * w.cap;
+                    }
+                }"""),
+        ("w.end.elapsed()", "w.age.unwrap_or_else(|| w.end.elapsed())"),
+        ("self.end.elapsed()", "self.age.unwrap_or_else(|| self.end.elapsed())"),
+        ("requests.recv_timeout(left)", """if self.age.is_some() {
+            eprintln!("wait");
+            requests.try_recv()
+        } else { requests.recv_timeout(left) }"""),
+        ("                replies.push((req, result));\n            }", """                replies.push((req, result));
+            }
+            if pass == 1 && bursts {
+                eprintln!("{} {} {} {}", round, replies.len(), target, older);
+                round += 1;
+            }"""),
+    ]:
+        assert source.count(anchor) == 1, anchor
+        source = source.replace(anchor, replacement)
     # Force both notification paths without depending on thread scheduling.
     # The busy channel has a live receiver that never polls.
     offer = "drop(wake.try_send(signals));"
@@ -154,7 +185,7 @@ def embedded_test(package):
     applied = "replies.push((req, result));"
     assert source.count(applied) == 1
     path.write_text(source.replace(applied, applied + """
-                if replies.len() == 1 {
+                if !bursts && replies.len() == 1 {
                     eprintln!("staged");
                 }"""))
     folder = package / "embedded"
@@ -211,7 +242,7 @@ def handoff(exe, test, tmp, mode, flag, limit, fail, policy):
     assert reopened in (("0|0\n", "0|1\n") if fail else (f"0|{101 + 10*limit}\n",))
 
 
-def bursts(exe, test, tmp):
+def bursts(exe, test, tmp, pipeline=False):
     db, gate = tmp / "data", str(tmp / "burst")
     cli = [exe, "--db", db, "--wal-inline", "--check"]
     subprocess.run(cli, input=CREATE + ";INSERT INTO kv VALUES(0,0);", text=True, check=True)
@@ -225,7 +256,8 @@ def bursts(exe, test, tmp):
         listener.settimeout(10)
         listener.bind(gate)
         listener.listen()
-        with subprocess.Popen([test, db, "inline", "ok", "bursts"], env=env,
+        policy = "pipeline-bursts" if pipeline else "bursts"
+        with subprocess.Popen([test, db, "inline", "ok", policy], env=env,
                               stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                               stderr=subprocess.PIPE, bufsize=0) as child:
             def expect(line):
@@ -233,14 +265,24 @@ def bursts(exe, test, tmp):
                 assert child.stdout.readline() == line + b"\n"
             try:
                 for i, (size, target) in enumerate(zip(sizes, targets)):
-                    expected.append(f"{i} {size} {target}")
-                    if size < target:
-                        expected.append("wait")
+                    if pipeline:
+                        if size < target and i not in (0, 7):
+                            expected.append("wait")
+                        history = 0 if i in (0, 7) else sizes[i-1]
+                        expected.append(f"{i} {size} {target} {history}")
+                    else:
+                        expected.append(f"{i} {size} {target}")
+                        if size < target:
+                            expected.append("wait")
                     with closing(listener.accept()[0]) as sync:
                         if i + 1 < len(sizes):
                             expect(b"ready")
                             child.stdin.write(b"go\n")
                             expect(b"queued")
+                        sync.sendall(b"Y")
+                if pipeline:
+                    expected.extend(["wait", "10 1 6 2", "11 1 6 0"])
+                    with closing(listener.accept()[0]) as sync:
                         sync.sendall(b"Y")
                 assert child.wait(10) == 0
                 observed = child.stderr.read().decode().splitlines()
@@ -248,7 +290,7 @@ def bursts(exe, test, tmp):
             finally:
                 if child.poll() is None:
                     child.kill()
-    assert subprocess.check_output(cli, input=SCAN, text=True) == f"0|{sum(sizes)}\n"
+    assert subprocess.check_output(cli, input=SCAN, text=True) == f"0|{sum(sizes) + int(pipeline)}\n"
 
 
 def queue_order(exe, test, tmp, fail):
@@ -539,6 +581,9 @@ if __name__ == "__main__":
         with tempfile.TemporaryDirectory() as tmp:
             bursts(Path(sys.argv[1]).resolve(), grouped, Path(tmp))
         print("PASS adaptive wait target, larger ready groups, idle reset and reopen")
+        with tempfile.TemporaryDirectory() as tmp:
+            bursts(Path(sys.argv[1]).resolve(), grouped, Path(tmp), pipeline=True)
+        print("PASS adaptive pipeline wait target, burst growth, idle and recordless reset")
         for mode, flags in [("default", []), ("wal", ["--wal"]), ("delta", ["--wal-delta"]),
                             ("packed", ["--wal-packed"]), ("inline", ["--wal-inline"])]:
             for limit in (1, 2):

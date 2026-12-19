@@ -279,8 +279,13 @@ fn handoff(mut writer: Writer, limit: usize, fail: bool, race: bool) {
 
 // The parent holds each publication until the following batch is
 // queued. No sleep is needed to make the batch boundaries repeatable.
-fn bursts(writer: Writer) {
-    let db = writer.into_adaptive(6, 250).unwrap();
+fn bursts(writer: Writer, pipeline: bool) {
+    let db = if pipeline {
+        writer.into_adaptive_pipeline(6, 250)
+    } else {
+        writer.into_adaptive(6, 250)
+    }
+    .unwrap();
     let mut pending = vec![db.submit(vec![Edit::Increment(0, 1)]).unwrap()];
     for size in [2, 2, 2, 4, 4, 4, 4, 4, 2] {
         rendezvous("ready");
@@ -295,6 +300,14 @@ fn bursts(writer: Writer) {
     }
     assert_eq!(db.get(0), Ok(Some(29)));
     assert_eq!(db.published_groups(), Ok(10));
+    if pipeline {
+        // A rejected group has no record, no sync and no next window.
+        assert_eq!(db.write(vec![Edit::Insert(0, 1)]), Err("duplicate primary key"));
+        assert_eq!(db.published_groups(), Ok(10));
+        db.write(vec![Edit::Increment(0, 1)]).unwrap();
+        assert_eq!(db.published_groups(), Ok(11));
+        assert_eq!(db.get(0), Ok(Some(30)));
+    }
 }
 
 fn main() {
@@ -318,8 +331,8 @@ fn main() {
         Writer::open(&path, format)
     }
     .unwrap();
-    if policy == "bursts" {
-        return bursts(writer);
+    if policy == "bursts" || policy == "pipeline-bursts" {
+        return bursts(writer, policy == "pipeline-bursts");
     }
     if policy == "handoff" || policy == "race" {
         return handoff(writer, option.unwrap().parse().unwrap(), fail, policy == "race");

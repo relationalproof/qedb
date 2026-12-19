@@ -15,12 +15,12 @@ struct Window {
     end: Instant,
     service_us: usize,
     cap: usize,
-    burst: bool,
+    size: usize,
 }
 
 impl Window {
     fn receive(&self, requests: &mut Inbox, count: usize) -> Option<Request> {
-        let us = crate::layout::collection_budget(self.service_us, self.cap, count, self.burst);
+        let us = crate::layout::collection_budget(self.service_us, self.cap, count, self.size > 1);
         let left = Duration::from_micros(us as u64).checked_sub(self.end.elapsed())?;
         if left.is_zero() {
             return None;
@@ -88,6 +88,7 @@ fn prepare(
     permit: Receiver<Option<Window>>,
     send: SyncSender<Group>,
 ) {
+    let mut older = 0;
     while let Some(first) = requests.recv() {
         let base = writer.view.rows.pager.len();
         let mut pages = Publication::default();
@@ -96,17 +97,34 @@ fn prepare(
         // Drain available work while the publisher syncs. After handoff
         // permission, drain again and optionally wait for stragglers.
         for pass in 0..2 {
+            let mut target = limit;
             let window = if pass == 0 {
                 None
             } else {
                 let Ok(grant) = permit.recv() else { return };
+                // Only consecutive, live publication windows train the
+                // target. A recordless group or an idle gap resets it.
+                if let Some(w) = &grant {
+                    let recent = w.end.elapsed().as_micros() < w.cap as u128;
+                    target = crate::layout::collection_target(limit, older, w.size, recent);
+                    older = if recent { w.size } else { 0 };
+                } else {
+                    older = 0;
+                }
                 grant
             };
             while replies.len() < limit {
                 let request = next
                     .take()
                     .or_else(|| requests.try_recv())
-                    .or_else(|| window.as_ref()?.receive(&mut requests, replies.len()));
+                    // The learned size limits sleeping only. A larger
+                    // ready burst still fills every available slot.
+                    .or_else(|| {
+                        if replies.len() >= target {
+                            return None;
+                        }
+                        window.as_ref()?.receive(&mut requests, replies.len())
+                    });
                 let Some(req) = request else { break };
                 let result = writer.apply_batch(&req.edits, Some(&mut pages));
                 replies.push((req, result));
@@ -205,7 +223,7 @@ fn publish(
                         .as_micros()
                         .min(usize::MAX as u128) as usize,
                     cap,
-                    burst: replies.len() > 1,
+                    size: replies.len(),
                 });
             }
         }

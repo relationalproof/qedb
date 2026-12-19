@@ -200,10 +200,11 @@ fn main() {
     }
     .unwrap();
     if action == "counts" {
-        let db = if policy == "pipeline" {
-            writer.into_pipelined(2)
-        } else {
-            writer.into_grouped(2)
+        let db = match policy.as_str() {
+            "pipeline" => writer.into_pipelined(2),
+            "pipeline-adaptive" => writer.into_adaptive_pipeline(2, 1000),
+            "direct" => writer.into_grouped(2),
+            _ => panic!(),
         }
         .unwrap();
         assert_eq!(db.published_groups(), Ok(0));

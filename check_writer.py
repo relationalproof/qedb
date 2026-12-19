@@ -301,6 +301,28 @@ def packed_transactions(tmp, variant):
     print("PASS packed page ordering, repeated slots and byte-identical pipelined commits", variant)
 
 
+def inline_groups(tmp):
+    from embedded_mixed import MIXED, make_trace, save_oracle
+    from session_reads import seed_native
+
+    db, trace, oracle = tmp / "inline-groups", tmp / "inline-keys", tmp / "inline-expected"
+    seed_native(db, 64, "--wal-inline")
+    seed = db.read_bytes()
+    threads, writes = 8, 11
+    for limit, cap, ratio in [(1, 0, 0), (3, 250, 1), (64, 1000, 19)]:
+        db.write_bytes(seed)
+        save_oracle(oracle, make_trace(trace, threads, 64, writes, ratio))
+        args = [MIXED, db, trace, "inline", str(threads), str(limit), "adaptive-pipeline", str(cap)]
+        raw = subprocess.check_output(args, timeout=20, text=True)
+        ns, count, p50, p99, groups = map(int, raw.split())
+        assert 0 < p50 <= p99 <= ns and count == threads * writes
+        assert 0 < groups <= count <= groups * min(limit, threads)
+        # 89 narrow records including warmup fit even with a sync per edit.
+        assert db.stat().st_size == len(seed)
+        subprocess.run([MIXED, db, oracle, "inline", "verify", "64"], check=True, timeout=10)
+    print("PASS QI06 adaptive pipeline group counts and reopen at zero file growth")
+
+
 def concurrent(tmp):
     from embedded_mixed import MIXED, inspect_seed, make_trace, save_oracle, seed
     from embedded_writes import verify
@@ -354,7 +376,7 @@ if __name__ == "__main__":
         raise RuntimeError("writer tests require assertions")
     with tempfile.TemporaryDirectory() as tmp:
         for mode, flags in [("default", []), ("wal", ["--wal"]), ("delta", ["--wal-delta"]), ("packed", ["--wal-packed"]), ("inline", ["--wal-inline"])]:
-            for policy in ("direct", "pipeline"):
+            for policy in ("direct", "pipeline", "pipeline-adaptive"):
                 db = Path(tmp) / f"counts-{mode}-{policy}"
                 subprocess.run([ROOT / "bazel-bin/embedded/group_check", db, mode, "counts", policy],
                                check=True, timeout=10)
@@ -371,5 +393,6 @@ if __name__ == "__main__":
         compact_transactions(Path(tmp))
         packed_transactions(Path(tmp), "packed")
         packed_transactions(Path(tmp), "inline")
+        inline_groups(Path(tmp))
         concurrent(Path(tmp))
         churn(Path(tmp))

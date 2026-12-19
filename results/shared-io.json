@@ -1,0 +1,88 @@
+{
+  "platform": "Linux-7.2.15-1-omarchy-x86_64-with-glibc2.44",
+  "rows": 4096,
+  "rounds": 8,
+  "samples": [
+    {
+      "workers": 4,
+      "width": 3,
+      "limit": 5,
+      "results": {
+        "Separate": {
+          "groups": 20,
+          "fsync": 22,
+          "growth_including_warmup": 86016
+        },
+        "Shared": {
+          "groups": 32,
+          "fsync": 34,
+          "growth_including_warmup": 135168
+        },
+        "Separate pipeline": {
+          "groups": 20,
+          "fsync": 22,
+          "growth_including_warmup": 86016
+        },
+        "Shared pipeline": {
+          "groups": 32,
+          "fsync": 34,
+          "growth_including_warmup": 135168
+        }
+      }
+    },
+    {
+      "workers": 4,
+      "width": 3,
+      "limit": 6,
+      "results": {
+        "Separate": {
+          "groups": 16,
+          "fsync": 18,
+          "growth_including_warmup": 69632
+        },
+        "Shared": {
+          "groups": 16,
+          "fsync": 18,
+          "growth_including_warmup": 69632
+        },
+        "Separate pipeline": {
+          "groups": 16,
+          "fsync": 18,
+          "growth_including_warmup": 69632
+        },
+        "Shared pipeline": {
+          "groups": 16,
+          "fsync": 18,
+          "growth_including_warmup": 69632
+        }
+      }
+    },
+    {
+      "workers": 8,
+      "width": 32,
+      "limit": 128,
+      "results": {
+        "Separate": {
+          "groups": 16,
+          "fsync": 18,
+          "growth_including_warmup": 69632
+        },
+        "Shared": {
+          "groups": 16,
+          "fsync": 18,
+          "growth_including_warmup": 69632
+        },
+        "Separate pipeline": {
+          "groups": 16,
+          "fsync": 18,
+          "growth_including_warmup": 69632
+        },
+        "Shared pipeline": {
+          "groups": 16,
+          "fsync": 18,
+          "growth_including_warmup": 69632
+        }
+      }
+    }
+  ]
+}

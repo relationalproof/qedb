@@ -49,6 +49,8 @@ When all connected workers are waiting for replies, the coordinator
 publishes immediately even if N is larger. New arrivals can join the
 next group. Idle readers count as connected, so the deadline still
 matters. A disconnect during a wait does not wake the coordinator.
+See the [eight-client measurements](../results/counters.md#adaptive-grouping-with-eight-clients)
+for the effect on throughput and latency.
 
 The coordinator checks conflicts in queue order, including changes accepted
 earlier in the same group. Each accepted transaction retains its own marker

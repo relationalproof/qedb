@@ -70,3 +70,30 @@ pinned release adapter before timing. Order rotates between repetitions.
 ./test.sh
 python3 sustained.py --modes Hot Atomic SQLiteAtomic TursoAtomic --json build/counters.json
 ```
+
+## Adaptive grouping with eight clients
+
+A separate [four-run experiment](adaptive.json) on revision `91525c4`
+kept the group limit at 64 and reduced the number of clients to eight.
+All eight incremented one counter. The fixed policy can spend the full
+1 ms waiting for more requests even after every client has submitted.
+With [`--adaptive-group`](../docs/sessions.md#group-commit), QEDB can
+publish as soon as all connected workers are blocked on replies.
+
+| Policy | Updates/s | p50 ms | p95 ms | p99 ms | Updates/group |
+|---|---:|---:|---:|---:|---:|
+| Fixed | 1,277 | 6.53 | 7.04 | 7.32 | 8.0 |
+| Adaptive | 1,475 | 5.64 | 6.39 | 7.42 | 8.0 |
+
+Median throughput improved by **15.5%**. Median p50 fell by 0.89 ms.
+The p99 was slightly higher with the adaptive policy. Group sizes are
+pooled across runs and neither configuration required a retry.
+
+Each run had a one-second warmup and four seconds of new requests.
+The order alternated between runs. This test kept every client busy.
+Idle connections can prevent early publication. Both policies still
+wait for the same persistence barrier before sending success.
+
+```sh
+python3 sustained.py --clients 8 --group-limit 64 --modes Atomic Adaptive --seconds 4 --warmup 1 --repeats 4 --json build/adaptive.json
+```

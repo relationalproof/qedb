@@ -113,6 +113,14 @@ file in a browser to compare throughput, write latency and group sizes
 across runs. The [benchmark index](results/README.md) includes the
 commands for adding local measurements.
 
+With 256 independent clients, raising the [group commit limit](results/group-sync.md)
+from 64 to 256 increased QI06 adaptive throughput from 10,680 to
+**43,288 acknowledged writes/s**. Write p99 fell from 29.33 to 11.65 ms.
+At the same 256-request limit, SQLite handled 37,324 and Turso 35,868.
+QEDB used typed edits and both controls shared prepared SQL transactions.
+The five-trial ranges overlap. The report also compares an optional
+adaptive pipeline and a longer ten-trial run.
+
 For 96 single-update commits, [keeping the last records in the
 header](results/qi06.md) cut QEDB writes from **768 KiB to 384 KiB**.
 The file grew by zero bytes. QI06 handled 178 updates/s and QP05

@@ -1,5 +1,10 @@
 # QEDB benchmarks
 
+The [embedded mixed study](embedded-mixed.md) measures 95% and 50% reads
+with 8 and 32 clients. It compares shared and individual syncs against
+SQLite and Turso with application-side batching. The [raw runs](embedded-mixed.json)
+include each trial's throughput inputs, publication count and write latency.
+
 The [embedded write study](embedded-writes.md) compares synchronous
 increment transactions with SQLite, Turso and the previous QEDB writer.
 It measures throughput and log growth at 1, 32 and 128 updates per commit.

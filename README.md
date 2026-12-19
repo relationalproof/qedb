@@ -53,6 +53,7 @@ The query prints `42`. Rollback restored the deleted row.
 | Commit a typed batch from Rattle | [`Writer::write`](docs/embedded.md#writing-atomic-batches) |
 | Reuse SQL templates with integer parameters | [`--prepared`](docs/cli.md#prepared-statements) |
 | Persist pages with the default two-sync protocol | [`--db FILE`](docs/cli.md#storage) |
+| Share a writer across Rattle threads | [`Writer::into_grouped`](docs/embedded.md#sharing-a-writer-across-threads) |
 | Pack up to 169 value updates per transaction | [`--db FILE --wal-delta`](docs/cli.md#packed-wal-updates) |
 | Reclaim log space after a batch | [`--checkpoint` or `--auto-checkpoint N`](docs/cli.md#reclaiming-log-space) |
 | Add to an existing counter in one statement | [`UPDATE kv SET value=value+1 WHERE id=7`](docs/sessions.md#atomic-counters) |
@@ -97,6 +98,13 @@ suite. The [session tests](sessions.py) also cover concurrent conflicts,
 rollback, forced short writes and reopening after process death.
 
 ## Performance
+
+In the [embedded mixed benchmark](results/embedded-mixed.md) with 32
+clients and 95% point reads, QEDB handled **83,965 operations/s**,
+SQLite 61,992 and Turso 59,416. The clients updated disjoint keys.
+QEDB shared file syncs across independent transactions. The controls
+batched increments in SQL transactions. [Raw timings](results/embedded-mixed.json)
+include the run-to-run variation and write latency.
 
 In the [embedded write benchmark](results/embedded-writes.md), packing
 128 increments per transaction reduced WAL growth by **96.9%** compared

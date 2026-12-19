@@ -235,6 +235,35 @@ def compact_recovery(tmp):
     print("PASS compact full delta frame, repeated slots, fallback, repair and plain reopen")
 
 
+def direct_limit(tmp):
+    # All 65,536 transactions update the same key. A transaction boundary
+    # must preserve each record, including across the 32-frame buffer.
+    db = tmp / "direct-limit"
+    cli = [ENGINE, "--db", db, "--wal-delta", "--check"]
+    subprocess.run(cli, input=CREATE+";INSERT INTO kv VALUES(0,0);", text=True, check=True)
+    seed = db.read_bytes()
+    runner = [ROOT / "bazel-bin/embedded/group_check", db, "delta"]
+
+    def cut_append():
+        signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+        limit = len(seed) + 32*4096 + 7
+        resource.setrlimit(resource.RLIMIT_FSIZE, (limit, limit))
+
+    subprocess.run([*runner, "fail", "direct-limit"], preexec_fn=cut_append, timeout=10, check=True)
+    assert db.stat().st_size == len(seed) + 32*4096 + 7
+    assert subprocess.check_output(cli, input=SCAN+";", text=True) == "0|0\n"
+    subprocess.run([*runner, "ok", "direct-limit"], timeout=10, check=True)
+    assert db.stat().st_size == len(seed) + ((65536+168)//169)*4096
+    assert subprocess.check_output(cli, input=SCAN+";", text=True) == "0|65536\n"
+    recovered = db.read_bytes()
+    db.write_bytes(seed)
+    subprocess.run([*cli, "--group-commit", "65536"],
+                   input="UPDATE kv SET value=value+1 WHERE id=0;"*65536,
+                   text=True, timeout=30, check=True)
+    assert db.read_bytes() == recovered
+    print("PASS direct group maximum, short append, retry and byte-identical CLI group")
+
+
 def compact_transactions(tmp):
     from embedded_writes import QEDB, seed, verify
 
@@ -423,6 +452,7 @@ if __name__ == "__main__":
             grouped_routes(Path(tmp), mode, flags)
         compact_recovery(Path(tmp))
         compact_transactions(Path(tmp))
+        direct_limit(Path(tmp))
         packed_transactions(Path(tmp), "packed")
         packed_transactions(Path(tmp), "inline")
         inline_groups(Path(tmp))

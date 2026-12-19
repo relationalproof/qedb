@@ -196,6 +196,36 @@ def embedded_test(package):
     return Path("bazel-bin") / folder / "group_check"
 
 
+def direct_group(exe, test, tmp, mode, flags, fail):
+    db, gate = tmp / "data", str(tmp / "direct")
+    cli = [exe, "--db", db, *flags, "--check"]
+    subprocess.run(cli, input=CREATE + ";INSERT INTO kv VALUES(0,0);", text=True, check=True)
+    env = dict(os.environ, QEDB_SYNC_GATE=gate)
+    with socket.socket(socket.AF_UNIX) as listener:
+        listener.settimeout(10)
+        listener.bind(gate)
+        listener.listen()
+        cmd = [test, db, mode, "fail" if fail else "ok", "direct-group"]
+        with subprocess.Popen(cmd, env=env, stdout=subprocess.PIPE, bufsize=0) as child:
+            try:
+                with closing(listener.accept()[0]) as first:
+                    assert not select.select([child.stdout], [], [], .02)[0]
+                    first.sendall(b"N" if fail else b"Y")
+                if not fail:
+                    with closing(listener.accept()[0]) as second:
+                        assert select.select([child.stdout], [], [], 5)[0]
+                        assert child.stdout.readline() == b"published\n"
+                        assert not select.select([child.stdout], [], [], .02)[0]
+                        second.sendall(b"Y")
+                assert child.wait(10) == 0
+                assert child.stdout.read() == (b"failed\n" if fail else b"done\n")
+            finally:
+                if child.poll() is None:
+                    child.kill()
+    reopened = subprocess.check_output(cli, input=SCAN, text=True)
+    assert reopened in (("0|0\n", "0|2\n") if fail else ("0|3\n",))
+
+
 def handoff(exe, test, tmp, mode, flag, limit, fail, policy):
     db, gate = tmp / "data", str(tmp / "handoff")
     cli = [exe, "--db", db, *flag, "--check"]
@@ -586,6 +616,10 @@ if __name__ == "__main__":
         print("PASS adaptive pipeline wait target, burst growth, idle and recordless reset")
         for mode, flags in [("default", []), ("wal", ["--wal"]), ("delta", ["--wal-delta"]),
                             ("packed", ["--wal-packed"]), ("inline", ["--wal-inline"])]:
+            for fail in (False, True):
+                with tempfile.TemporaryDirectory() as tmp:
+                    direct_group(Path(sys.argv[1]).resolve(), grouped, Path(tmp), mode, flags, fail)
+            print("PASS direct group sync, rollback, writer reset and sync failure", mode)
             for limit in (1, 2):
                 for fail in (False, True):
                     for policy in ("handoff", "race"):

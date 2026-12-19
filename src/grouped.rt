@@ -127,6 +127,40 @@ pub struct GroupedWriter {
 }
 
 impl Writer {
+    // Independent transactions supplied together by the exclusive owner.
+    // Each validation error rolls back only its own slice. Never return
+    // individual outcomes if the shared WAL publication may have failed.
+    pub fn write_group(&mut self, transactions: &[&[Edit]]) -> DbResult<Vec<DbResult<()>>> {
+        self.view()?;
+        if transactions.len() > 65536 {
+            return Err("invalid group limit");
+        }
+        let mut outcomes = Vec::with_capacity(transactions.len());
+        if transactions.is_empty() {
+            return Ok(outcomes);
+        }
+        // At most one append per slice. Automatic publication can only
+        // happen on the last slice. No-ops and rejections need an explicit
+        // flush of the successful prefix before we release the borrow.
+        self.direct()?.set_group_limit(transactions.len());
+        for edits in transactions {
+            let result = self.apply_batch(edits, None);
+            if let Err(error) = result {
+                if self.failed {
+                    return Err(error);
+                }
+            }
+            outcomes.push(result);
+        }
+        let store = self.direct()?;
+        store.set_group_limit(1);
+        if let Err(error) = store.publish() {
+            self.failed = true;
+            return Err(error);
+        }
+        Ok(outcomes)
+    }
+
     pub fn into_grouped(self, limit: usize) -> DbResult<GroupedWriter> {
         self.into_adaptive(limit, 0)
     }

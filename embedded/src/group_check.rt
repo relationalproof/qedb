@@ -310,6 +310,45 @@ fn bursts(writer: Writer, pipeline: bool) {
     }
 }
 
+fn direct_group(mut writer: Writer, fail: bool) {
+    assert!(writer.build_point_index(4096).unwrap() > 0);
+    let insert = [Edit::Insert(0, 99)];
+    let add = [Edit::Increment(0, 1)];
+    assert!(writer.write_group(&[]).unwrap().is_empty());
+    assert_eq!(
+        writer.write_group(&vec![add.as_slice(); 65537]),
+        Err("invalid group limit")
+    );
+    assert_eq!(
+        writer.write_group(&[&[], &insert, &[Edit::Delete(9)]]).unwrap(),
+        vec![Ok(()), Err("duplicate primary key"), Ok(())]
+    );
+    let rollback = [Edit::Delete(0), Edit::Insert(0, 5), Edit::Insert(0, 6)];
+    let overflow = [Edit::Update(0, i64::MAX), Edit::Increment(0, 1)];
+    let result = writer.write_group(&[&add, &rollback, &overflow, &add, &[], &insert]);
+    if fail {
+        assert_eq!(result, Err("QEDB I/O error"));
+        assert!(writer.view().is_err());
+        assert!(writer.write(&add).is_err());
+        assert!(writer.write_group(&[&add]).is_err());
+        assert!(writer.write_group(&[]).is_err());
+        println!("failed");
+        return;
+    }
+    assert_eq!(
+        result.unwrap(),
+        vec![Ok(()), Err("duplicate primary key"), Err("integer overflow"),
+             Ok(()), Ok(()), Err("duplicate primary key")]
+    );
+    assert_eq!(writer.view().unwrap().get(0), Some(2));
+    println!("published");
+    io::stdout().flush().unwrap();
+    // An ordinary write must once again publish by itself.
+    writer.write(&add).unwrap();
+    assert_eq!(writer.view().unwrap().get(0), Some(3));
+    println!("done");
+}
+
 fn main() {
     let mut args = std::env::args().skip(1);
     let path = args.next().unwrap();
@@ -331,6 +370,23 @@ fn main() {
         Writer::open(&path, format)
     }
     .unwrap();
+    if policy == "direct-limit" {
+        let add = [Edit::Increment(0, 1)];
+        let group = vec![add.as_slice(); 65536];
+        let result = writer.write_group(&group);
+        if fail {
+            assert_eq!(result, Err("QEDB I/O error"));
+            assert!(writer.view().is_err());
+            assert!(writer.write_group(&group).is_err());
+        } else {
+            assert_eq!(result.unwrap(), vec![Ok(()); group.len()]);
+            assert_eq!(writer.view().unwrap().get(0), Some(65536));
+        }
+        return;
+    }
+    if policy == "direct-group" {
+        return direct_group(writer, fail);
+    }
     if policy == "bursts" || policy == "pipeline-bursts" {
         return bursts(writer, policy == "pipeline-bursts");
     }

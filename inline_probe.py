@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Count Linux writes and time final file syncs for direct QP05 and QI06 commits."""
 import argparse
+import filecmp
 import json
 import platform
 import random
@@ -15,8 +16,13 @@ from embedded_writes import BASE, BUILD, seed_native, verify
 from reader_bench import instrument_sync
 
 
-def instrument(folder):
+def instrument(folder, data_sync=False):
     package, patch = instrument_sync(folder)
+    if data_sync:
+        # Change only the measured publication barrier in the temporary
+        # runner. Creation, repair and reopen stabilization are untouched.
+        full = "self.file.sync_all().map_err(|_| IO)?;\n        self.sync_ns = probe.elapsed().as_nanos();"
+        patch("disk.rt", full, full.replace("sync_all()", "sync_data()"))
     patch("grouped.rt", "impl Writer {", """impl Writer {
     pub fn take_sync(&mut self) -> u128 {
         std::mem::take(&mut self.direct().unwrap().sync_ns)
@@ -56,7 +62,7 @@ fn main() {""")
     return BASE / "bazel-bin" / package / "embedded/write_bench"
 
 
-def compare(exe, folder, rows, txns, batch, repeats):
+def compare(exe, folder, rows, txns, batch, repeats, alternate=None):
     trace = folder / "keys"
     values = [-i for i in range(rows)]
     values[0] += 1
@@ -67,12 +73,18 @@ def compare(exe, folder, rows, txns, batch, repeats):
             out.write(struct.pack("<q", 2*i))
             values[i] += 1
     expected = "".join(f"{i*2}|{v}\n" for i, v in enumerate(values))
-    samples = {"packed": [], "inline": []}
+    variants = {"packed": (exe, "packed"), "inline": (exe, "inline")}
+    if alternate:
+        variants.update({"packed-data": (alternate, "packed"), "inline-data": (alternate, "inline")})
+    samples = {key: [] for key in variants}
+    keys = list(variants)
     for trial in range(repeats):
-        for mode in (reversed(samples) if trial % 2 else samples):
+        shift = trial % len(keys)
+        for key in keys[shift:] + keys[:shift]:
+            runner, mode = variants[key]
             db = folder / "db"
             shutil.copyfile(folder / mode, db)
-            result = subprocess.run([exe, db, trace, str(batch), mode], capture_output=True,
+            result = subprocess.run([runner, db, trace, str(batch), mode], capture_output=True,
                                     text=True, check=True, timeout=120)
             ns, growth = map(int, result.stdout.split())
             calls, written, *syncs = map(int, result.stderr.split())
@@ -81,7 +93,16 @@ def compare(exe, folder, rows, txns, batch, repeats):
                     growth < 0 or growth % 4096 or (mode == "packed" and calls != 2*txns)):
                 raise ValueError("inconsistent write or sync counters")
             verify(mode.title(), db, expected, None)
-            samples[mode].append(dict(ns=ns, growth=growth, calls=calls, written=written, sync_ns=syncs))
+            if alternate:
+                reference = folder / (mode + "-reference")
+                if trial == 0 and runner == exe:
+                    shutil.copyfile(db, reference)
+                else:
+                    # Trials reuse the same pathname and can share timestamps.
+                    filecmp.clear_cache()
+                    if not filecmp.cmp(db, reference, shallow=False):
+                        raise ValueError(f"{key} publication bytes differ")
+            samples[key].append(dict(ns=ns, growth=growth, calls=calls, written=written, sync_ns=syncs))
     for mode, runs in samples.items():
         counts = {(r["calls"], r["written"], r["growth"]) for r in runs}
         if len(counts) != 1:
@@ -93,6 +114,8 @@ def compare(exe, folder, rows, txns, batch, repeats):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--compare-data-sync", action="store_true",
+                        help="compare fsync and fdatasync in temporary runners")
     parser.add_argument("--json", type=Path, required=True)
     parser.add_argument("--rows", type=int, default=65536)
     parser.add_argument("--transactions", type=int, default=96)
@@ -101,18 +124,28 @@ def main():
     args = parser.parse_args()
     if min(args.rows, args.transactions, args.repeats, *args.batches) < 1 or max(args.batches) > 4096:
         parser.error("positive sizes and at most 4096 edits per batch required")
+    if args.compare_data_sync and args.repeats % 4:
+        parser.error("use a multiple of four trials to balance barrier and format order")
     BUILD.mkdir(exist_ok=True)
     subprocess.run(["./build.sh"], cwd=BASE, check=True)
     data = dict(platform=platform.platform(), rows=args.rows, transactions=args.transactions,
                 repeats=args.repeats, samples={})
     with tempfile.TemporaryDirectory(dir=BUILD, prefix="inline_") as tmp:
         folder = Path(tmp)
-        exe = instrument(folder)
+        alternate = None
+        if args.compare_data_sync:
+            data["compare_data_sync"] = True
+            for name in ("full", "data"):
+                (folder / name).mkdir()
+            exe = instrument(folder / "full")
+            alternate = instrument(folder / "data", data_sync=True)
+        else:
+            exe = instrument(folder)
         for mode in ("packed", "inline"):
             seed_native(folder / mode, args.rows, "--wal-" + mode)
         print("updates/txn mode write_calls bytes_written growth_bytes median_sync_share")
         for batch in args.batches:
-            data["samples"][batch] = compare(exe, folder, args.rows, args.transactions, batch, args.repeats)
+            data["samples"][batch] = compare(exe, folder, args.rows, args.transactions, batch, args.repeats, alternate)
     args.json.write_text(json.dumps(data, indent=2) + "\n")
 
 

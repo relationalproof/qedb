@@ -1,8 +1,48 @@
 """Regression checks for instrumented group and request counters."""
+import io
+import tempfile
+from contextlib import redirect_stdout
+from pathlib import Path
+from subprocess import CompletedProcess
+from unittest.mock import patch
+
+import inline_probe
 from wal_probe import counters
 
 
+def compare_barriers():
+    # Keep the reported counters and row checks identical when corrupting
+    # an unused byte. The full-file comparison must catch it independently.
+    order = []
+    corrupt = False
+
+    def run(cmd, **kwargs):
+        runner, db, _, _, mode = cmd
+        order.append((runner, mode))
+        if corrupt and runner == "data":
+            db.write_bytes(b"X" + db.read_bytes()[1:])
+        return CompletedProcess(cmd, 0, "20 4096", "2 8192 15")
+
+    with tempfile.TemporaryDirectory() as tmp, patch.object(inline_probe.subprocess, "run", run), \
+            patch.object(inline_probe, "verify"), redirect_stdout(io.StringIO()):
+        folder = Path(tmp)
+        for mode in ("packed", "inline"):
+            (folder / mode).write_bytes(mode.encode())
+        samples = inline_probe.compare("full", folder, 4, 1, 1, 4, "data")
+        assert len(samples) == 4 and all(len(v) == 4 for v in samples.values())
+        assert all(len(set(order[i::4])) == 4 for i in range(4))
+        corrupt = True
+        try:
+            inline_probe.compare("full", folder, 4, 1, 1, 4, "data")
+        except ValueError as error:
+            assert "publication bytes differ" in str(error)
+        else:
+            raise AssertionError("accepted different WAL bytes")
+    print("PASS rotated barrier trials and byte comparison independent of counters")
+
+
 def main():
+    compare_barriers()
     # Each submission can wait through the same sync. Queue totals can
     # exceed wall time, unlike non-overlapping phases on the writer.
     groups = "group 20 1 2 1 3\ngroup 40 2 3 1 1\n"

@@ -86,12 +86,24 @@ bound the native split sizes and preserve entry order through splits, joins,
 insertions and removals on successful return. Rattle checks these properties
 at build time.
 
-For range sums, QEDB caches each complete leaf's total and the minimum
-and maximum of its partial sums. The verified `add_summary` function checks
+QEDB builds in-memory row counts and sum summaries for complete leaves
+and internal subtrees on demand. A sum summary contains the total and
+the minimum and maximum partial sums in key order. The verified
+`concatenate` function shifts the right child's partial sums by the left
+child's total and combines their bounds. The verified `add_summary` function checks
 that adding the incoming sum keeps every value between the supplied extrema
 inside the signed 64-bit range. This catches intermediate overflow even when
 the final sum would fit. Building and invalidating the cache, the whole tree,
 SQL semantics and transaction recovery remain outside the proofs.
+
+## How reads reuse work
+
+A fully covered subtree can answer subsequent SUM and COUNT requests
+from its root. At the range boundaries QEDB follows leaf links and reads
+individual rows for the partially covered leaves. A write invalidates
+summaries along its path. The pager remembers the old summaries during
+a transaction, so rollback can restore them without rebuilding the tree.
+These caches add no fields to the native log or SQLite snapshots.
 
 ## Tests and benchmarks
 
@@ -102,8 +114,8 @@ snapshot interchange, randomized transactions and simulated interruptions
 during page and header writes. We force short writes on initialized files
 to check recovery. These tests do not establish power-loss safety.
 
-The [proof test](check_proof.py) checks two deliberately broken builds.
-Rattle must reject a split that drops an entry and a sum that checks the
-final total while ignoring an earlier maximum.
+The [proof test](check_proof.py) checks three deliberately broken builds.
+Rattle must reject a split that drops an entry, an overflow check that
+ignores an earlier maximum and a merge that omits the left prefix offset.
 
 See the [benchmark results](results/README.md) for commands, versions and samples.

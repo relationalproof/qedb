@@ -4,6 +4,7 @@ import random
 import resource
 import signal
 import sqlite3
+import struct
 import subprocess
 import tempfile
 from contextlib import closing
@@ -113,9 +114,35 @@ def check(path, mode, flags):
     print("PASS writer atomic edits, conflicts, overflow, locks, reopen and failed commit", mode)
 
 
+def concurrent(tmp):
+    from embedded_mixed import MIXED, make_trace, seed, verify
+
+    # Include small limits, contention, and a key that every client updates.
+    threads, writes = 8, 11
+    for name, limit, indexed in [("single", 1, False), ("bounded", 3, True), ("hot", 32, True)]:
+        folder = tmp / name
+        folder.mkdir()
+        seed(folder, 64)
+        trace = folder / "keys"
+        expected = make_trace(trace, threads, 64, writes, 1)
+        if name == "hot":
+            trace.write_bytes(struct.pack("<qq", 0, MIN) * (threads * writes))
+            expected = "".join(f"{i*2}|{threads*writes+1 if i == 0 else -i}\n" for i in range(64))
+        db = folder / "native"
+        cmd = [MIXED, db, trace, str(threads), str(limit)]
+        if indexed:
+            cmd.append("index")
+        output = subprocess.check_output(cmd, text=True, timeout=20)
+        _, count, _, _, groups = map(int, output.split())
+        assert count == threads*writes and 1 <= groups <= count <= groups*limit
+        verify("QEDB", db, expected, None)
+    print("PASS concurrent embedded increments, group limits, indexed reads and shared key")
+
+
 if __name__ == "__main__":
     if not __debug__:
         raise RuntimeError("writer tests require assertions")
     with tempfile.TemporaryDirectory() as tmp:
         for mode, flags in [("default", []), ("wal", ["--wal"]), ("delta", ["--wal-delta"])]:
             check(Path(tmp) / mode, mode, flags)
+        concurrent(Path(tmp))

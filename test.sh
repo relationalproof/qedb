@@ -6,6 +6,7 @@ cd "$(dirname "$0")"
 ./build.sh //embedded:point_bench
 python3 check_embed.py
 ./build.sh //embedded:writer
+./build.sh //embedded:mixed
 python3 check_writer.py
 python3 check_proof.py
 python3 check.py ./bazel-bin/qedb

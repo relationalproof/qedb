@@ -44,5 +44,7 @@
   ["group-256-repeat.json", "Longer run", "6d9058f"],
   ["receipts-disk.json", "Receipt waits", "9c6fcb0"],
   ["queue-disk.json", "Ticket queue", "a9291f3"],
-  ["handoff-disk.json", "Caller handoff", "c2bba68"]
+  ["handoff-disk.json", "Caller handoff", "c2bba68"],
+  ["burst-disk.json", "Burst waits", "a7c9d4a"],
+  ["burst-reads.json", "Burst waits", "a7c9d4a"]
 ]

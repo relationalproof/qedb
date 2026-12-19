@@ -32,6 +32,13 @@ Commit the samples, manifest and refreshed dashboard together.
 
 ## Studies
 
+The [pipeline arrival study](pipeline-arrivals.md) measures how much
+work finishes during the preceding sync and receipt delivery. It
+compares two experimental wakeup policies with the retained two-pass
+pipeline. Under **Mixed**, select **Pipeline arrivals** to see the
+continuous experiment and the prior QI06 pipeline on the same traces.
+The report includes all six runner orders for the three-way follow-up.
+
 The [adaptive WAL study](burst.md) compares a fixed deadline with
 early exits when the previous two groups had the same size. The
 report includes per-group timings, paired repeats and a 95% read mix.

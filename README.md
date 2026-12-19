@@ -113,6 +113,13 @@ file in a browser to compare throughput, write latency and group sizes
 across runs. The [benchmark index](results/README.md) includes the
 commands for adding local measurements.
 
+The [WAL pipeline study](results/pipeline-arrivals.md) tested two
+ways to prepare more transactions during a sync. At 256 clients
+continuous wakeups moved **83.2%** of preparation completions into
+the preceding group's reply interval. At 64 clients the same policy
+cut disk throughput by 12.7%. Neither experiment consistently
+improved throughput and p99, so QEDB kept the original pipeline.
+
 The [adaptive WAL study](results/burst.md) found that ending waits
 at a repeated group size cut collection time by **22–68%** at 8–64
 clients. With 95% reads, eight clients gained 8.0% in throughput over

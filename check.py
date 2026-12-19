@@ -301,6 +301,45 @@ def test_checksums(folder, *mode):
     print("PASS full-block checksum oracle and damaged page and marker padding")
 
 
+def test_auto_checkpoint(folder, *mode):
+    db = folder / "auto.qedb"
+    args = ("--db", db, *mode)
+    auto = (*args, "--auto-checkpoint")
+    for n in ("0", "-1", "foo"):
+        run(CREATE, *auto, n, fail=True)
+    run("", *auto, "1", "--checkpoint", fail=True)
+    run("", "--auto-checkpoint", "1", fail=True)
+    assert not db.exists()
+    run("BEGIN;" + CREATE + "INSERT INTO kv VALUES(0,0);COMMIT;", *auto, "1")
+    base = db.stat().st_size
+    growth = 1 if "--wal-delta" in mode else 2
+    run("UPDATE kv SET value=1 WHERE id=0;", *auto, str(growth+1))
+    history = db.read_bytes()
+    assert len(history) == base + 4096 * growth
+    assert run(SCAN, *auto, "1") == "0|1\n"
+    run("BEGIN;DELETE FROM kv WHERE id=0;ROLLBACK;", *auto, "1")
+    assert db.read_bytes() == history
+    # Equality triggers the checkpoint. Uncommitted changes are excluded.
+    run("UPDATE kv SET value=2 WHERE id=0;BEGIN;DELETE FROM kv WHERE id=0;",
+        *auto, str(growth*2), "--group-commit", "8")
+    assert db.stat().st_size == base and run(SCAN, *args) == "0|2\n"
+    stage = folder / "auto.qedb.checkpoint"
+    stage.write_bytes(b"busy")
+    run("UPDATE kv SET value=3 WHERE id=0;", *auto, "1", fail=True)
+    assert stage.read_bytes() == b"busy" and run(SCAN, *args) == "0|3\n"
+    stage.unlink()
+    run("UPDATE kv SET value=4 WHERE id=0;BROKEN;", *auto, "1", fail=True)
+    assert db.stat().st_size > base and run(SCAN, *args) == "0|4\n"
+    # Count free pages left behind by a merge as reclaimable space.
+    run("BEGIN;" + "".join(f"INSERT INTO kv VALUES({i},{i});" for i in range(1, 800)) +
+        "COMMIT;", *args, "--checkpoint")
+    assert db.stat().st_size > base
+    run("BEGIN;" + "".join(f"DELETE FROM kv WHERE id={i};" for i in range(1, 800)) +
+        "COMMIT;", *auto, "1")
+    assert db.stat().st_size == base and run(SCAN, *args) == "0|4\n"
+    print("PASS auto-checkpoint threshold, read-only batches, rollback, collisions and page reuse")
+
+
 def test_delta(folder):
     db = folder / "changes.qedb"
     args = ("--db", db, "--wal-delta")
@@ -686,6 +725,7 @@ if __name__ == "__main__":
         for directory, flags in [(folder, ()), (folder / "wal", ("--wal",))]:
             directory.mkdir(exist_ok=True)
             test_checksums(directory, *flags)
+            test_auto_checkpoint(directory, *flags)
             test_checkpoint(directory, *flags)
             test_churn(directory, *flags)
             test_publication(directory, *flags)
@@ -693,6 +733,7 @@ if __name__ == "__main__":
             test_group_commit(directory, *flags)
         delta = folder / "delta"
         delta.mkdir()
+        test_auto_checkpoint(delta, "--wal-delta")
         test_delta(delta)
         test_checkpoint(delta, "--wal-delta")
         test_churn(delta, "--wal-delta")

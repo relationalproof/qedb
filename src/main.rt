@@ -134,6 +134,7 @@ fn run() -> DbResult<()> {
     let mut check = false;
     let mut prepared = false;
     let mut checkpoint = false;
+    let mut threshold = None;
     let mut format = Format::Default;
     let mut args = std::env::args().skip(1);
     while let Some(flag) = args.next() {
@@ -164,6 +165,15 @@ fn run() -> DbResult<()> {
         let unopened = native.is_none() && db.rows.pager.root == 0;
         match flag.as_str() {
             "--db" if unopened => native = Some(path),
+            "--auto-checkpoint" if threshold.is_none() => {
+                let n = path
+                    .parse::<usize>()
+                    .map_err(|_| "invalid checkpoint threshold")?;
+                if n == 0 {
+                    return Err("invalid checkpoint threshold");
+                }
+                threshold = Some(n);
+            }
             "--group-commit" if group_size.is_none() => {
                 let n = path
                     .parse::<usize>()
@@ -181,10 +191,13 @@ fn run() -> DbResult<()> {
             "--export" if export.is_none() => export = Some(path),
             _ => {
                 return Err(
-                    "usage: qedb [--db FILE [--wal | --wal-delta] [--checkpoint] [--group-commit N] | --import FILE] [--export NEW_FILE] [--check] [--prepared]",
+                    "usage: qedb [--db FILE [--wal | --wal-delta] [--checkpoint | --auto-checkpoint N] [--group-commit N] | --import FILE] [--export NEW_FILE] [--check] [--prepared]",
                 );
             }
         }
+    }
+    if threshold.is_some() && (checkpoint || native.is_none()) {
+        return Err("--auto-checkpoint requires --db without --checkpoint");
     }
     if let Some(path) = &native {
         let (store, pager) = Store::open(path, group_size.unwrap_or(1), format, checkpoint)?;
@@ -215,6 +228,9 @@ fn run() -> DbResult<()> {
         db.rows.pager.rollback()?;
     }
     db.rows.validate()?;
+    if let (Some(n), Some(store)) = (threshold, &db.store) {
+        checkpoint = store.should_checkpoint(&db.rows.pager, n);
+    }
     if checkpoint {
         db.rows.pager = db.rows.pager.compact();
         db.rows.validate()?;

@@ -138,8 +138,15 @@ Allow room for the new file alongside the old one. Use a trusted directory
 and a regular database with a single link. The replacement keeps ownership
 and permission bits. Extended attributes and custom ACLs are unsupported.
 A leftover `FILE.checkpoint` from an interrupted process blocks another
-checkpoint. Inspect it before moving it aside. There is no automatic
-checkpoint policy.
+checkpoint. Inspect it before moving it aside.
+
+Use `--auto-checkpoint N` instead of `--checkpoint` to opt into automatic
+compaction at the end of a successful batch that published writes. N is a
+positive number of reclaimable 4 KiB blocks. For example, 256 targets
+1 MiB of history and unused pages beyond the compact snapshot. The
+threshold is evaluated after rolling back an unfinished transaction. It
+does not cap growth during a batch. A failed checkpoint reports an error
+even though the preceding SQL commits have already been published.
 
 ### Grouping commits within one batch
 

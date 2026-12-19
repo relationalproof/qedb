@@ -110,6 +110,15 @@ impl Pager {
         }
     }
 
+    // Exclude the null page and free list, then add one commit marker.
+    pub fn compact_blocks(&self) -> usize {
+        if self.root == 0 {
+            0
+        } else {
+            self.pages.len() - self.free.len()
+        }
+    }
+
     pub fn len(&self) -> usize {
         self.pages.len()
     }

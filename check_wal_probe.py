@@ -428,6 +428,26 @@ def producer_dashboard():
             except ValueError:
                 continue
             raise AssertionError("accepted inconsistent SQL commits or QD04 growth")
+        data.update(split_batches=False, adaptive_us=250, gap_us=2000, repeats=6)
+        case["results"] = {name: [dict(r, ns=3_000_000) for r in results["Shared"][:6]]
+                           for name in shared_bench.ADAPTIVE_MODES}
+        for mode in ("SQLite", "Turso"):
+            case["results"][mode] = [dict(r, ns=3_000_000) for r in results[mode][:6]]
+        path.write_text(json.dumps(data))
+        burst, = dashboard.study(path, "burst", "local")
+        assert burst["key"] != wide["key"] and "Gap 2,000" in burst["title"]
+        run = case["results"]["Shared adaptive"][0]
+        for obj, key, bad in [(data, "adaptive_us", 1001), (data, "gap_us", -1),
+                              (data, "split_batches", True), (run, "ns", 1_999_999), (run, "groups", 3)]:
+            old, obj[key] = obj[key], bad
+            path.write_text(json.dumps(data))
+            obj[key] = old
+            try:
+                list(dashboard.study(path, "invalid", "local"))
+            except ValueError:
+                continue
+            raise AssertionError("accepted invalid adaptive producer study")
+    print("PASS adaptive producer caps, idle gaps, elapsed time and publication counts")
     print("PASS per-round latency, whole-group and split batch capacity in producer studies")
 
 

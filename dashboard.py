@@ -60,6 +60,14 @@ def producer_studies(data, path, label, revision):
     modes = {"Shared", "Separate", "Shared pipeline", "Separate pipeline"}
     if data.get("split_batches"):
         modes.update({"Batch", "Batch pipeline"})
+    cap = data.get("adaptive_us")
+    gap = data.get("gap_us", 0)
+    if cap is not None:
+        if type(cap) is not int or not 1 <= cap <= 1000 or data.get("split_batches"):
+            raise ValueError("invalid producer adaptive policy")
+        modes = {"Shared", "Shared pipeline", "Shared adaptive", "Shared adaptive pipeline"}
+    if type(gap) is not int or not 0 <= gap <= 1_000_000 or (gap and rounds < 2):
+        raise ValueError("invalid producer idle gap")
     controls = {"SQLite", "Turso"} if data.get("sql_rounds") else set()
     env = [data["platform"], None, None]
     if controls:
@@ -81,6 +89,7 @@ def producer_studies(data, path, label, revision):
                 capacity -= capacity % width
                 maximum //= width
             if any(not r["round_p50_ns"] <= r["round_p99_ns"] <= r["ns"]
+                   or r["ns"] < gap * 1000 * (rounds - 1)
                    or not rounds <= r["groups"] <= maximum or ops > r["groups"] * capacity
                    for r in runs):
                 raise ValueError("invalid producer latency or publication count")
@@ -90,7 +99,7 @@ def producer_studies(data, path, label, revision):
             series[name] = dict(rate=metric("ns", ops * 1e9), group=metric("groups", ops),
                                 round_p50=metric("round_p50_ns"), round_p99=metric("round_p99_ns"),
                                 cpu=[v / ops for v in metric("cpu_us")], rss=metric("rss_kib"))
-            if name not in controls and (controls or limit > 169 or any("growth" in r for r in runs)):
+            if name not in controls and (cap or gap or controls or limit > 169 or any("growth" in r for r in runs)):
                 for r in runs:
                     if "growth" not in r:
                         raise ValueError("missing QD04 frame measurements")
@@ -98,10 +107,17 @@ def producer_studies(data, path, label, revision):
                 series[name]["bytes"] = metric("growth")
         storage = "disk" if directory == "build" else directory
         title = f"{workers} producer{'s' if workers != 1 else ''} · {width} per round · {storage}"
+        key = ["Producers", directory, workers, width, limit, rows, ops, env if controls else data["platform"]]
+        if cap or gap:
+            key.extend([cap, gap])
+            if cap:
+                title += f" · Adaptive {cap} µs"
+            if gap:
+                title += f" · Gap {gap:,} µs"
         yield dict(kind="Mixed", title=title, detail=f"QD04 · Limit {limit} · {rounds} rounds/producer",
                    label=label, revision=revision, file=path.name, rows=rows, ops=ops,
                    repeats=repeats, env=env,
-                   key=["Producers", directory, workers, width, limit, rows, ops, env if controls else data["platform"]],
+                   key=key,
                    series=series)
 
 

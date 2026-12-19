@@ -18,6 +18,7 @@ type DbResult<T> = Result<T, &'static str>;
 struct Database {
     rows: Rows,
     store: Option<Store>,
+    read_only: bool,
 }
 
 impl Database {
@@ -48,6 +49,15 @@ impl Database {
         check: bool,
         out: &mut io::BufWriter<io::Stdout>,
     ) -> DbResult<()> {
+        if self.read_only {
+            match statement {
+                Statement::Select(_, _, _)
+                | Statement::Begin
+                | Statement::Commit
+                | Statement::Rollback => (),
+                _ => return Err("read-only snapshot"),
+            }
+        }
         // Results can expose earlier writes. Both frontends share this barrier.
         if let Statement::Select(_, _, _) = statement {
             self.publish()?;
@@ -127,6 +137,7 @@ fn run() -> DbResult<()> {
     let mut db = Database {
         rows: Rows::empty(),
         store: None,
+        read_only: false,
     };
     let mut native = None;
     let mut group_size = None;
@@ -138,6 +149,10 @@ fn run() -> DbResult<()> {
     let mut format = Format::Default;
     let mut args = std::env::args().skip(1);
     while let Some(flag) = args.next() {
+        if flag == "--read-only" {
+            db.read_only = true;
+            continue;
+        }
         if flag == "--checkpoint" {
             checkpoint = true;
             continue;
@@ -191,17 +206,32 @@ fn run() -> DbResult<()> {
             "--export" if export.is_none() => export = Some(path),
             _ => {
                 return Err(
-                    "usage: qedb [--db FILE [--wal | --wal-delta] [--checkpoint | --auto-checkpoint N] [--group-commit N] | --import FILE] [--export NEW_FILE] [--check] [--prepared]",
+                    "usage: qedb [--db FILE [--read-only] [--wal | --wal-delta] [--checkpoint | --auto-checkpoint N] [--group-commit N] | --import FILE] [--export NEW_FILE] [--check] [--prepared]",
                 );
             }
         }
+    }
+    if db.read_only
+        && (native.is_none() || checkpoint || threshold.is_some() || group_size.is_some())
+    {
+        return Err("--read-only requires --db without checkpoint or commit options");
     }
     if threshold.is_some() && (checkpoint || native.is_none()) {
         return Err("--auto-checkpoint requires --db without --checkpoint");
     }
     if let Some(path) = &native {
-        let (store, pager) = Store::open(path, group_size.unwrap_or(1), format, checkpoint)?;
-        db.store = Some(store);
+        let (store, pager) = Store::open(
+            path,
+            group_size.unwrap_or(1),
+            format,
+            checkpoint,
+            db.read_only,
+        )?;
+        // A snapshot owns its pages. Release the shared lock before waiting
+        // for input so a writer can advance or replace the native file.
+        if !db.read_only {
+            db.store = Some(store);
+        }
         db.rows = Rows { pager };
     } else if checkpoint {
         return Err("--checkpoint requires --db");

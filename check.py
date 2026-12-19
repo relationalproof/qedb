@@ -8,6 +8,8 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
+import termios
+import time
 from pathlib import Path
 
 if not __debug__:
@@ -299,6 +301,62 @@ def test_checksums(folder, *mode):
         db.write_bytes(damaged)
         run(SCAN, *args, fail=True)
     print("PASS full-block checksum oracle and damaged page and marker padding")
+
+
+def test_read_only(folder, *mode):
+    db = folder / "snapshot.qedb"
+    args = ("--db", db, *mode)
+    reader = (*args, "--read-only")
+    run("", "--read-only", fail=True)
+    run("", *reader, fail=True)
+    assert not db.exists()
+    db.touch()
+    run("", *reader, fail=True)
+    assert db.stat().st_size == 0
+    run(CREATE + "INSERT INTO kv VALUES(1,10);", *args)
+    initial = db.read_bytes()
+    for flags in [("--checkpoint",), ("--auto-checkpoint", "1"), ("--group-commit", "1")]:
+        run("", *reader, *flags, fail=True)
+    for sql in ["INSERT INTO kv VALUES(2,2);", "BEGIN;UPDATE kv SET value=0 WHERE id=1;",
+                "DELETE FROM kv WHERE id=12;", CREATE]:
+        run(sql, *reader, fail=True)
+    run("prepare 0 DELETE FROM kv WHERE id=?\nrun 0 1", *reader, "--prepared", fail=True)
+    assert db.read_bytes() == initial
+    with db.open("rb") as lock:
+        fcntl.flock(lock, fcntl.LOCK_SH)
+        assert run(SCAN, *reader) == "1|10\n"
+        run(SCAN, *args, fail=True)
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        run(SCAN, *reader, fail=True)
+
+    # Wait for stdin consumption, which follows loading the private pager.
+    # Keep the pipe open so the SQL executes only after the writer finishes.
+    def pin():
+        child = subprocess.Popen([ENGINE, *reader], stdin=subprocess.PIPE,
+                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        try:
+            child.stdin.write(("BEGIN;" + SCAN).encode())
+            child.stdin.flush()
+            deadline = time.monotonic() + 5
+            while int.from_bytes(fcntl.ioctl(child.stdin, termios.FIONREAD, bytes(4)), sys.byteorder):
+                if child.poll() is not None or time.monotonic() > deadline:
+                    raise RuntimeError("reader failed to pin the snapshot")
+                time.sleep(0.005)
+            return child
+        except BaseException:
+            child.kill()
+            child.wait()
+            raise
+
+    with pin() as first:
+        run("UPDATE kv SET value=20 WHERE id=1;", *args)
+        with pin() as second:
+            run("UPDATE kv SET value=30 WHERE id=1;", *args, "--checkpoint")
+            assert run(SCAN, *reader) == "1|30\n"
+            for child, value in ((first, 10), (second, 20)):
+                out, err = child.communicate(("COMMIT;" + SCAN).encode(), timeout=5)
+                assert (child.returncode, out, err) == (0, f"1|{value}\n".encode()*2, b"")
+    print("PASS concurrent pinned readers across publication and inode replacement, write rejection")
 
 
 def test_auto_checkpoint(folder, *mode):
@@ -725,6 +783,7 @@ if __name__ == "__main__":
         for directory, flags in [(folder, ()), (folder / "wal", ("--wal",))]:
             directory.mkdir(exist_ok=True)
             test_checksums(directory, *flags)
+            test_read_only(directory, *flags)
             test_auto_checkpoint(directory, *flags)
             test_checkpoint(directory, *flags)
             test_churn(directory, *flags)
@@ -733,6 +792,7 @@ if __name__ == "__main__":
             test_group_commit(directory, *flags)
         delta = folder / "delta"
         delta.mkdir()
+        test_read_only(delta, "--wal-delta")
         test_auto_checkpoint(delta, "--wal-delta")
         test_delta(delta)
         test_checkpoint(delta, "--wal-delta")

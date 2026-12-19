@@ -74,12 +74,31 @@ SQL
 echo 'SELECT * FROM kv ORDER BY id;' | ./bazel-bin/qedb --import "$dir/snapshot.db"
 ```
 
-A native database takes an exclusive file lock. The pager keeps all logical
+A native writer takes an exclusive file lock. The pager keeps all logical
 pages in memory and saves each modified page once per transaction. By default a commit
 appends the pages and a marker, syncs the file, publishes the new length in
 one of two alternating checksummed headers and syncs again. Reopening replays
 the longest valid published prefix. Space usage grows with each write
-transaction. Use a manual checkpoint to reclaim space. Access is exclusive.
+transaction. Use a manual or automatic checkpoint to reclaim space.
+
+### Read-only batch snapshots
+
+Use `--db FILE --read-only` with the matching file format. A reader takes a
+shared lock, loads the published state into its own memory and releases
+the lock before consuming stdin. The batch sees that same snapshot even
+across BEGIN and COMMIT. Start another process to see later changes.
+For example, read a delta database with
+
+```sh
+echo 'SELECT count(*) FROM kv;' | ./bazel-bin/qedb --db example.qedb --wal-delta --read-only
+```
+
+Pinned readers can continue while a writer commits or checkpoints. New
+readers cannot acquire their initial lock during an exclusive write session.
+Lock conflicts fail immediately. Only one writer is supported. Each reader
+uses memory for its own tree and pays the replay cost. This provides snapshot
+reads without a shared MVCC version store. DDL, DML, group commit and checkpoint
+options are rejected in read-only mode.
 
 ### Experimental single-sync log
 

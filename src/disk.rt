@@ -218,15 +218,20 @@ impl Store {
         group_size: usize,
         format: Format,
         checkpoint: bool,
+        read_only: bool,
     ) -> DbResult<(Self, Pager)> {
         let mut file = OpenOptions::new()
             .read(true)
-            .write(true)
-            .create(!checkpoint)
+            .write(!read_only)
+            .create(!checkpoint && !read_only)
             .open(path)
             .map_err(|_| IO)?;
-        file.try_lock()
-            .map_err(|_| "database is locked or cannot be locked")?;
+        if read_only {
+            file.try_lock_shared()
+        } else {
+            file.try_lock()
+        }
+        .map_err(|_| "database is locked or cannot be locked")?;
         let length = current(&file, path, checkpoint)?.len();
         let mut legacy = false;
         let mut active = 0;
@@ -234,6 +239,9 @@ impl Store {
         let mut recovered = None;
         let mut blocks = 0;
         if length == 0 {
+            if read_only {
+                return Err(BAD);
+            }
             let empty = Head {
                 blocks: 0,
                 start: 0,

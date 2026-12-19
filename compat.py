@@ -211,6 +211,9 @@ def check(exe, statements, expected_status):
         for cmd in files:
             if execute(cmd, (SCAN,)) != committed:
                 raise ValueError(f"{cmd}: different state after reopen")
+            plain = cmd[:cmd.index("--group-commit")] if "--group-commit" in cmd else cmd
+            if execute([*plain, "--read-only"], (SCAN,)) != committed:
+                raise ValueError(f"{cmd}: different state in read-only snapshot")
             if execute([*cmd, "--checkpoint"], ()) != (0, "") or execute(cmd, (SCAN,)) != committed:
                 raise ValueError(f"{cmd}: different state after checkpoint")
 

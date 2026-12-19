@@ -39,6 +39,7 @@ impl Format {
     }
 }
 
+#[derive(Clone, Copy)]
 struct Change {
     page: usize,
     index: usize,
@@ -51,8 +52,15 @@ struct Change {
 pub struct Record {
     root: usize,
     len: usize,
-    changes: Vec<Change>,
-    dirty: Vec<(usize, Arc<Page>)>,
+    payload: Payload,
+}
+
+// A single updated slot is common in a pipelined group. Keep its
+// final value with the record instead of allocating a Vec per edit.
+enum Payload {
+    One(Change),
+    Changes(Vec<Change>),
+    Images(Vec<(usize, Arc<Page>)>),
 }
 
 pub enum Log {
@@ -127,17 +135,12 @@ impl Log {
                 dirty.iter().map(|&id| (id, pages[id].as_ref())),
             ),
             Log::Staged(_, batch) => {
-                let images = if !slots.is_empty() {
-                    Vec::new()
-                } else {
-                    dirty.iter().map(|&id| (id, pages[id].clone())).collect()
+                let payload = match slots.len() {
+                    0 => Payload::Images(dirty.iter().map(|&id| (id, pages[id].clone())).collect()),
+                    1 => Payload::One(changes.into_iter().next().unwrap()),
+                    _ => Payload::Changes(changes.collect()),
                 };
-                batch.push(Record {
-                    root,
-                    len: pages.len(),
-                    changes: changes.collect(),
-                    dirty: images,
-                });
+                batch.push(Record { root, len: pages.len(), payload });
                 Ok(())
             }
         }
@@ -913,11 +916,16 @@ impl Store {
 
     pub fn publish_batch(&mut self, batch: Vec<Record>) -> DbResult<()> {
         for record in batch {
+            let (changes, dirty): (&[Change], &[(usize, Arc<Page>)]) = match &record.payload {
+                Payload::One(change) => (std::slice::from_ref(change), &[]),
+                Payload::Changes(changes) => (changes, &[]),
+                Payload::Images(images) => (&[], images),
+            };
             self.append(
                 record.root,
                 record.len,
-                record.changes.into_iter(),
-                record.dirty.iter().map(|(id, page)| (*id, page.as_ref())),
+                changes.iter().copied(),
+                dirty.iter().map(|(id, page)| (*id, page.as_ref())),
             )?;
         }
         self.publish()

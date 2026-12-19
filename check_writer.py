@@ -287,6 +287,26 @@ def shared_groups(tmp, mode, flags):
     print("PASS concurrent group and batch receipts, group limits, rejected edits, drop and shutdown", mode)
 
 
+def staged_edits(tmp, mode, flags):
+    db = tmp / f"staged-{mode}"
+    cli = [ENGINE, "--db", db, *flags, "--check"]
+    seed = CREATE + ";BEGIN;" + "".join(f"INSERT INTO kv VALUES({i},0);" for i in range(254)) + "COMMIT;"
+    subprocess.run(cli, input=seed, text=True, check=True)
+    original = db.read_bytes()
+    changed = {0: 36, 1: 10, 253: 14}
+    expected = "".join(f"{i}|{changed.get(i, 0)}\n" for i in range(254))
+    for policy in ("immediate", "pipeline"):
+        db.write_bytes(original)
+        subprocess.run([ROOT / "bazel-bin/embedded/group_check", db, mode, "ok", "staged-edits", policy],
+                       timeout=15, check=True)
+        assert subprocess.check_output(cli, input=SCAN+";", text=True) == expected
+        if policy == "immediate":
+            reference = db.read_bytes()
+        else:
+            assert db.read_bytes() == reference
+    print("PASS staged single and multiple slots, page images, duplicate rollback and file bytes", mode)
+
+
 def direct_limit(tmp):
     # All 65,536 transactions update the same key. A transaction boundary
     # must preserve each record, including across the 32-frame buffer.
@@ -529,6 +549,7 @@ if __name__ == "__main__":
             encoded_updates(Path(tmp), mode, flags)
             grouped_routes(Path(tmp), mode, flags)
             shared_groups(Path(tmp), mode, flags)
+            staged_edits(Path(tmp), mode, flags)
         compact_recovery(Path(tmp))
         compact_transactions(Path(tmp))
         direct_limit(Path(tmp))

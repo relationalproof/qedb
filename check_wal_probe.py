@@ -7,6 +7,7 @@ from subprocess import CompletedProcess
 from unittest.mock import patch
 
 import inline_probe
+from burst_probe import observations
 from wal_probe import counters
 
 
@@ -41,7 +42,23 @@ def compare_barriers():
     print("PASS rotated barrier trials and byte comparison independent of counters")
 
 
+def check_bursts():
+    # The first group can run on the caller and take no collection time.
+    stdout = "100 4 20 80 2"
+    sample = observations(stdout, "1 0 40\n3 5 30", 4, 1, 3)
+    assert sample["groups"] == [[1, 0, 40], [3, 5, 30]]
+    for bad in ("1 0 40", "1 0 40\n3 5", "2 0 40\n3 5 30", "0 0 40\n4 5 30",
+                "1 -1 40\n3 5 30", "1 0 0\n3 5 30", "1 0 40\n3 31 30"):
+        try:
+            observations(stdout, bad, 4, 1, 3)
+        except ValueError:
+            continue
+        raise AssertionError("accepted invalid batch record")
+    print("PASS caller and worker group sizes, sync counts and collection times")
+
+
 def main():
+    check_bursts()
     compare_barriers()
     # Each submission can wait through the same sync. Queue totals can
     # exceed wall time, unlike non-overlapping phases on the writer.

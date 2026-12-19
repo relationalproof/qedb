@@ -9,7 +9,7 @@ use crate::{
 };
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
-use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+use std::os::unix::fs::{FileExt, MetadataExt, OpenOptionsExt};
 use std::sync::Arc;
 
 const BLOCK: usize = 4096;
@@ -344,6 +344,13 @@ fn seek(file: &mut File, block: usize) -> DbResult<()> {
     file.seek(SeekFrom::Start(block as u64 * 4096))
         .map_err(|_| IO)?;
     Ok(())
+}
+
+// Positional writes leave the replay cursor alone. A short write must
+// resume at the next byte, including when replacing an abandoned tail.
+fn write_blocks(file: &File, block: usize, bytes: &[u8]) -> DbResult<()> {
+    file.write_all_at(bytes, block as u64 * BLOCK as u64)
+        .map_err(|_| IO)
 }
 
 fn directory(path: &str) -> DbResult<File> {
@@ -850,8 +857,7 @@ impl Store {
         // On a short write the pending group cannot be published on exit.
         let pending = self.pending;
         self.pending = 0;
-        seek(&mut self.file, 2 + self.blocks)?;
-        self.file.write_all(&self.delta[..end]).map_err(|_| IO)?;
+        write_blocks(&self.file, 2 + self.blocks, &self.delta[..end])?;
         self.digest = digest;
         self.blocks += end / BLOCK;
         let kept = self.delta.len() - end;
@@ -900,10 +906,7 @@ impl Store {
             // Otherwise a partial retry can make its group valid again.
             if let Some(head) = self.repair {
                 let target = 1 - self.active;
-                seek(&mut self.file, target)?;
-                self.file
-                    .write_all(&head.encode(target, self.format, &self.delta))
-                    .map_err(|_| IO)?;
+                write_blocks(&self.file, target, &head.encode(target, self.format, &self.delta))?;
             }
             self.file.sync_all().map_err(|_| IO)?;
             self.sync_before_reuse = false;
@@ -966,10 +969,7 @@ impl Store {
             digest: self.digest,
         };
         let target = 1 - self.active;
-        seek(&mut self.file, target)?;
-        self.file
-            .write_all(&head.encode(target, self.format, &self.delta))
-            .map_err(|_| IO)?;
+        write_blocks(&self.file, target, &head.encode(target, self.format, &self.delta))?;
         self.file.sync_all().map_err(|_| IO)?;
         self.active = target;
         self.published = self.blocks;

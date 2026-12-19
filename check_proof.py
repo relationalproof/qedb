@@ -49,6 +49,8 @@ def main():
         reject(layout, package, "current.checked_add(delta)", "current.checked_add(current)",
                "clause-exact_sum")
         print("PASS Rattle rejects doubling a counter instead of applying its delta")
+        reject(layout, package, "delta >= len as i128", "delta > len as i128", "clause-slot")
+        print("PASS Rattle rejects a point index offset one past the end")
 
 
 if __name__ == "__main__":

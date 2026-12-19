@@ -224,3 +224,16 @@ pub fn increment(current: i64, delta: i64) -> Option<i64>
 {
     current.checked_add(delta)
 }
+
+// Widen before subtracting so opposite i64 endpoints remain representable.
+#[total]
+pub fn point_slot(first: i64, key: i64, len: usize) -> Option<usize>
+    ensures slot { (n : ℕ) → result ≡ Some n → (n < len) × (key ≡ first +ℤ pos n) }
+    ensures complete { first ≤ℤ key → key <ℤ first +ℤ pos len → result ≢ None }
+{
+    let delta = (key as i128) - (first as i128);
+    if delta < 0 || delta >= len as i128 {
+        return None;
+    }
+    Some(delta as usize)
+}

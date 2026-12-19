@@ -12,8 +12,9 @@ START = '<script id="studies" type="application/json">'
 END = '</script>'
 
 
-def summary(values, count, reciprocal=None):
-    if len(values) != count or not all(type(v) is int and v > 0 for v in values):
+def summary(values, count, reciprocal=None, *, allow_zero=False):
+    minimum = 0 if allow_zero and reciprocal is None else 1
+    if len(values) != count or not all(type(v) is int and v >= minimum for v in values):
         raise ValueError("expected one positive integer per repeat")
     low, mid, high = min(values), statistics.median(values), max(values)
     if reciprocal:
@@ -74,6 +75,10 @@ def study(path, label, revision):
     mixed = isinstance(samples, list)
     reads = "queries" in data
     kind = "Mixed" if mixed else "Reads" if reads else "Writes"
+    if data.get("wal_probe"):
+        if not mixed:
+            raise ValueError("expected mixed WAL samples")
+        kind = "WAL"
     if not samples:
         raise ValueError("empty study")
     for case in samples:
@@ -88,6 +93,9 @@ def study(path, label, revision):
             if rows != 4096:
                 title += f" · {rows:,} rows"
             detail = f"Group limit {data['limit']}"
+            if kind == "WAL":
+                settings.append(data["adaptive_us"])
+                detail += f" · Adaptive cap {data['adaptive_us']} µs"
         elif reads:
             ops, results = data["queries"], samples[case]
             order = data.get("hit_order", "alternating")
@@ -115,6 +123,19 @@ def study(path, label, revision):
                 for key in ("p50", "p99"):
                     metrics[key] = summary([v[key + "_ns"] for v in runs], repeats)
                 metrics["group"] = summary([v["groups"] for v in runs], repeats, writes)
+                if kind == "WAL":
+                    metrics["joined"] = summary([v["joined"] for v in runs], repeats, allow_zero=True)
+                    for phase in ("queue", "sync", "wait", "refresh"):
+                        for percentile in ("p50", "p99"):
+                            field = f"{phase}_{percentile}"
+                            metrics[field] = summary([v[field + "_ns"] for v in runs], repeats,
+                                                     allow_zero=phase != "sync")
+                    for v in runs:
+                        if (v["joined"] > writes - v["groups"]
+                                or sum(v[k + "_total_ns"] for k in ("sync", "wait", "refresh")) > v["ns"]
+                                or any(v[k + "_p50_ns"] > v[k + "_p99_ns"]
+                                       for k in ("queue", "sync", "wait", "refresh"))):
+                            raise ValueError("invalid WAL phase counters")
                 if "seed_bytes" in data:
                     metrics["rss"] = summary([v["rss_kib"] for v in runs], repeats)
                     source = name.lower() if name in ("SQLite", "Turso") else "native"
@@ -134,6 +155,8 @@ def study(path, label, revision):
                 metrics["open"] = summary([r["open_ns"] for r in opens], repeats)
             if name == "Adaptive":
                 name = f"Adaptive {data['adaptive_us']} µs"
+            elif name == "Prior" and kind == "WAL":
+                name = "Prior immediate"
             elif name == "Prior":
                 name = re.sub(r"^mixed-([0-9a-f]{7,40})$", r"Prior \1", data.get("prior", "Prior"))
             series[name] = metrics

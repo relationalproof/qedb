@@ -1,5 +1,9 @@
 # QEDB benchmarks
 
+The [WAL replay and point read study](recovery.md) compares write and
+reopen costs with the previous engine, measures manual checkpointing
+and tests prepared lookups with dense and sparse keys.
+
 The [prepared statement study](prepared.md) runs the same parameter
 trace through QEDB, SQLite and Turso. It measures point reads, writes,
 rollback and the range widths where QEDB reaches 20× SQLite.

@@ -253,6 +253,17 @@ scan at group limits of 1, 3 and 64 without any file growth.
 At a group limit of one, the writer suite also compares whole files
 against direct writes at 169, 170 and 339 edits per transaction.
 
+The instrumented queue starts on the last complete lap of its
+64-bit counter, so the gated runs cross the wrap boundary at capacities
+including three, four and five. One QI06 test pauses the first producer
+after ticket reservation. The next two submissions finish but cannot
+publish. Releasing the first producer allows both updates and an
+increment to take effect in order. The test holds the first sync,
+fills all three slots again and observes six further blocked submissions.
+Success must produce four groups and a reopened value of 609.
+On failure the six accepted receipts and six blocked submissions must
+all report errors. Only the first group's effects can survive reopening.
+
 The [receipt tests](../embedded/src/group_check.rt) start a waiter on a
 separate thread while the first sync is paused. The test checks that
 the waiter has not finished when the next requests are queued and checks

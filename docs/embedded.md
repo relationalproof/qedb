@@ -234,6 +234,23 @@ in order until the queue is empty or the group is full. Rejected
 requests count toward the limit. This step never waits for an arrival.
 Requests that arrive during sync can share the next sync.
 
+The [submission queue](../src/grouped/queue.rt) assigns each request a
+ticket before placing it in one of `limit` slots. Each slot has its own
+mutex. Concurrent producers can fill different slots independently.
+The consumer visits slots in ticket order. If a producer pauses after
+reservation, a later request may finish submitting first, but it cannot
+publish ahead of the missing ticket. Immediate grouping ends its current
+batch at a gap. The next batch waits for the missing request.
+
+A producer waiting for its slot leaves its request with the slot and
+blocks. When the consumer frees that slot it admits the exact next
+ticket, even if later tickets arrived first. This wakes just that
+producer. Admission lets `submit` return its receipt. Only publication
+can complete a successful write. The queue allocates one slot per
+configured position when opened. Additional blocked callers each
+retain a request and a private admission signal until admitted or
+disconnected. Choose the limit with both memory and concurrency in mind.
+
 Call `shared.published_groups()?` to count groups installed since this
 `GroupedWriter` started. The count advances after the file sync succeeds,
 under the same lock that installs the new reader view. Failed requests,
@@ -305,7 +322,7 @@ waiting under the lock, then sleeps and checks the result on each wake.
 If the worker arrives first, the caller reads the stored result directly.
 When shutdown discards a queued or staged request after a failure, the
 reply handle records a closed-writer error and wakes any waiter. The
-bounded submission queue still limits outstanding work.
+bounded submission queue limits admitted requests awaiting execution.
 
 `get(id)` reads the last published snapshot, including while the next
 sync is running. Each call can see a different publication. Successful

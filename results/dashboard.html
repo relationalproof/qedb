@@ -159,6 +159,8 @@ function draw(){
         m==='open' ? 'QEDB only. Opening includes full WAL replay and tree validation. The throughput timer starts after setup and warmup.' :
         m==='seed' ? 'One seed file per format before warmup and measured writes. Turso starts from a copy of the SQLite file. One MB is 1,000,000 bytes.' :
         m==='rss' ? 'Peak resident memory of the workload process, including open, warmup and client buffers. SQLite point readers map the same file per connection, so RSS may count shared pages repeatedly.' :
+        s.series.Shared && m==='bytes' ? 'QD04 frame growth after warmup. The two headers are rewritten in place. SQL log sizes were not measured in this workload.' :
+        s.series.Shared && s.series.SQLite ? 'Shared keeps a round together. QEDB validates each increment independently. SQLite and Turso commit one or more whole rounds in one SQL transaction. Round latency includes the last result.' :
         s.series.Shared && s.series.Batch ? 'One QD04 transaction per update. Shared keeps a round together. Batch allows earlier transactions to commit before the rest. Both give one receipt per round. Separate gives one per transaction. Latency includes the last reply.' :
         s.series.Shared ? 'One QD04 transaction per update. Separate submits one request at a time before waiting on all receipts. Shared reserves the whole round with one receipt. Round latency includes submission through the last result.' :
         s.series['Direct group'] ? 'One producer supplies a round of increments. Direct group, Queued group and Pipeline group use independent QD04 transactions. Other runners use one transaction per round. Writes per group counts updates per QEDB publication or SQL commit.' :

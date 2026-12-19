@@ -399,6 +399,32 @@ def producer_dashboard():
             except ValueError:
                 continue
             raise AssertionError("accepted inconsistent split batch study")
+        data.update(sql_rounds=True, sqlite="3.test", turso_core="0.test", repeats=8, limit=170)
+        case.update(width=128, operations=512)
+        for mode in ("SQLite", "Turso"):
+            results[mode] = [r.copy() for r in results["Shared"]]
+        for mode, runs in results.items():
+            runs.extend(r.copy() for r in runs[:2])
+            for r in runs:
+                r["groups"] = 4
+                if mode not in ("SQLite", "Turso"):
+                    r["growth"] = 4 * BLOCK
+        path.write_text(json.dumps(data))
+        wide, = dashboard.study(path, "multi", "local")
+        assert wide["env"] == ["test", "3.test", "0.test"]
+        assert wide["series"]["Shared"]["bytes"] == [4 * BLOCK] * 3
+        assert "bytes" not in wide["series"]["Turso"]
+        for obj, key, bad in [(results["SQLite"][0], "groups", 3), (data, "limit", 65537),
+                              (results["Batch"][0], "growth", 4 * BLOCK + 1),
+                              (results["Shared"][0], "growth", 5 * BLOCK)]:
+            old, obj[key] = obj[key], bad
+            path.write_text(json.dumps(data))
+            obj[key] = old
+            try:
+                list(dashboard.study(path, "invalid", "local"))
+            except ValueError:
+                continue
+            raise AssertionError("accepted inconsistent SQL commits or QD04 growth")
     print("PASS per-round latency, whole-group and split batch capacity in producer studies")
 
 

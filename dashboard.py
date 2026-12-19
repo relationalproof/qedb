@@ -6,6 +6,8 @@ import re
 import statistics
 from pathlib import Path
 
+from producer_frames import check_growth
+
 RESULTS = Path(__file__).resolve().parent / "results"
 PAGE = RESULTS / "dashboard.html"
 START = '<script id="studies" type="application/json">'
@@ -58,7 +60,12 @@ def producer_studies(data, path, label, revision):
     modes = {"Shared", "Separate", "Shared pipeline", "Separate pipeline"}
     if data.get("split_batches"):
         modes.update({"Batch", "Batch pipeline"})
-    if (not 1 <= limit <= 169 or min(rows, rounds, repeats) < 1 or repeats % len(modes)
+    controls = {"SQLite", "Turso"} if data.get("sql_rounds") else set()
+    env = [data["platform"], None, None]
+    if controls:
+        modes.update(controls)
+        env = [data["platform"], data["sqlite"], data["turso_core"]]
+    if (not 1 <= limit <= 65536 or min(rows, rounds, repeats) < 1 or repeats % len(modes)
             or not data["samples"]):
         raise ValueError("invalid producer study")
     for case in data["samples"]:
@@ -70,7 +77,7 @@ def producer_studies(data, path, label, revision):
         for name, runs in case["results"].items():
             capacity = min(workers * width, limit)
             maximum = ops
-            if name.startswith("Shared"):
+            if name.startswith("Shared") or name in controls:
                 capacity -= capacity % width
                 maximum //= width
             if any(not r["round_p50_ns"] <= r["round_p99_ns"] <= r["ns"]
@@ -83,12 +90,18 @@ def producer_studies(data, path, label, revision):
             series[name] = dict(rate=metric("ns", ops * 1e9), group=metric("groups", ops),
                                 round_p50=metric("round_p50_ns"), round_p99=metric("round_p99_ns"),
                                 cpu=[v / ops for v in metric("cpu_us")], rss=metric("rss_kib"))
+            if name not in controls and (controls or limit > 169 or any("growth" in r for r in runs)):
+                for r in runs:
+                    if "growth" not in r:
+                        raise ValueError("missing QD04 frame measurements")
+                    check_growth(r["growth"], ops, r["groups"], capacity)
+                series[name]["bytes"] = metric("growth")
         storage = "disk" if directory == "build" else directory
         title = f"{workers} producer{'s' if workers != 1 else ''} · {width} per round · {storage}"
         yield dict(kind="Mixed", title=title, detail=f"QD04 · Limit {limit} · {rounds} rounds/producer",
                    label=label, revision=revision, file=path.name, rows=rows, ops=ops,
-                   repeats=repeats, env=[data["platform"], None, None],
-                   key=["Producers", directory, workers, width, limit, rows, ops, data["platform"]],
+                   repeats=repeats, env=env,
+                   key=["Producers", directory, workers, width, limit, rows, ops, env if controls else data["platform"]],
                    series=series)
 
 

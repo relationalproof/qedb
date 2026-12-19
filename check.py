@@ -398,6 +398,41 @@ def test_auto_checkpoint(folder, *mode):
     print("PASS auto-checkpoint threshold, read-only batches, rollback, collisions and page reuse")
 
 
+def test_delta_stream(folder):
+    # Mix adjacent delta records with full images of the same leaf. Check the
+    # disk after each batch as well as SELECTs which force early publication.
+    rng = random.Random(4281)
+    ref = sqlite3.connect(":memory:", isolation_level=None)
+    args = ("--db", folder / "stream.qedb", "--wal-delta")
+    setup = "BEGIN;" + CREATE + "".join(f"INSERT INTO kv VALUES({k},0);" for k in range(1200)) + "COMMIT;"
+    ref.executescript(setup)
+    run(setup, *args)
+    for batch in range(8):
+        sql = []
+        for i in range(400):
+            key = rng.randrange(1250)
+            value = rng.randrange(-99999, 99999)
+            edit = f"UPDATE kv SET value={value} WHERE id={key};"
+            replace = f"INSERT OR REPLACE INTO kv VALUES({key},{value+1});"
+            remove = f"DELETE FROM kv WHERE id={key};"
+            kind = rng.randrange(20)
+            if kind < 4:
+                second = (remove, replace, edit, replace)[kind]
+                sql += ["BEGIN;", edit, second, "ROLLBACK;" if kind == 3 else "COMMIT;"]
+            elif kind < 6:
+                sql.append(remove if kind == 4 else replace)
+            else:
+                sql.append(edit)
+            if i % 109 == 108:
+                sql += ["SELECT count(*) FROM kv;", "SELECT sum(value) FROM kv;"]
+        expected = "".join(display(ref.execute(cmd)) for cmd in sql)
+        auto = ("--auto-checkpoint", "12") if batch % 2 else ()
+        assert run("".join(sql), *args, "--group-commit", "51", *auto) == expected
+        assert run(SCAN, *args, "--read-only") == display(ref.execute(SCAN))
+    ref.close()
+    print("PASS 3,200 mixed delta transactions, barriers, rollback and automatic checkpoints")
+
+
 def test_delta(folder):
     db = folder / "changes.qedb"
     args = ("--db", db, "--wal-delta")
@@ -794,6 +829,7 @@ if __name__ == "__main__":
         delta.mkdir()
         test_read_only(delta, "--wal-delta")
         test_auto_checkpoint(delta, "--wal-delta")
+        test_delta_stream(delta)
         test_delta(delta)
         test_checkpoint(delta, "--wal-delta")
         test_churn(delta, "--wal-delta")

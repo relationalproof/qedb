@@ -92,6 +92,8 @@ def main():
     parser.add_argument("--repeats", type=int, default=4)
     parser.add_argument("--limit", type=int, default=64)
     parser.add_argument("--prior", type=Path, help="also run an older embedded mixed executable")
+    parser.add_argument("--prior-compact", action="append", type=Path, default=[],
+                        help="also measure this prior mixed executable in compact mode, repeatable")
     parser.add_argument("--compact", action="store_true", help="compare column compression and time both native opens")
     parser.add_argument("--skip-index", action="store_true", help="omit the indexed variant")
     parser.add_argument("--serial", action="store_true", help="include QEDB with one sync per call")
@@ -101,6 +103,12 @@ def main():
     if (min(args.repeats, args.writes, args.limit, *args.workers) < 1 or args.limit > 169
             or max(args.workers) > min(args.rows, 256)):
         parser.error("need positive sizes, up to 169 writes/group, 256 clients and one row/client")
+    prior_compact = {"Compact " + exe.name.removeprefix("mixed-"): exe.resolve()
+                     for exe in args.prior_compact}
+    if len(prior_compact) != len(args.prior_compact):
+        parser.error("prior compact executables need distinct labels")
+    if prior_compact:
+        args.compact = True
     BUILD.mkdir(exist_ok=True)
     subprocess.run(["./build.sh"], cwd=BASE, check=True)
     subprocess.run(["./build.sh", "//embedded:mixed"], cwd=BASE, check=True)
@@ -113,6 +121,8 @@ def main():
                "Turso": ([control, "--mixed", "turso"], "turso"), "Indexed": ([MIXED], "native")}
     if args.compact:
         engines["Compact"] = ([MIXED], "native")
+        for name, exe in prior_compact.items():
+            engines[name] = ([exe], "native")
     if args.skip_index:
         del engines["Indexed"]
     if args.prior:
@@ -155,9 +165,10 @@ def main():
                                 invocation.append("index")
                             if name == "Adaptive":
                                 invocation.extend(["adaptive", str(args.adaptive_us)])
-                            profiled = args.compact and name in ("QEDB", "Compact")
+                            compact = name == "Compact" or name in prior_compact
+                            profiled = args.compact and (name == "QEDB" or compact)
                             if profiled:
-                                invocation.append("compact" if name == "Compact" else "plain")
+                                invocation.append("compact" if compact else "plain")
                             raw = subprocess.check_output([sys.executable, "-c", MEASURE, *invocation], text=True)
                             counters = list(map(int, raw.split()))
                             extra = {"open_ns": counters.pop(0)} if profiled else {}

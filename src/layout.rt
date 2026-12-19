@@ -179,3 +179,31 @@ pub fn write_allowed(snapshot: usize, latest: usize, current: usize) -> bool
 {
     latest <= snapshot && snapshot <= current
 }
+
+// Coalesce closed read intervals only when their union has no missing
+// integer. Widen before adding one so the largest signed key stays valid.
+#[total]
+pub fn merge_reads(a: (i64, i64), b: (i64, i64)) -> Option<(i64, i64)>
+    ensures covers {
+        (r : ℤ × ℤ) → result ≡ Some r →
+        (r.0 ≤ℤ a.0) × (a.1 ≤ℤ r.1) × (r.0 ≤ℤ b.0) × (b.1 ≤ℤ r.1)
+    }
+    ensures exact {
+        (r : ℤ × ℤ) → result ≡ Some r → (k : ℤ) → r.0 ≤ℤ k → k ≤ℤ r.1 →
+        ((a.0 ≤ℤ k) × (k ≤ℤ a.1)) ⊎ ((b.0 ≤ℤ k) × (k ≤ℤ b.1))
+    }
+    ensures contiguous {
+        a.0 ≤ℤ a.1 → b.0 ≤ℤ b.1 →
+        a.0 ≤ℤ b.1 +ℤ pos 1 → b.0 ≤ℤ a.1 +ℤ pos 1 → result ≢ None
+    }
+{
+    if a.0 > a.1 || b.0 > b.1 {
+        return None;
+    }
+    if (a.1 as i128) + 1 < (b.0 as i128) || (b.1 as i128) + 1 < (a.0 as i128) {
+        return None;
+    }
+    let low = if a.0 < b.0 { a.0 } else { b.0 };
+    let high = if a.1 > b.1 { a.1 } else { b.1 };
+    Some((low, high))
+}

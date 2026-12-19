@@ -44,6 +44,8 @@ def main():
         reject(layout, package, "latest <= snapshot && snapshot <= current",
                "latest <= current && snapshot <= current", "clause-safe")
         print("PASS Rattle rejects a writer that ignores post-snapshot key changes")
+        reject(layout, package, "(a.1 as i128) + 1", "(a.1 as i128) + 2", "clause-exact")
+        print("PASS Rattle rejects merging read intervals across an unread key")
 
 
 if __name__ == "__main__":

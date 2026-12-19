@@ -131,6 +131,51 @@ def test_files(folder):
     print("PASS SQLite snapshots, depth transitions, signed integers, corrupt files and no overwrite")
 
 
+def test_subtrees(folder):
+    # Ordered inserts force several 127-child branches at depth one.
+    # Start with sparse keys, so a high endpoint can fall between leaves.
+    n = 66000
+    db = folder / "deep.qedb"
+    args = ("--db", db)
+    rng = random.Random(9927)
+    values = [(2*k-66000, rng.randrange(-500, 501)) for k in range(n)]
+    ref = sqlite3.connect(":memory:", isolation_level=None)
+    ref.execute(CREATE)
+    ref.executemany("INSERT INTO kv VALUES(?,?)", values)
+    inserts = "".join(f"INSERT INTO kv VALUES({k},{v});" for k, v in values)
+    run("BEGIN;" + CREATE + inserts + "COMMIT;", *args)
+    size = db.stat().st_size
+
+    def aggregates(where=""):
+        return [f"SELECT {expr} FROM kv{where};" for expr in ("count(*)", "sum(value)")]
+
+    def verify(commands):
+        expected = "".join(display(ref.execute(s)) for s in commands)
+        assert run("".join(commands), *args, "--check") == expected
+
+    all_rows = aggregates()
+    # Warm ancestors, change one leaf without editing any separators, then
+    # cache the uncommitted tree. Rollback must evict those summaries too.
+    verify(all_rows * 2 + ["BEGIN;", "UPDATE kv SET value=777 WHERE id=0;"] +
+           all_rows + ["INSERT OR REPLACE INTO kv VALUES(2,-99);"] + all_rows +
+           ["ROLLBACK;"] + all_rows)
+    assert db.stat().st_size == size
+    verify(all_rows + ["UPDATE kv SET value=777 WHERE id=0;"] + all_rows)
+    assert db.stat().st_size == size + 8192  # one image and one marker only
+    bounds = [(-(1 << 63), (1 << 63)-1), (-65999, 65997), (-65000, 65000),
+              (-33742, -1485), (-33741, 30773), (0, 0), (1, 1), (42, -42)]
+    bounds += [(rng.randrange(-70000, 0), rng.randrange(1, 70000)) for _ in range(40)]
+    reads = [s for a, b in bounds for s in aggregates(f" WHERE id BETWEEN {a} AND {b}")]
+    edits = ["DELETE FROM kv WHERE id=-33742;", "INSERT INTO kv VALUES(-33741,9);",
+             "INSERT INTO kv VALUES(-9223372036854775808,17);",
+             "INSERT INTO kv VALUES(9223372036854775807,-18);"]
+    verify(all_rows + reads + ["BEGIN;"] + edits + all_rows + reads + ["ROLLBACK;"] + all_rows)
+    verify(all_rows + ["BEGIN;"] + edits + all_rows + ["COMMIT;"] + reads)
+    verify(all_rows + reads)
+    ref.close()
+    print("PASS deep subtree sums and counts, sparse keys, in-transaction cache and one-page update")
+
+
 def test_pager(folder):
     db = folder / "tree.qedb"
     args = ("--db", db)
@@ -324,6 +369,7 @@ if __name__ == "__main__":
         folder = Path(tmp)
         test_files(folder)
         test_pager(folder)
+        test_subtrees(folder)
         test_churn(folder)
         test_publication(folder)
         test_write_failure(folder)

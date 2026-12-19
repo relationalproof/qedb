@@ -8,6 +8,7 @@ use crate::{
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+use std::sync::Arc;
 
 const BLOCK: usize = 4096;
 const BAD: &str = "corrupt, incomplete or unsupported QEDB file";
@@ -513,7 +514,7 @@ impl Store {
         first: usize,
         mut digest: u64,
         root: usize,
-        pages: &[Page],
+        pages: &[Arc<Page>],
         dirty: &[usize],
     ) -> DbResult<(usize, u64)> {
         // Overwrite any incomplete tail without touching the committed prefix.
@@ -619,7 +620,7 @@ impl Store {
     pub fn append(
         &mut self,
         root: usize,
-        pages: &[Page],
+        pages: &[Arc<Page>],
         dirty: &[usize],
         single: Option<usize>,
     ) -> DbResult<()> {

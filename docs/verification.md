@@ -173,6 +173,17 @@ records each attempted wait. It checks that the worker stops waiting
 at a repeated size, accepts larger ready groups, learns again after
 an idle gap and reopens with all 29 increments in ten publications.
 
+The adaptive pipeline runs the same sequence with a simulated
+publication age. The [gated test](../check_overlap.py) sets the age
+to the cap at the seventh transition and to zero otherwise. It
+records the retained size, wait target and actual attempts to wait.
+The preparer must drain four ready requests even after learning a
+target of two. The test then rejects a duplicate insert without a
+publication, checks that the next group has no wait window or
+retained size and reopens with 30 increments in 11 publications.
+Only the test build replaces the clock inputs and timed receive.
+The arithmetic contracts do not establish wall-clock latency.
+
 [Inline recovery tests](../check.py) cut a header write at each byte of
 a short publication and simulate short writes to either slot. They check
 exact fit, spill, fallback to an earlier inline tail, failed repair retries,

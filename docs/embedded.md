@@ -478,6 +478,19 @@ Waiting requires at least two requests in the current group or multiple
 requests in the preceding published group. Rejected requests count
 toward the group limit. A group with no WAL records grants no window.
 
+When two consecutive publications each contained the same number of
+requests, at least two, the preparer can stop waiting at that size.
+For example, after two batches of eight, it stops sleeping at eight
+and still takes a ninth ready request. A ninth client arriving after
+the queue check may need another sync. Reaching this threshold cannot
+truncate a ready burst. The group limit still applies.
+
+The preparer checks the age of each publication when it receives
+permission to send the next group. An age at least as long as the
+configured cap clears the history, as does a group without records.
+This age check counts the time spent delivering receipts. Even a
+shorter gap can consume the available wait budget.
+
 Waking clients, processing late arrivals and time in the scheduler all
 consume that same window. Arrivals cannot extend it. The first group,
 a full group and a request after the window expires have no deliberate

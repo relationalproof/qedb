@@ -1,5 +1,9 @@
 # QEDB benchmarks
 
+The [prepared statement study](prepared.md) runs the same parameter
+trace through QEDB, SQLite and Turso. It measures point reads, writes,
+rollback and the range widths where QEDB reaches 20× SQLite.
+
 The [single-sync study](single-sync.md) measures the experimental native
 log against the default, SQLite and Turso at three transaction sizes.
 

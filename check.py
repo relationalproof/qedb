@@ -71,6 +71,28 @@ def test_sql():
     print("PASS SQL, errors, rollback and 4,000 seeded operations")
 
 
+def test_range_matrix():
+    # Shuffled keys span multiple leaves. Probe gaps, exact endpoints,
+    # empty intervals and the full signed domain for every projection.
+    edges = [-(1 << 63), -1025, -1024, -1023, -1, 0, 1, 1023, 1024, 1025, (1 << 63) - 1]
+    keys = [edges[0], *range(-1024, 1025, 2), edges[-1]]
+    random.Random(39).shuffle(keys)
+    statements = [CREATE, "BEGIN;"]
+    statements.extend(f"INSERT INTO kv VALUES({k},{k % 29 - 14});" for k in keys)
+    statements.append("COMMIT;")
+    count = 0
+    for projection in ("*", "id", "value", "id,value", "count(*)", "sum(value)"):
+        for low in edges:
+            select = f"SELECT {projection} FROM kv WHERE id"
+            statements.append(f"{select}={low} ORDER BY id ASC;")
+            count += 1
+            for high in edges:
+                statements.append(f"{select} BETWEEN {low} AND {high} ORDER BY id;")
+                count += 1
+    compare(statements)
+    print(f"PASS {count} SQLite projection, point and range comparisons across leaf boundaries")
+
+
 def test_files(folder):
     for n in [0, 1, 160, 161, 32000, 32001]:
         dest = folder / f"{n}.db"
@@ -214,6 +236,7 @@ def test_churn(folder):
 
 if __name__ == "__main__":
     test_sql()
+    test_range_matrix()
     with tempfile.TemporaryDirectory() as tmp:
         folder = Path(tmp)
         test_files(folder)

@@ -32,7 +32,11 @@ def seed(folder, n, columns=None):
             db.executemany("INSERT INTO kv VALUES(?,?)", zip(*columns, strict=True))
         db.commit()
     shutil.copyfile(folder / "sqlite", folder / "turso")
-    with subprocess.Popen([EXE, "--db", folder / "native", "--wal-delta"],
+    seed_native(folder / "native", n, "--wal-delta", columns)
+
+
+def seed_native(path, n, flag, columns=None):
+    with subprocess.Popen([EXE, "--db", path, flag],
                           stdin=subprocess.PIPE, text=True) as child:
         child.stdin.write(f"BEGIN;{CREATE};")
         for start in range(0, n, 5000):

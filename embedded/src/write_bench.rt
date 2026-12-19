@@ -10,6 +10,7 @@ fn main() {
     let batch = args.next().unwrap().parse::<usize>().unwrap();
     let mode = args.next();
     let mut db = match mode.as_deref() {
+        Some("packed" | "packed-pipeline") => Writer::open(&path, Format::Packed),
         Some("compact") => Writer::open_compact(&path, Format::Delta),
         None | Some("index" | "grouped" | "pipeline") => Writer::open(&path, Format::Delta),
         _ => panic!("unknown writer mode"),
@@ -29,10 +30,13 @@ fn main() {
     db.write(&[Edit::Increment(0, 1)]).unwrap();
     let size = || std::fs::metadata(&path).unwrap().len();
     let before = size();
-    let elapsed = if matches!(mode.as_deref(), Some("grouped" | "pipeline")) {
+    let elapsed = if matches!(
+        mode.as_deref(),
+        Some("grouped" | "pipeline" | "packed-pipeline")
+    ) {
         // Both controls allow two outstanding transactions, with a
         // separate WAL publication for each. Include the last receipt.
-        let writer = if mode.as_deref() == Some("pipeline") {
+        let writer = if matches!(mode.as_deref(), Some("pipeline" | "packed-pipeline")) {
             db.into_pipelined(1)
         } else {
             db.into_grouped(1)

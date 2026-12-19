@@ -53,21 +53,27 @@ impl Log {
         root: usize,
         pages: &[Arc<Page>],
         dirty: &[usize],
-        slots: &[(usize, usize)],
+        slots: &mut Vec<(usize, usize)>,
     ) -> DbResult<()> {
         let format = match self {
             Log::Direct(store) => store.format,
             Log::Staged(format, _) => *format,
         };
-        // A transaction containing only value updates preserves every
-        // leaf slot. Repeated keys may safely log their final value twice.
+        // The pager discards all slots on a structural edit. For a pure
+        // value transaction every occurrence reads the same final value.
+        // Coalesce only after all edits (including overflow checks) ran,
+        // before choosing images or copying records for a staged writer.
+        if format == Format::Delta && slots.len() > 1 {
+            slots.sort_unstable();
+            slots.dedup();
+        }
         // A page image per dirty page plus a commit marker can be
-        // smaller for repeated updates on a few leaves. A preceding
+        // smaller for dense updates on a few leaves. A preceding
         // partial frame can only make packed changes cheaper to append.
         let slots = if format == Format::Delta
             && layout::delta_frames(0, slots.len()).is_some_and(|n| n <= dirty.len() + 1)
         {
-            slots
+            slots.as_slice()
         } else {
             &[]
         };

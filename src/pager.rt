@@ -663,7 +663,7 @@ impl Pager {
     ) -> DbResult<()> {
         if !self.dirty.is_empty() {
             if let Some(file) = store {
-                file.append(self.root, &self.pages, &self.dirty, &self.update_slots)?;
+                file.append(self.root, &self.pages, &self.dirty, &mut self.update_slots)?;
             }
             if let Some(group) = publication {
                 group.ids.extend_from_slice(&self.dirty);

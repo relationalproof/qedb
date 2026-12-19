@@ -5,6 +5,7 @@ import random
 import resource
 import signal
 import sqlite3
+import struct
 import subprocess
 import sys
 import tempfile
@@ -478,9 +479,9 @@ def test_update_batches(folder):
     ref = sqlite3.connect(":memory:")
 
     def batch(n):
-        # Include duplicate slots and multiple leaves in the same transaction.
+        # A permutation keeps the frame boundaries exact after coalescing.
         return "BEGIN;" + "".join(
-            f"UPDATE kv SET value=value+1 WHERE id={i*13 % 100 * 6};" for i in range(n)) + "COMMIT;"
+            f"UPDATE kv SET value=value+1 WHERE id={i*13 % 600};" for i in range(n)) + "COMMIT;"
 
     def check(sql, blocks=None, group=1):
         db.write_bytes(original)
@@ -494,10 +495,26 @@ def test_update_batches(folder):
         check(batch(n), 1)
     for n in (170, 337, 338, 339, 507):
         check(batch(n), (n + 168) // 169)
-    # Many edits to one leaf should choose its image and commit marker.
+    # All operations run, but only the final value of each slot is logged.
+    # A second transaction in the same group retains its own record.
     hot = "BEGIN;" + "UPDATE kv SET value=value+1 WHERE id=0;" * 339 + "COMMIT;"
-    check(hot, 2)
-    assert int.from_bytes(db.read_bytes()[len(original)+4:len(original)+8], "little") == 1
+    check(hot, 1)
+    frame = db.read_bytes()[len(original):]
+    assert struct.unpack_from("<I", frame, 4) == (4,)
+    assert struct.unpack_from("<I", frame, 16) == (1,)
+    assert struct.unpack_from("<qq", frame, 40) == (0, 339)
+    check(hot + hot, 1, 2)
+    frame = db.read_bytes()[len(original):]
+    assert struct.unpack_from("<I", frame, 16) == (2,)
+    assert struct.unpack_from("<qq", frame, 64) == (0, 678)
+    # Exceed the scratch limit before coalescing, forcing a leaf image.
+    check("BEGIN;" + "UPDATE kv SET value=value+1 WHERE id=0;" * 4097 + "COMMIT;", 2)
+    assert struct.unpack_from("<I", db.read_bytes(), len(original)+4) == (1,)
+    # Nonadjacent duplicates visit equal slot numbers on different leaves.
+    repeated = "BEGIN;" + "".join(
+        f"UPDATE kv SET value={i-500} WHERE id={i*13 % 100 * 6};" for i in range(1024)) + "COMMIT;"
+    check(repeated, 1)
+    assert struct.unpack_from("<I", db.read_bytes(), len(original)+16) == (100,)
     check(batch(169).replace("COMMIT;", "ROLLBACK;"), 0)
     check(batch(100) + batch(69), 1, 2)
     check(batch(168) + batch(169), 2, 2)

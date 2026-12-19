@@ -197,7 +197,7 @@ def grouped_routes(tmp, mode, flags):
 
 
 def compact_recovery(tmp):
-    # A full 169-change frame, many visits to the same leaf and slot,
+    # Fill a 169-slot frame despite many visits to the same leaf and slot,
     # a widened column and a damaged next publication.
     db = tmp / "column-recovery"
     writer = [WRITER, db, "delta", "--compact"]
@@ -205,7 +205,7 @@ def compact_recovery(tmp):
     seed = "BEGIN;" + CREATE + ";" + "".join(
         f"INSERT INTO kv VALUES({k},0);" for k in range(508)) + "COMMIT;"
     subprocess.run(cli, input=seed, text=True, check=True)
-    edits = [(i % 80, i) for i in range(167)] + [(255, MIN), (256, MAX)]
+    edits = [(i % 167, i) for i in range(501)] + [(255, MIN), (256, MAX)]
     with closing(sqlite3.connect(":memory:")) as ref:
         ref.executescript(seed)
         ref.executemany(SQL["update"], edits)
@@ -217,6 +217,7 @@ def compact_recovery(tmp):
     result = subprocess.check_output(writer, input=batch + "\ncompact-leaves\nscan\n", text=True)
     assert result == "READY\nOK\n2\nOK\n" + expected + "OK\n"
     assert db.stat().st_size == before + 4096
+    assert struct.unpack_from("<I", db.read_bytes(), before+16) == (169,)
     subprocess.run(writer, input="add 1 17\n", text=True, check=True, capture_output=True)
     damaged = bytearray(db.read_bytes())
     damaged[-4096 + 48] ^= 1
@@ -249,14 +250,14 @@ def compact_transactions(tmp):
     verify("Compact", db, expected, None)
     # Exercise both sides of the delta limit with two receipts in flight.
     # One publication per transaction must reproduce the direct file.
-    for count in (169, 170, 339):
+    for count in (169, 170, 339, 1024):
         trace.write_bytes(b"".join(struct.pack("<q", 2*((k*17) % 512)) for k in range(count)) * 4)
         for mode in ("direct", "grouped", "pipeline"):
             db.write_bytes(original)
             flags = [] if mode == "direct" else [mode]
             ns, growth = subprocess.check_output(
                 [QEDB, db, trace, str(count), *flags], text=True, timeout=10).split()
-            assert int(ns) > 0 and int(growth) == 4*4096*((count+168)//169)
+            assert int(ns) > 0 and int(growth) == 4*4096*((min(count, 512)+168)//169)
             if not flags:
                 direct = db.read_bytes()
             else:

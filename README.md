@@ -91,13 +91,17 @@ rollback, forced short writes and reopening after process death.
 
 ## Performance
 
-In a local 32-client test, grouping commits increased median throughput
-from **174 to 2,987 acknowledged updates/s**. Each run used 128 distinct
-keys and one outstanding request per client. These short runs measure
-a specific workload. A separate 64-client run with 512 updates reached
-**4,377 updates/s**, 24.09× QEDB's individual publication rate and 26.87×
-a serialized SQLite WAL writer. See the [concurrency study](results/sessions.md)
-for the synchronization policy, driver differences and raw samples.
+In a [64-client benchmark](results/sustained.md), QEDB group commit delivered
+**9,668 acknowledged updates/s** with a p99 latency of **12.87 ms**.
+QEDB and SQLite each handled about 185 updates/s when publishing every
+update individually. A SQLite writer that combined multiple requests into
+one transaction reached **9,909 updates/s**. QEDB kept a separate logical
+transaction per request while sharing the sync.
+
+These are local medians for independent updates on 64 keys. When eight
+clients competed for each counter, QEDB reached 1,125 updates/s and
+p99 rose to 330 ms including retries. See the [shorter concurrency
+study](results/sessions.md) for results at other client counts.
 
 The [benchmark index](results/README.md) also covers prepared statements,
 range sums, WAL replay, checkpoint costs and separate upstream Turso runs.

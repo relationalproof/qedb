@@ -24,7 +24,9 @@ give each client eight updates. At 64 clients the grouped server took
 The single-publication QEDB control ranged from 142 to 192, and SQLite
 from 148 to 174. Compare settings within a row. These runs are short,
 especially with grouping, and do not measure tail latency or steady-state
-device limits.
+device limits. The [longer 64-client runs](sustained.md) report p99
+latency and include a SQLite writer that batches multiple requests
+in each transaction.
 
 ## What changed
 

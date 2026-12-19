@@ -1,5 +1,9 @@
 # QEDB benchmarks
 
+The [64-client latency study](sustained.md) compares individual and
+grouped writes against SQLite autocommit and application-side batching.
+It also measures retries under point and range contention.
+
 The [multi-client group commit study](sessions.md) compares QEDB's
 individual and shared publications with a serialized SQLite WAL writer
 using 1, 8, 32 and 64 clients.

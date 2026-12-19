@@ -651,7 +651,8 @@ if __name__ == "__main__":
         update_runs(exe, Path(tmp) / "runs")
         grouped(exe, Path(tmp) / "groups")
         interleaved(exe, Path(tmp) / "interleaved")
-        for i, mode in enumerate([(), ("--wal",), ("--wal-delta",)]):
+        formats = [(), ("--wal",), ("--wal-delta",), ("--wal-packed",), ("--wal-inline",)]
+        for i, mode in enumerate(formats):
             pipelined(exe, Path(tmp) / f"pipe-{i}", *mode)
             predicates(exe, Path(tmp) / f"read-{i}", *mode)
             isolation(exe, Path(tmp) / str(i), *mode)

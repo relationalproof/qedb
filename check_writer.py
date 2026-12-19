@@ -266,11 +266,11 @@ def compact_transactions(tmp):
     print("PASS compact, grouped and pipelined transactions, frame limits and byte-identical replay")
 
 
-def packed_transactions(tmp):
+def packed_transactions(tmp, variant):
     from embedded_writes import QEDB, seed_native, verify
 
-    db = tmp / "packed-batches"
-    seed_native(db, 65536, "--wal-packed")
+    db = tmp / (variant + "-batches")
+    seed_native(db, 65536, "--wal-" + variant)
     original = db.read_bytes()
     trace = tmp / "packed-trace"
     rng = random.Random(4711)
@@ -284,17 +284,21 @@ def packed_transactions(tmp):
         for k in keys:
             values[k] += 1
         expected = "".join(f"{2*i}|{v}\n" for i, v in enumerate(values))
-        for mode in ("packed", "packed-pipeline"):
+        for mode in (variant, variant + "-pipeline"):
             db.write_bytes(original)
             ns, growth = subprocess.check_output(
                 [QEDB, db, trace, str(batch), mode], text=True, timeout=15).split()
-            assert int(ns) > 0 and int(growth) == 4*frames*4096, (batch, mode, growth)
-            verify("Packed", db, expected, None)
-            if mode == "packed":
+            assert int(ns) > 0
+            if variant == "packed":
+                assert int(growth) == 4*frames*4096, (batch, mode, growth)
+            else:
+                assert 0 < int(growth) <= 4*frames*4096 and int(growth) % 4096 == 0
+            verify(variant.title(), db, expected, None)
+            if mode == variant:
                 direct = db.read_bytes()
             else:
                 assert db.read_bytes() == direct
-    print("PASS packed page ordering, repeated slots and byte-identical pipelined commits")
+    print("PASS packed page ordering, repeated slots and byte-identical pipelined commits", variant)
 
 
 def concurrent(tmp):
@@ -360,6 +364,7 @@ if __name__ == "__main__":
             grouped_routes(Path(tmp), mode, flags)
         compact_recovery(Path(tmp))
         compact_transactions(Path(tmp))
-        packed_transactions(Path(tmp))
+        packed_transactions(Path(tmp), "packed")
+        packed_transactions(Path(tmp), "inline")
         concurrent(Path(tmp))
         churn(Path(tmp))

@@ -794,9 +794,9 @@ def test_variable_wal(folder):
     print("PASS packed signed widths, exact frame fill, format isolation, malformed records and repair")
 
 
-def test_packed_group(folder):
+def test_packed_group(folder, flag="--wal-packed"):
     db = folder / "packed-group.qedb"
-    args = ("--db", db, "--wal-packed")
+    args = ("--db", db, flag)
     seed = "BEGIN;" + CREATE + "".join(f"INSERT INTO kv VALUES({i},0);" for i in range(65536)) + "COMMIT;"
     run(seed, *args)
     original = db.read_bytes()
@@ -823,6 +823,11 @@ def test_packed_group(folder):
             pos += 4 + (0, 1, 2, 4)[tag >> 6] + ((tag >> 3) & 7) + (tag & 7)
         records += count
         assert pos == start + used
+    if flag == "--wal-inline":
+        # The last frame lives in slot zero alongside the physical digest.
+        used, count = struct.unpack_from("<II", data, 32)
+        assert 37 <= used <= 4088 and count > 0 and data[40] >> 6 != 0
+        records += count
     assert records == 49152 and codes == {0, 1, 2}
 
     # Every prefix, including one or two successful buffer flushes, is
@@ -1311,6 +1316,7 @@ if __name__ == "__main__":
         inline = folder / "inline"
         inline.mkdir()
         test_inline_wal(inline)
+        test_packed_group(inline, "--wal-inline")
         test_delta_stream(inline, "--wal-inline")
         test_packed_append(inline, "--wal-inline")
         test_read_only(inline, "--wal-inline")

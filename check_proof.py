@@ -58,6 +58,8 @@ def main():
         print("PASS Rattle rejects exceeding the adaptive collection budget")
         reject(layout, package, "remaining < 381", "remaining < 380", "clause-tail")
         print("PASS Rattle rejects repacking that leaves a 126-entry sibling")
+        reject(layout, package, "distance > u32::MAX", "distance >= u32::MAX", "clause-fits")
+        print("PASS Rattle rejects losing the largest 32-bit column offset")
 
 
 if __name__ == "__main__":

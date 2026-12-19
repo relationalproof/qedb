@@ -292,3 +292,17 @@ pub fn collection_budget(previous: usize, cap: usize, ready: usize, recent: bool
     let share = previous / 16;
     if share < cap { share } else { cap }
 }
+
+// A narrow in-memory column stores only nonnegative offsets from its
+// minimum. Opposite signed endpoints must select the full-width path.
+#[total]
+pub fn column_offset(base: i64, value: i64) -> Option<u32>
+    ensures exact { (n : ℕ) → result ≡ Some n → value ≡ base +ℤ pos n }
+    ensures fits { base ≤ℤ value → value <ℤ base +ℤ pos (2 ^ 32) → result ≢ None }
+{
+    let distance = (value as i128) - (base as i128);
+    if distance < 0 || distance > u32::MAX as i128 {
+        return None;
+    }
+    Some(distance as u32)
+}

@@ -118,6 +118,7 @@ def main():
         if args.commits:
             del data["queries"], data["seed"]
             data["sqlite_and_turso"] = "WAL + FULL"
+            engines["QEDB WAL"] = (engines["QEDB"], "--wal")
             batches = commits(args.rows)
         elif args.subtrees:
             batches = subtrees(args.rows, args.queries, args.seed)

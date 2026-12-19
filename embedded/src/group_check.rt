@@ -309,7 +309,7 @@ fn main() {
         _ => panic!(),
     };
     let action = args.next().unwrap();
-    let fail = action == "fail" || action == "drain-fail";
+    let fail = action == "fail" || action == "drain-fail" || action == "parallel-fail";
     let policy = args.next().unwrap();
     let option = args.next();
     let mut writer = if option.as_deref() == Some("--compact") {
@@ -463,6 +463,41 @@ fn main() {
         println!("pinned");
     }
     io::stdout().flush().unwrap();
+    if action.starts_with("parallel") {
+        // Both groups are still behind the second sync. Mark every
+        // return so the parent can detect early delivery across groups.
+        let mut handles = Vec::new();
+        for receipt in [b, bad, overflow, c, later] {
+            handles.push(std::thread::spawn(move || {
+                let result = receipt.wait();
+                println!("returned");
+                io::stdout().flush().unwrap();
+                result
+            }));
+        }
+        let next = handles.pop().unwrap();
+        if fail {
+            for handle in handles {
+                assert!(handle.join().unwrap().is_err());
+            }
+            assert!(next.join().unwrap().is_err());
+            assert!(db.get(0).is_err());
+        } else {
+            let mut results = handles.into_iter().map(|handle| handle.join().unwrap());
+            assert_eq!(results.next(), Some(Ok(())));
+            assert_eq!(results.next(), Some(Err("duplicate primary key")));
+            assert_eq!(results.next(), Some(Err("integer overflow")));
+            assert_eq!(results.next(), Some(Ok(())));
+            assert_eq!(db.get(0), Ok(Some(7)));
+            assert_eq!(db.get(1000), Ok(None));
+            println!("second");
+            io::stdout().flush().unwrap();
+            next.join().unwrap().unwrap();
+            assert_eq!(db.get(1000), Ok(Some(55)));
+        }
+        println!("done");
+        return;
+    }
     if action.starts_with("drain") {
         // Close admission while the third, partial group is sleeping
         // and the publisher is paused at the second sync.

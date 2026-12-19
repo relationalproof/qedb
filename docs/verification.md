@@ -263,6 +263,13 @@ Another 20 schedules close admission while a partial successor is
 waiting. They require shutdown to drain that group on success, resolve
 all pending receipts on failure and preserve the expected rows after
 reopen across both pipeline policies and all five formats.
+A further 20 schedules start five concurrent waiters across two groups.
+The test build reports each registration before the parent releases
+the second sync. Four results must arrive after that sync, including
+the specific duplicate and overflow errors. The fifth must wait for
+the third sync. A failed second sync must reject all five and keep
+the third group's key out of the reopened file.
+
 While sync is paused, the gate checks that the public group count has
 not advanced. A failed publication closes both reads and counter queries.
 The writer suite also checks empty edits, missing keys, rejected inserts

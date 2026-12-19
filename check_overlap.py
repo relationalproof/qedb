@@ -47,6 +47,11 @@ def embedded_test(package):
     # The burst test supplies a deterministic clock for the recent
     # predicate and reports which groups actually attempt a timed wait.
     for anchor, replacement in [
+        ("*status = Status::Waiting;", """if matches!(*status, Status::Pending)
+                && std::env::var("QEDB_WAITERS").is_ok() {
+                eprintln!("waiting");
+            }
+            *status = Status::Waiting;"""),
         ("let mut older_size = 0;", """let mut older_size = 0;
         let bursts = std::env::var("QEDB_BURSTS").is_ok();
         let mut round = 0;"""),
@@ -272,7 +277,7 @@ def queue_order(exe, test, tmp, fail):
     assert reopened in (("0|0\n", "0|6\n") if fail else ("0|609\n",))
 
 
-def grouped_writer(exe, test, tmp, flags, fail, policy, options, drain=False):
+def grouped_writer(exe, test, tmp, flags, fail, policy, options, drain=False, parallel=False):
     db, gate = tmp / "data", str(tmp / "gate")
     mode = {"--wal": "wal", "--wal-delta": "delta", "--wal-packed": "packed", "--wal-inline": "inline"}.get(next(iter(flags), None), "default")
     cli = [exe, "--db", db, *flags, "--check"]
@@ -284,6 +289,10 @@ def grouped_writer(exe, test, tmp, flags, fail, policy, options, drain=False):
     split = policy == "split" or pipeline
     action = ("ok", "fail-first", "fail")[fail]
     env = dict(os.environ, QEDB_SYNC_GATE=gate)
+    if parallel:
+        assert pipeline and not drain and fail in (0, 2)
+        env["QEDB_WAITERS"] = "1"
+        action = "parallel-fail" if fail else "parallel"
     if drain:
         assert pipeline and fail in (0, 2)
         env["QEDB_DRAIN"] = "1"
@@ -308,8 +317,11 @@ def grouped_writer(exe, test, tmp, flags, fail, policy, options, drain=False):
                     child.stdin.write(b"go\n")
                     expect(b"queued")
                     if pipeline:
-                        expect(b"staged", child.stderr)
-                        expect(b"staged", child.stderr)
+                        # The first waiter and the two staging events can race.
+                        events = [b"staged", b"staged"] + [b"waiting"] * parallel
+                        while events:
+                            assert select.select([child.stderr], [], [], 5)[0], events
+                            events.remove(child.stderr.readline().rstrip())
                         child.stdin.write(b"go\n")
                         expect(b"isolated")
                         assert db.stat().st_size == first_size
@@ -330,6 +342,9 @@ def grouped_writer(exe, test, tmp, flags, fail, policy, options, drain=False):
                         expect(b"staged", child.stderr)
                         child.stdin.write(b"go\n")
                         expect(b"isolated")
+                        if parallel:
+                            for _ in range(5):
+                                expect(b"waiting", child.stderr)
                     assert not select.select([child.stdout, listener], [], [], .03)[0]
                     if mode in ("delta", "packed") and not split:
                         assert db.stat().st_size == size + (1 if refill else 2)*4096
@@ -338,11 +353,18 @@ def grouped_writer(exe, test, tmp, flags, fail, policy, options, drain=False):
                     if drain:
                         expect(b"closed", child.stderr)
                     second.sendall(b"N" if fail else b"Y")
+                if parallel:
+                    for _ in range(5 if fail else 4):
+                        expect(b"returned")
                 if not fail:
                     if not drain:
                         expect(b"published" if refill else b"second")
                     with closing(listener.accept()[0]) as last:
+                        if parallel:
+                            assert not select.select([child.stdout], [], [], .03)[0]
                         last.sendall(b"Y")
+                        if parallel:
+                            expect(b"returned")
                 expect(b"done")
                 assert child.wait(5) == 0
             finally:
@@ -520,6 +542,9 @@ if __name__ == "__main__":
                     with tempfile.TemporaryDirectory() as tmp:
                         grouped_writer(Path(sys.argv[1]).resolve(), grouped, Path(tmp), flags,
                                        fail, policy, [], drain=True)
+                    with tempfile.TemporaryDirectory() as tmp:
+                        grouped_writer(Path(sys.argv[1]).resolve(), grouped, Path(tmp), flags,
+                                       fail, policy, [], parallel=True)
             print("PASS embedded group isolation, sync failure, receipts and shutdown", *flags)
             for fail in (0, 1, 2):
                 with tempfile.TemporaryDirectory() as tmp:

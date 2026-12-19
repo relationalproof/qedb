@@ -6,6 +6,7 @@ use std::sync::{
     mpsc::{self, Receiver, Sender, SyncSender},
 };
 use std::thread;
+use std::time::{Duration, Instant};
 
 const CLOSED: &str = "group writer closed, reopen database";
 type Published = Arc<RwLock<Option<Snapshot>>>;
@@ -31,7 +32,14 @@ pub struct GroupedWriter {
 }
 
 impl Writer {
-    pub fn into_grouped(mut self, limit: usize) -> DbResult<GroupedWriter> {
+    pub fn into_grouped(self, limit: usize) -> DbResult<GroupedWriter> {
+        self.into_adaptive(limit, 0)
+    }
+
+    pub fn into_adaptive(mut self, limit: usize, max_wait_us: usize) -> DbResult<GroupedWriter> {
+        if max_wait_us > 1000 {
+            return Err("maximum group wait exceeds 1000 microseconds");
+        }
         self.view()?;
         if !(1..=65536).contains(&limit) {
             return Err("invalid group limit");
@@ -47,7 +55,7 @@ impl Writer {
         let published = view.clone();
         let (queue, rx) = mpsc::sync_channel(limit);
         let worker = thread::Builder::new()
-            .spawn(move || self.serve(rx, published, limit))
+            .spawn(move || self.serve(rx, published, limit, max_wait_us))
             .map_err(|_| "cannot start group writer")?;
         Ok(GroupedWriter {
             queue: Some(queue),
@@ -63,9 +71,12 @@ impl Writer {
         }
     }
 
-    fn serve(mut self, rx: Receiver<Request>, published: Published, limit: usize) {
+    fn serve(mut self, rx: Receiver<Request>, published: Published, limit: usize, cap: usize) {
         let mut batch = Vec::new();
+        let mut previous = 0;
+        let mut last_burst = None;
         while let Ok(first) = rx.recv() {
+            let start = Instant::now();
             batch.push((first, Ok(())));
             while batch.len() < limit {
                 let Ok(req) = rx.try_recv() else {
@@ -73,6 +84,28 @@ impl Writer {
                 };
                 batch.push((req, Ok(())));
             }
+            if cap != 0 && batch.len() < limit {
+                // A recent multi-request group can be followed by a brief
+                // gap as its clients wake up and enqueue the next round.
+                let recent = last_burst
+                    .is_some_and(|end| start.duration_since(end).as_micros() < cap as u128);
+                let us = crate::layout::collection_budget(previous, cap, batch.len(), recent);
+                let budget = Duration::from_micros(us as u64);
+                while batch.len() < limit {
+                    // Keep one deadline across all arrivals.
+                    let Some(left) = budget.checked_sub(start.elapsed()) else {
+                        break;
+                    };
+                    if left.is_zero() {
+                        break;
+                    }
+                    let Ok(req) = rx.recv_timeout(left) else {
+                        break;
+                    };
+                    batch.push((req, Ok(())));
+                }
+            }
+            let service = Instant::now();
             let mut failure = None;
             let mut changed = false;
             for (req, result) in &mut batch {
@@ -105,6 +138,18 @@ impl Writer {
                         snapshot.refresh(&req.edits);
                     }
                 }
+            }
+            if cap != 0 {
+                let end = Instant::now();
+                previous = end
+                    .duration_since(service)
+                    .as_micros()
+                    .min(usize::MAX as u128) as usize;
+                last_burst = if changed && batch.len() > 1 {
+                    Some(end)
+                } else {
+                    None
+                };
             }
             for (req, result) in batch.drain(..) {
                 let _ = req.reply.send(result);

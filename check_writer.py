@@ -119,7 +119,8 @@ def concurrent(tmp):
 
     # Include small limits, contention, and a key that every client updates.
     threads, writes = 8, 11
-    for name, limit, indexed in [("single", 1, False), ("bounded", 3, True), ("hot", 32, True)]:
+    for name, limit, indexed in [("single", 1, False), ("bounded", 3, True), ("hot", 32, True),
+                                 ("adaptive", 3, False), ("eager", 64, False)]:
         folder = tmp / name
         folder.mkdir()
         seed(folder, 64)
@@ -132,6 +133,8 @@ def concurrent(tmp):
         cmd = [MIXED, db, trace, str(threads), str(limit)]
         if indexed:
             cmd.append("index")
+        if name in ("adaptive", "eager"):
+            cmd.extend(["adaptive", "1000" if name == "adaptive" else "0"])
         output = subprocess.check_output(cmd, text=True, timeout=20)
         _, count, _, _, groups = map(int, output.split())
         assert count == threads*writes and 1 <= groups <= count <= groups*limit

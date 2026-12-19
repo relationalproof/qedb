@@ -23,7 +23,13 @@ fn main() {
     let fail = args.next().unwrap() == "fail";
     let mut writer = Writer::open(&path, format).unwrap();
     writer.build_point_index(4096).unwrap();
-    let db = writer.into_grouped(4).unwrap();
+    let db = if args.next().as_deref() == Some("adaptive") {
+        // Leave room in group two for the adaptive wait to expire.
+        writer.into_adaptive(5, 250)
+    } else {
+        writer.into_grouped(4)
+    }
+    .unwrap();
     let a = db.submit(vec![Edit::Increment(0, 1)]).unwrap();
     rendezvous("first");
     assert_eq!(db.get(0), Ok(Some(0)));

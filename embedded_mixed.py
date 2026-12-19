@@ -45,6 +45,7 @@ def main():
     parser.add_argument("--repeats", type=int, default=4)
     parser.add_argument("--limit", type=int, default=64)
     parser.add_argument("--serial", action="store_true", help="include QEDB with one sync per call")
+    parser.add_argument("--adaptive-us", type=int, help="also measure adaptive grouping with this wait cap")
     parser.add_argument("--json", type=Path)
     args = parser.parse_args()
     if (min(args.repeats, args.writes, args.limit, *args.workers) < 1 or args.limit > 169
@@ -60,6 +61,11 @@ def main():
                 repeats=args.repeats, samples=[])
     engines = {"QEDB": ([MIXED], "native"), "SQLite": ([control, "--mixed", "sqlite"], "sqlite"),
                "Turso": ([control, "--mixed", "turso"], "turso"), "Indexed": ([MIXED], "native")}
+    if args.adaptive_us is not None:
+        if not 1 <= args.adaptive_us <= 1000:
+            parser.error("--adaptive-us must be in 1..1000")
+        data["adaptive_us"] = args.adaptive_us
+        engines["Adaptive"] = ([MIXED], "native")
     if args.serial:
         engines["Serial"] = ([MIXED], "native")
     with tempfile.TemporaryDirectory(dir=BUILD) as tmp:
@@ -84,6 +90,8 @@ def main():
                             invocation = [*cmd, path, trace, str(n), str(limit)]
                             if name == "Indexed":
                                 invocation.append("index")
+                            if name == "Adaptive":
+                                invocation.extend(["adaptive", str(args.adaptive_us)])
                             raw = subprocess.check_output(invocation, timeout=90, text=True)
                             ns, writes, p50, p99, groups = map(int, raw.split())
                             if (ns <= 0 or writes != n * args.writes or not 0 < p50 <= p99

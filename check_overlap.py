@@ -48,7 +48,7 @@ def embedded_test(package):
     return Path("bazel-bin") / folder / "group_check"
 
 
-def grouped_writer(exe, test, tmp, flags, fail):
+def grouped_writer(exe, test, tmp, flags, fail, policy):
     db, gate = tmp / "data", str(tmp / "gate")
     mode = {"--wal": "wal", "--wal-delta": "delta"}.get(next(iter(flags), None), "default")
     cli = [exe, "--db", db, *flags, "--check"]
@@ -59,7 +59,7 @@ def grouped_writer(exe, test, tmp, flags, fail):
         listener.settimeout(5)
         listener.bind(gate)
         listener.listen()
-        with subprocess.Popen([test, db, mode, "fail" if fail else "ok"],
+        with subprocess.Popen([test, db, mode, "fail" if fail else "ok", policy],
                               env=dict(os.environ, QEDB_SYNC_GATE=gate),
                               stdin=subprocess.PIPE, stdout=subprocess.PIPE, bufsize=0) as child:
             def expect(msg):
@@ -223,9 +223,10 @@ if __name__ == "__main__":
         with tempfile.TemporaryDirectory() as tmp:
             collect_during_sync(Path(sys.argv[1]).resolve(), test, Path(tmp))
         for flags in [(), ("--wal",), ("--wal-delta",)]:
-            for fail in (False, True):
-                with tempfile.TemporaryDirectory() as tmp:
-                    grouped_writer(Path(sys.argv[1]).resolve(), grouped, Path(tmp), flags, fail)
+            for policy in ("eager", "adaptive"):
+                for fail in (False, True):
+                    with tempfile.TemporaryDirectory() as tmp:
+                        grouped_writer(Path(sys.argv[1]).resolve(), grouped, Path(tmp), flags, fail, policy)
             print("PASS embedded group isolation, sync failure, receipts and shutdown", *flags)
             for fail in (0, 1, 2):
                 with tempfile.TemporaryDirectory() as tmp:

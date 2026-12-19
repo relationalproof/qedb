@@ -66,7 +66,7 @@ still leave its own complete group recoverable. The tests require all
 previously acknowledged groups to survive, and exclude later staged
 groups from recovery. Background publication has no end-to-end proof.
 
-The [proof test](../check_proof.py) checks nine deliberately broken builds.
+The [proof test](../check_proof.py) checks ten deliberately broken builds.
 Rattle must reject a split that drops an entry, an overflow check that
 ignores an earlier maximum, a merge that omits the left prefix offset and
 a recovery decision that accepts an unvalidated previous group. It must
@@ -74,6 +74,13 @@ also reject a 170th update that exceeds the delta frame and a version
 check that admits stale writers. The seventh mutant merges intervals across
 one unread key. The eighth doubles a counter regardless of its requested
 increment. The ninth allows a point offset equal to the array length.
+The tenth attempts to fit 170 changes into one frame. The `delta_frames`
+contract checks that the reservation is the minimum number of 169-record
+frames needed for an incoming batch plus previously buffered updates.
+The [storage tests](../check.py) exercise damage to each half of a
+two-frame group and short writes. Atomic recovery of arbitrary files
+remains outside this arithmetic proof.
+
 The `increment` contract requires the exact mathematical sum
 when it fits a signed 64-bit integer and rejection otherwise.
 

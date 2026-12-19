@@ -42,6 +42,12 @@ of source coverage.
   native formats. It also covers the optional index, invalid plans, snapshot
   lifetime and parallel readers. These API checks are separate from SQL cases.
 
+[check_writer.py](check_writer.py) compares the typed writer with SQLite,
+including mixed batches, duplicate-key rollback and indexed reads. Its
+transaction boundary is a complete edit slice. It also checks overflow
+rejection, exclusive locks, failed writes and recovery. These tests cover
+the embedding API separately from the declared SQL case count.
+
 ## Boundaries
 
 The `UNSUPPORTED` probes cover examples SQLite accepts and QEDB rejects.

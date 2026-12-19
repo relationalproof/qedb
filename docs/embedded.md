@@ -401,6 +401,33 @@ bounded queue. Each request may contain many edits. Staged records can
 retain page images until publication, especially for structural edits.
 The file format and sync policy stay the same.
 
+### Parallel replies
+
+For many synchronous callers on fast storage, test
+`writer.into_pipelined_with_parallel_replies(256)?` against
+`writer.into_pipelined(256)?`. The regular pipeline is the default
+when you request pipelining. Parallel replies are experimental.
+They can cost more CPU per write and increase tail latency.
+
+At a limit of four or more, the publisher tries to start one additional
+thread. After the usual sync and view installation it stores results
+in ticket order. For groups of at least four, it can pass the first
+half's waiting clients to that thread for notification. The handoff
+has zero queue capacity. The publisher handles all notifications if
+the helper is unavailable or busy. The helper can signal an earlier
+client after a later one has already resumed. The last writer handle
+joins the helper through the publisher. Receipts can still be consumed
+after shutdown.
+
+To compare the two modes in one executable, run the following command.
+Change `--directory` to test the filesystem you intend to use. The
+benchmark defaults to Linux tmpfs, which cannot measure durable I/O.
+
+```sh
+python3 receipt_bench.py --parallel-replies --directory build --limit 256 \
+    --workers 64 256 --operations 4096 --repeats 12 --json build/replies.json
+```
+
 ### Adaptive collection
 
 To allow a brief wait during bursts, replace `writer.into_grouped(64)?`

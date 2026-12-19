@@ -48,6 +48,7 @@ fn main() {
         match mode.as_deref() {
             None | Some("index" | "compact" | "plain") => writer.into_grouped(limit),
             Some("pipeline") => writer.into_pipelined(limit),
+            Some("parallel-replies") => writer.into_pipelined_with_parallel_replies(limit),
             Some("adaptive-pipeline") => {
                 writer.into_adaptive_pipeline(limit, args.next().unwrap().parse().unwrap())
             }

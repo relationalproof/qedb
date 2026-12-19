@@ -301,6 +301,26 @@ def test_checksums(folder, *mode):
     print("PASS full-block checksum oracle and damaged page and marker padding")
 
 
+def test_deep_checkpoint(folder):
+    args = ("--wal", "--db", folder / "deep-checkpoint.qedb")
+    ref = sqlite3.connect(":memory:")
+    # Leave holes in the middle of a three-level tree, then split again
+    # after compacting both the leaf chain and its branch page numbers.
+    scripts = [
+        CREATE + "".join(f"INSERT INTO kv VALUES({2*k-67000},{k-42});" for k in range(67000)),
+        "".join(f"DELETE FROM kv WHERE id={k};" for k in range(-25000, 25000, 2)),
+        "".join(f"INSERT INTO kv VALUES({k},-2);" for k in range(-24000, 24000, 2)),
+    ]
+    for sql in scripts:
+        script = "BEGIN;" + sql + "COMMIT;"
+        ref.executescript(script)
+        run(script, *args)
+        run("", *args, "--checkpoint")
+        assert run(SCAN, *args) == display(ref.execute(SCAN))
+    ref.close()
+    print("PASS deep WAL checkpoint, 25,000 deletes, 24,000 reinserts and full SQLite scans")
+
+
 def test_checkpoint(folder, *mode):
     db = folder / "compact.qedb"
     stage = folder / "compact.qedb.checkpoint"
@@ -605,4 +625,5 @@ if __name__ == "__main__":
             test_publication(directory, *flags)
             test_write_failure(directory, *flags)
             test_group_commit(directory, *flags)
+        test_deep_checkpoint(folder)
         test_wal_reordering(folder)

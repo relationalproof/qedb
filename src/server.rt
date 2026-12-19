@@ -90,12 +90,19 @@ impl Transaction {
     }
 }
 
+// One wake-up per worker after publication. Individual results still
+// follow the SQL lines in the order submitted by that connection.
+enum Outcome {
+    Single(DbResult<()>),
+    Burst(Vec<DbResult<()>>),
+}
+
 struct Request {
     stamp: Option<Stamp>,
     // A stamp binds all writes into one explicit transaction. Without a
     // stamp each statement is an independent autocommit with its own reply.
     writes: Vec<Sql>,
-    reply: Sender<DbResult<()>>,
+    reply: Sender<Outcome>,
 }
 
 enum Message {
@@ -103,11 +110,7 @@ enum Message {
     Stop(UnixStream),
 }
 
-fn enqueue(
-    queue: &Sender<Message>,
-    stamp: Option<Stamp>,
-    writes: Vec<Sql>,
-) -> DbResult<Receiver<DbResult<()>>> {
+fn exchange(queue: &Sender<Message>, stamp: Option<Stamp>, writes: Vec<Sql>) -> DbResult<Outcome> {
     let (reply, response) = mpsc::channel();
     queue
         .send(Message::Commit(Request {
@@ -116,14 +119,17 @@ fn enqueue(
             reply,
         }))
         .map_err(|_| CLOSED)?;
-    Ok(response)
+    response.recv().map_err(|_| CLOSED)
 }
 
 fn submit(queue: &Sender<Message>, stamp: Option<Stamp>, writes: Vec<Sql>) -> DbResult<()> {
     if writes.is_empty() {
         return Ok(());
     }
-    enqueue(queue, stamp, writes)?.recv().map_err(|_| CLOSED)?
+    match exchange(queue, stamp, writes)? {
+        Outcome::Single(result) => result,
+        Outcome::Burst(_) => Err(CLOSED),
+    }
 }
 
 fn parse_line(line: &str) -> DbResult<Sql> {
@@ -157,10 +163,13 @@ fn pipeline_writes(
         };
         writes.push(next);
     }
-    let count = writes.len();
-    let replies = enqueue(queue, None, writes)?;
-    for _ in 0..count {
-        match replies.recv().map_err(|_| CLOSED)? {
+    let replies = exchange(queue, None, writes)?;
+    let results = match &replies {
+        Outcome::Single(result) => std::slice::from_ref(result),
+        Outcome::Burst(results) => results.as_slice(),
+    };
+    for result in results {
+        match result {
             Ok(()) => output.extend_from_slice(b"OK\n"),
             Err(err) => writeln!(output, "ERR {}", err).map_err(|_| IO)?,
         }
@@ -375,7 +384,7 @@ impl Coordinator {
             };
             let started = Instant::now();
             let mut replies = Vec::new();
-            let mut workers = 0;
+            let mut slots = 0;
             let mut stop = None;
             let prior = self.version;
             loop {
@@ -384,36 +393,38 @@ impl Coordinator {
                         // A burst fits in an empty group by construction.
                         // Defer it intact rather than overrun the configured
                         // limit or let a later request pass it in the queue.
-                        if request.stamp.is_none()
-                            && request.writes.len() > group.limit - replies.len()
-                        {
+                        if request.stamp.is_none() && request.writes.len() > group.limit - slots {
                             deferred = Some(Message::Commit(request));
                             break;
                         }
-                        workers += 1;
-                        if request.stamp.is_none() && request.writes.len() > 1 {
+                        let outcome = if request.stamp.is_none() && request.writes.len() > 1 {
+                            slots += request.writes.len();
+                            let mut results = Vec::with_capacity(request.writes.len());
                             for stmt in &request.writes {
-                                let result = self.install(None, std::slice::from_ref(stmt))?;
-                                replies.push((request.reply.clone(), result));
+                                results.push(self.install(None, std::slice::from_ref(stmt))?);
                             }
+                            Outcome::Burst(results)
                         } else {
-                            let result = self.install(request.stamp.as_ref(), &request.writes)?;
-                            replies.push((request.reply, result));
-                        }
+                            slots += 1;
+                            Outcome::Single(self.install(request.stamp.as_ref(), &request.writes)?)
+                        };
+                        replies.push((request.reply, outcome));
                     }
                     Message::Stop(socket) => {
                         stop = Some(socket);
                         break;
                     }
                 }
-                if replies.len() >= group.limit {
+                if slots >= group.limit {
                     break;
                 }
                 // The listener and coordinator each hold one View handle.
                 // Each worker holds one more and waits for one batch of replies.
                 // This count is a scheduling hint. A concurrent connection
                 // can always join the next group, with the usual validation.
-                if group.adaptive && workers >= Arc::strong_count(&self.shared).saturating_sub(2) {
+                if group.adaptive
+                    && replies.len() >= Arc::strong_count(&self.shared).saturating_sub(2)
+                {
                     break;
                 }
                 // Drain queued work immediately. Never restart the deadline

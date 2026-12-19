@@ -2,19 +2,14 @@
 // A transaction saves a before-image on the first write to an existing page.
 use crate::{DbResult, disk::Store};
 
-// A full leaf contains at most 254 i64 values, so all prefix sums fit i128.
-// Keeping both extrema detects intermediate overflow even when later values
-// cancel. This cache is derived in memory and never changes the disk format.
-#[derive(Clone, Copy)]
-struct Summary {
-    total: i128,
-    low: i128,
-    high: i128,
-}
+// (sum, minimum prefix, maximum prefix), in ascending key order.
+// An i128 can hold the sum of up to usize::MAX signed 64-bit values.
+type Summary = (i128, i128, i128);
 
 #[derive(Clone)]
 pub struct Page {
     summary: Option<Summary>,
+    count: usize,
     pub leaf: bool,
     pub next: usize,
     pub entries: Vec<(i64, i64)>,
@@ -24,6 +19,7 @@ impl Page {
     pub fn empty(leaf: bool) -> Self {
         Page {
             summary: None,
+            count: 0,
             leaf,
             next: 0,
             entries: Vec::new(),
@@ -67,6 +63,11 @@ impl Pager {
     fn rebuild_free(&mut self) {
         self.free.clear();
         for id in 1..self.pages.len() {
+            // An untouched branch can cache a transaction's temporary
+            // child values even though the branch has no before-image.
+            if !self.pages[id].leaf {
+                self.invalidate(id);
+            }
             if self.pages[id].unused() {
                 self.free.push(id);
             }
@@ -81,27 +82,70 @@ impl Pager {
         &self.pages[id]
     }
 
-    pub fn add_leaf(&mut self, id: usize, incoming: i64) -> DbResult<i64> {
-        let page = &mut self.pages[id];
-        let summary = match page.summary {
-            Some(summary) => summary,
-            None => {
-                let mut s = Summary {
-                    total: 0,
-                    low: 0,
-                    high: 0,
-                };
-                for &(_, value) in &page.entries {
-                    s.total += value as i128;
-                    s.low = s.low.min(s.total);
-                    s.high = s.high.max(s.total);
-                }
-                page.summary = Some(s);
-                s
+    // Clearing derived state must not mark an ancestor dirty or allocate
+    // a before-image. Only the changed leaf needs to be written to disk.
+    pub fn invalidate(&mut self, id: usize) {
+        self.pages[id].summary = None;
+        self.pages[id].count = 0;
+    }
+
+    fn count(&mut self, id: usize) -> usize {
+        let page = &self.pages[id];
+        if page.leaf {
+            return page.entries.len();
+        }
+        if page.count != 0 {
+            return page.count;
+        }
+        let mut count = 0;
+        for index in 0..page.entries.len() {
+            let child = self.pages[id].entries[index].1 as usize;
+            count += self.count(child);
+        }
+        self.pages[id].count = count;
+        count
+    }
+
+    fn summarize(&mut self, id: usize) -> DbResult<Summary> {
+        let page = &self.pages[id];
+        if let Some(cached) = page.summary {
+            return Ok(cached);
+        }
+        let mut summary = (0i128, 0i128, 0i128);
+        let mut count = 0;
+        if page.leaf {
+            for &(_, value) in &page.entries {
+                summary.0 += value as i128;
+                summary.1 = summary.1.min(summary.0);
+                summary.2 = summary.2.max(summary.0);
             }
-        };
-        crate::layout::add_summary(incoming, summary.low, summary.high, summary.total)
-            .ok_or("integer overflow")
+            count = page.entries.len();
+        } else {
+            for index in 0..page.entries.len() {
+                let child = self.pages[id].entries[index].1 as usize;
+                let right = self.summarize(child)?;
+                summary = crate::layout::concatenate(summary, right).ok_or("integer overflow")?;
+                count += self.pages[child].count;
+            }
+        }
+        self.pages[id].count = count;
+        self.pages[id].summary = Some(summary);
+        Ok(summary)
+    }
+
+    pub fn add_subtree(
+        &mut self,
+        id: usize,
+        incoming: i64,
+        sum_values: bool,
+    ) -> DbResult<(usize, i64)> {
+        if !sum_values {
+            return Ok((self.count(id), incoming));
+        }
+        let (total, low, high) = self.summarize(id)?;
+        let sum =
+            crate::layout::add_summary(incoming, low, high, total).ok_or("integer overflow")?;
+        Ok((self.pages[id].count, sum))
     }
 
     pub fn edit(&mut self, id: usize) -> &mut Page {
@@ -114,7 +158,7 @@ impl Pager {
         }
         // Invalidate on every edit, including writes after a read in the
         // same transaction. The before-image retains its own valid cache.
-        self.pages[id].summary = None;
+        self.invalidate(id);
         &mut self.pages[id]
     }
 

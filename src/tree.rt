@@ -91,15 +91,87 @@ impl Rows {
         }
     }
 
-    // Scan just the boundary slices. Whole leaves contribute their length
-    // and, for SUM, a lazily computed summary.
     pub fn aggregate(&mut self, low: i64, high: i64, sum_values: bool) -> DbResult<(usize, i64)> {
         if low > high {
             return Ok((0, 0));
         }
-        let (mut id, mut offset) = self.start(low);
-        let mut count = 0;
-        let mut sum = 0i64;
+        let mut result = (0, 0);
+        self.aggregate_node(
+            self.pager.root,
+            low,
+            high,
+            i64::MAX,
+            sum_values,
+            &mut result,
+        )?;
+        Ok(result)
+    }
+
+    // The next sibling's minimum bounds the current subtree even for sparse
+    // keys. The rightmost child inherits the upper bound of its parent.
+    fn aggregate_node(
+        &mut self,
+        id: usize,
+        low: i64,
+        high: i64,
+        bound: i64,
+        sum_values: bool,
+        result: &mut (usize, i64),
+    ) -> DbResult<()> {
+        let node = self.pager.read(id);
+        let len = node.entries.len();
+        if len == 0 || high < node.entries[0].0 {
+            return Ok(());
+        }
+        if low <= node.entries[0].0 && high >= bound {
+            let (rows, sum) = self.pager.add_subtree(id, result.1, sum_values)?;
+            result.0 += rows;
+            result.1 = sum;
+            return Ok(());
+        }
+        if node.leaf {
+            return self.aggregate_leaves(id, low, high, sum_values, result);
+        }
+        let first = route(node, low);
+        let child = node.entries[first].1 as usize;
+        if self.pager.read(child).leaf {
+            return self.aggregate_leaves(child, low, high.min(bound), sum_values, result);
+        }
+        for index in first..len {
+            let page = self.pager.read(id);
+            let (minimum, link) = page.entries[index];
+            if minimum > high {
+                break;
+            }
+            let upper = if index + 1 < len {
+                // Strictly greater than minimum, so this cannot underflow.
+                page.entries[index + 1].0 - 1
+            } else {
+                bound
+            };
+            self.aggregate_node(link as usize, low, high, upper, sum_values, result)?;
+        }
+        Ok(())
+    }
+
+    // On the boundary branches follow the leaf chain directly. Only the
+    // two partially covered end leaves require individual row additions.
+    fn aggregate_leaves(
+        &mut self,
+        mut id: usize,
+        low: i64,
+        high: i64,
+        sum_values: bool,
+        result: &mut (usize, i64),
+    ) -> DbResult<()> {
+        let mut offset = match self
+            .pager
+            .read(id)
+            .entries
+            .binary_search_by_key(&low, |pair| pair.0)
+        {
+            Ok(i) | Err(i) => i,
+        };
         while id != 0 {
             let leaf = self.pager.read(id);
             let len = leaf.entries.len();
@@ -116,13 +188,13 @@ impl Rows {
                 }
             };
             let next = leaf.next;
-            count += end - offset;
+            result.0 += end - offset;
             if sum_values {
                 if offset == 0 && end == len {
-                    sum = self.pager.add_leaf(id, sum)?;
+                    result.1 = self.pager.add_subtree(id, result.1, true)?.1;
                 } else {
                     for &(_, value) in &leaf.entries[offset..end] {
-                        sum = sum.checked_add(value).ok_or("integer overflow")?;
+                        result.1 = result.1.checked_add(value).ok_or("integer overflow")?;
                     }
                 }
             }
@@ -132,11 +204,17 @@ impl Rows {
             id = next;
             offset = 0;
         }
-        Ok((count, sum))
+        Ok(())
     }
 
     pub fn update(&mut self, key: i64, value: i64) {
-        let id = self.leaf(key);
+        let mut id = self.pager.root;
+        while !self.pager.read(id).leaf {
+            let page = self.pager.read(id);
+            let child = page.entries[route(page, key)].1 as usize;
+            self.pager.invalidate(id);
+            id = child;
+        }
         if let Ok(i) = self
             .pager
             .read(id)
@@ -180,6 +258,7 @@ impl Rows {
             let i = route(page, key);
             let (minimum, child) = page.entries[i];
             let right = self.put(child as usize, key, value, replace)?;
+            self.pager.invalidate(id);
             if key < minimum {
                 self.pager.edit(id).entries[i].0 = key;
             }
@@ -228,6 +307,7 @@ impl Rows {
         if !self.erase(child as usize, key) {
             return false;
         }
+        self.pager.invalidate(id);
         if key == minimum {
             let link = self.descriptor(child as usize);
             self.pager.edit(id).entries[index] = link;

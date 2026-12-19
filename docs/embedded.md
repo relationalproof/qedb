@@ -37,6 +37,50 @@ each call takes a typed key and bypasses text processing. Other projections,
 literal keys and range statements fail preparation. Use `scan(low, high)`
 for inclusive ranges in ascending key order. An inverted interval is empty.
 
+## Compact in-memory leaves
+
+Use `Snapshot::open_compact` for a read-only handle or `Writer::open_compact`
+for an exclusive writer. Both take the same path and format as `open`.
+The writer retains this choice when converted to a grouped writer.
+
+```rust
+use qedb_embed::{DbResult, Format, Snapshot};
+
+fn inspect(path: &str, key: i64) -> DbResult<Option<i64>> {
+    let view = Snapshot::open_compact(path, Format::Delta)?;
+    println!("{} compact leaves", view.compact_leaf_count());
+    Ok(view.get(key))
+}
+```
+
+Open still replays the complete committed log, validates the tree and
+keeps all live pages in memory. The compact mode changes the in-memory
+representation of leaf pages with at least 32 rows. It stores keys and
+values separately and chooses a width for each column on each page.
+
+| Largest value minus smallest | Representation |
+|---|---|
+| 0 | One constant |
+| 1 through 255 | Minimum and 8-bit offsets |
+| 256 through 65,535 | Minimum and 16-bit offsets |
+| 65,536 through 4,294,967,295 | Minimum and 32-bit offsets |
+| Larger | Signed 64-bit values |
+
+When both columns require full width, QEDB keeps the original row pairs.
+Branch pages also keep their ordinary layout. Point reads and scans
+decode individual slots. An edit materializes the touched leaf under
+copy-on-write. The writer re-encodes its dirty leaves before logging
+each transaction. Recovery re-encodes pages touched by a delta frame
+after applying every change in that frame. The log and checkpoint formats
+stay the same. Ordinary handles can read files created by compact writers.
+
+Choose compact mode when memory is a priority and values on each leaf
+cluster within a narrow range. Wide random values, short leaves and
+frequent edits can limit the benefit. The optional dense index still
+allocates separately. `compact_leaf_count()` walks the page directory,
+so use it for diagnostics outside a query loop. The CLI's
+[`--repack`](cli.md#reclaiming-log-space) separately controls disk layout.
+
 ## Optional dense point index
 
 Before sharing a mutable snapshot, call
@@ -71,7 +115,9 @@ printf '7\n8\n7 9\n' | ./bazel-bin/embedded/lookup "$tmp/demo" delta
 The program prints `READY` after preparation and `OK` after each answer.
 One key requests a point lookup and two keys request a range. Pass the
 SQL template and then an optional decimal byte budget after the format
-to exercise indexed lookups.
+to exercise indexed lookups. Insert `--compact` immediately after the
+format to select compact mode and print the number of compressed leaves
+on standard error.
 
 ## Writing atomic batches
 

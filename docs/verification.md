@@ -73,7 +73,7 @@ still leave its own complete group recoverable. The tests require all
 previously acknowledged groups to survive, and exclude later staged
 groups from recovery. Background publication has no end-to-end proof.
 
-The [proof test](../check_proof.py) checks eleven deliberately broken builds.
+The [proof test](../check_proof.py) checks thirteen deliberately broken builds.
 Rattle must reject a split that drops an entry, an overflow check that
 ignores an earlier maximum, a merge that omits the left prefix offset and
 a recovery decision that accepts an unvalidated previous group. It must
@@ -95,6 +95,21 @@ sixteenth of the preceding service time during a burst. Deciding when
 a burst is active, measuring time and enforcing the deadline remain
 outside the arithmetic contract. The publication tests below exercise
 both immediate and adaptive collection.
+
+The twelfth mutant strands 126 entries on the last native page during
+repacking. The thirteenth rejects a column span of exactly 4,294,967,295.
+For every signed 64-bit input pair, the `column_offset` contract proves
+that adding any returned offset to its base yields the original value
+and that every nonnegative difference fitting in 32 bits is accepted.
+
+The codec, minimum selection, casts to smaller widths and page ownership
+are covered by execution tests. The [snapshot suite](../check_embed.py)
+compares compact point reads and scans with SQLite at each width boundary
+and across concurrent repacks. The [writer suite](../check_writer.py)
+compares plain and compact output byte for byte, exercises rollback and
+page reuse, and checks recovery after a full frame of repeated updates
+followed by a damaged commit. The sync gate also exercises compact
+publication during splits with both successful and failed syncs.
 
 The `increment` contract requires the exact mathematical sum
 when it fits a signed 64-bit integer and rejection otherwise.

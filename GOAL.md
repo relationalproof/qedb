@@ -22,6 +22,10 @@ of source coverage.
   Both columns take signed decimal 64-bit integers. ASCII SQL is read to EOF.
 * Single-row `INSERT [OR REPLACE] INTO kv VALUES(k,v)`, `UPDATE kv SET value=v
   WHERE id=k` and `DELETE FROM kv WHERE id=k`.
+* `UPDATE kv SET value=value+d WHERE id=k` adds a signed integer, including
+  negative values, to an existing row. A missing key has no effect. The
+  contract covers sums that fit signed 64-bit integers. SQLite promotes
+  overflow to REAL, which QEDB rejects. Both directions have boundary probes.
 * `SELECT` supports `*`, `id`, `value`, `id,value`, `count(*)` and `sum(value)`.
   Optional filters are `WHERE id=k` and `WHERE id BETWEEN a AND b`, with
   optional `ORDER BY id [ASC]`. Use explicit ordering to compare multiple rows.

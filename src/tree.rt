@@ -223,7 +223,7 @@ impl Rows {
         Ok(())
     }
 
-    pub fn update(&mut self, key: i64, value: i64) {
+    pub fn update(&mut self, key: i64, edit: impl FnOnce(i64) -> DbResult<i64>) -> DbResult<()> {
         let mut id = self.pager.root;
         while !self.pager.read(id).leaf {
             let page = self.pager.read(id);
@@ -237,8 +237,10 @@ impl Rows {
             .entries
             .binary_search_by_key(&key, |pair| pair.0)
         {
+            let value = edit(self.pager.read(id).entries[i].1)?;
             self.pager.set_value(id, i, value);
         }
+        Ok(())
     }
 
     fn descriptor(&self, id: usize) -> (i64, i64) {

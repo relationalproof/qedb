@@ -24,6 +24,7 @@ INSERT = "INSERT INTO kv VALUES(?,?)"
 GET = "SELECT value FROM kv WHERE id=?"
 RANGE = "SELECT sum(value) FROM kv WHERE id BETWEEN ? AND ?"
 UPDATE = "UPDATE kv SET value=? WHERE id=?"
+ADD = "UPDATE kv SET value=value+? WHERE id=?"
 DELETE = "DELETE FROM kv WHERE id=?"
 
 
@@ -41,6 +42,14 @@ CASES = {
         "replace-new": (*SEED, "INSERT OR REPLACE INTO kv VALUES(+3,-8)", SCAN),
         "update-hit": (*SEED, "UPDATE kv SET value=55 WHERE id=-1", SCAN),
         "update-miss": (*SEED, "UPDATE kv SET value=0 WHERE id=0", SCAN),
+        "increment-signed": (*SEED, "UPDATE kv SET value=value+1 WHERE id=-1",
+                             "UPDATE kv SET value = VALUE + -3 WHERE id=2", SCAN),
+        "increment-miss": (*SEED, "UPDATE kv SET value=value+1 WHERE id=0", SCAN),
+        "increment-limits": (CREATE, "INSERT INTO kv VALUES(0,0)",
+                             f"UPDATE kv SET value=value+{MIN} WHERE id=0", SCAN,
+                             f"UPDATE kv SET value=value+{MAX} WHERE id=0", SCAN,
+                             "UPDATE kv SET value=value+1 WHERE id=0",
+                             f"UPDATE kv SET value=value+{MAX} WHERE id=0", SCAN),
         "delete-hit": (*SEED, "DELETE FROM kv WHERE id=2", SCAN),
         "delete-miss": (*SEED, "DELETE FROM kv WHERE id=0", SCAN),
     },
@@ -81,6 +90,9 @@ CASES = {
                           ("UPDATE kv SET value=? WHERE id=-4", 75), (GET, -4)),
         "range": (*SEED, (RANGE, MIN, MAX), (RANGE, 2, -1), (RANGE, -1, -1),
                   ("SELECT count(*) FROM kv WHERE id BETWEEN ? AND 2", -1)),
+        "increment-rebind": (*SEED, (ADD, 0, 2), (ADD, -5, -1), (ADD, 8, 2),
+                             (ADD, 11, 42), (GET, -1), SCAN),
+        "increment-cache": (*LEAVES, TOTAL, (ADD, 9, 127), TOTAL, (ADD, -9, 127), TOTAL),
         "update-order": (*SEED, (UPDATE, 42, -1), (GET, -1), (UPDATE, 99, 2), (GET, 2), SCAN),
         "replace-delete": (*SEED, ("INSERT OR REPLACE INTO kv VALUES(?,?)", -1, 50),
                            (DELETE, 2), (DELETE, 2), SCAN),
@@ -104,6 +116,8 @@ CASES = {
         "aggregate-commit": (*LEAVES, TOTAL, "BEGIN", set_value(127, 21), TOTAL, "COMMIT",
                              "INSERT OR REPLACE INTO kv VALUES(127,42)", TOTAL),
         "commit": (*SEED, "BEGIN TRANSACTION", "DELETE FROM kv WHERE id=-1", "COMMIT", SCAN),
+        "increment-rollback": (*SEED, "BEGIN", (ADD, 3, 2), (ADD, 1, 2), SCAN,
+                               "ROLLBACK", SCAN, "BEGIN", (ADD, -1, 2), "COMMIT", SCAN),
         "read-own-writes": (*SEED, "BEGIN", "UPDATE kv SET value=0 WHERE id=2", SCAN, "ROLLBACK", SCAN),
         "undo-mixed": (*SEED, "BEGIN", "DELETE FROM kv WHERE id=2", "INSERT INTO kv VALUES(2,99)",
                        "UPDATE kv SET value=10 WHERE id=-1", "ROLLBACK", SCAN),
@@ -112,6 +126,8 @@ CASES = {
 }
 # Rejection must match. Error numbers and diagnostic strings are outside the CLI contract.
 ERRORS = {
+    "increment-no-table": ("UPDATE kv SET value=value+1 WHERE id=0",),
+    "increment-binding": (*SEED, (ADD, 2)),
     "unknown-table": (SCAN,),
     "duplicate-table": (CREATE, CREATE),
     "duplicate-key": (*SEED, "INSERT INTO kv VALUES(2,0)"),
@@ -135,6 +151,8 @@ UNSUPPORTED = {
     "extra-table": "CREATE TABLE other(id INTEGER PRIMARY KEY)",
     "null-rowid": "INSERT INTO kv VALUES(NULL,2)",
     "text-value": "INSERT INTO kv VALUES(4,'text')",
+    "increment-real-overflow": f"UPDATE kv SET value=value+{MAX} WHERE id=-1",
+    "increment-real-underflow": f"UPDATE kv SET value=value+{MIN} WHERE id=2",
     "real-value": "INSERT INTO kv VALUES(5,1.25)",
     "join": "SELECT a.id FROM kv a JOIN kv b ON a.id=b.id",
     "group-by": "SELECT value, count(*) FROM kv GROUP BY value",

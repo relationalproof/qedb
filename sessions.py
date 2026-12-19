@@ -298,6 +298,47 @@ def interleaved(exe, db):
     print(f"PASS 100 interleaved SQLite snapshot comparisons ({rejected} read conflicts)")
 
 
+def counters(exe, db):
+    cmd = [exe, "--db", db, "--wal-delta"]
+    high = (1 << 63) - 1
+    seed = f"{CREATE};INSERT INTO kv VALUES(1,0);INSERT INTO kv VALUES(2,{high-1});"
+    subprocess.run(cmd, input=seed, text=True, check=True)
+    add = "UPDATE kv SET value=value+1 WHERE id="
+    with server(exe, db, "--wal-delta", "--serializable", "--group-commit", "4",
+                "--group-wait-us", "100000", "--check", clients=4) as (clients, _, _):
+        a, b, c, d = clients
+        for client in clients:
+            client.send(add + "1")
+        for client in clients:
+            assert client.receive() == ""
+        assert a.execute("STATS") == "4|1\n"
+        assert a.execute("SELECT value FROM kv WHERE id=1") == "4\n"
+        # Three increments must fail independently after one reaches MAX.
+        for client in clients:
+            client.send(add + "2")
+        replies = []
+        for client in clients:
+            try:
+                replies.append(client.receive())
+            except SqlError as error:
+                replies.append(str(error))
+        assert sorted(replies) == [""] + ["integer overflow"] * 3, replies
+        assert a.execute("STATS") == "5|2\n"
+        a.execute("BEGIN")
+        a.execute(add + "1")
+        assert a.execute("SELECT value FROM kv WHERE id=1") == "5\n"
+        b.execute(add + "1")
+        reject(a, "COMMIT", "write conflict")
+        c.execute("BEGIN")
+        c.execute(add + "1")
+        reject(c, add + "2", "integer overflow")
+        reject(c, "COMMIT", "no transaction")
+        expected = f"1|5\n2|{high}\n"
+        assert d.execute(SCAN) == expected
+    assert subprocess.check_output(cmd, input=SCAN, text=True) == expected
+    print("PASS same-key increments, independent overflow rejection, stale writers and delta replay")
+
+
 def grouped(exe, db):
     import resource
     import signal
@@ -377,6 +418,7 @@ if __name__ == "__main__":
         exe = Path(sys.argv[1]).resolve()
         for serial in [False, True]:
             skew(exe, Path(tmp) / f"skew-{serial}", serial)
+        counters(exe, Path(tmp) / "counters")
         grouped(exe, Path(tmp) / "groups")
         interleaved(exe, Path(tmp) / "interleaved")
         for i, mode in enumerate([(), ("--wal",), ("--wal-delta",)]):

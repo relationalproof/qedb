@@ -20,6 +20,7 @@ pub enum Statement<T> {
     Rollback,
     Insert(T, T, bool),
     Update(T, T),
+    Increment(T, T),
     Delete(T),
     Select(Projection, T, T),
 }
@@ -59,6 +60,7 @@ impl Prepared {
                 Statement::Insert(k.resolve(args), v.resolve(args), replace)
             }
             Statement::Update(k, v) => Statement::Update(k.resolve(args), v.resolve(args)),
+            Statement::Increment(k, d) => Statement::Increment(k.resolve(args), d.resolve(args)),
             Statement::Delete(k) => Statement::Delete(k.resolve(args)),
             Statement::Select(projection, low, high) => {
                 Statement::Select(projection, low.resolve(args), high.resolve(args))
@@ -200,8 +202,14 @@ impl<'a> Parser<'a> {
             self.need("set")?;
             self.need("value")?;
             self.need("=")?;
-            let value = self.number()?;
-            Ok(Statement::Update(self.key()?, value))
+            if self.take("value") {
+                self.need("+")?;
+                let delta = self.number()?;
+                Ok(Statement::Increment(self.key()?, delta))
+            } else {
+                let value = self.number()?;
+                Ok(Statement::Update(self.key()?, value))
+            }
         } else if self.take("delete") {
             self.need("from")?;
             self.need("kv")?;

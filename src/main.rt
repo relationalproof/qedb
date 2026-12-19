@@ -84,7 +84,10 @@ impl Database {
             Statement::Create => rows.create()?,
             _ if rows.pager.root == 0 => return Err("no table"),
             Statement::Insert(id, value, replace) => rows.insert(id, value, replace)?,
-            Statement::Update(id, value) => rows.update(id, value),
+            Statement::Update(id, value) => rows.update(id, |_| Ok(value))?,
+            Statement::Increment(id, delta) => rows.update(id, |current| {
+                layout::increment(current, delta).ok_or("integer overflow")
+            })?,
             Statement::Delete(id) => rows.remove(id),
             Statement::Select(projection, low, high) if low == high => {
                 let hit = rows.point(low);

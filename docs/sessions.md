@@ -55,6 +55,19 @@ count publications containing accepted requests. These are logical counts,
 not measurements of physical device flushes. A group with no dirty pages
 can complete without a disk sync.
 
+## Atomic counters
+
+Send `UPDATE kv SET value=value+1 WHERE id=7` as one autocommit request to
+increment an existing counter. The coordinator evaluates each addition on
+the latest value, including earlier updates in the same group. Each client
+waits for publication. A missing key stays absent. An out-of-range sum
+returns `ERR integer overflow` and leaves the row unchanged. Negative
+deltas use the same syntax, for example `value=value+ -1`.
+
+An explicit transaction still reads its own edits and undergoes normal
+conflict checks at COMMIT. Use it when the application needs to read a
+value and make a decision before writing.
+
 ## Isolation
 
 BEGIN pins the current page versions. Each session reads its own changes

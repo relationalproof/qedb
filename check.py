@@ -69,6 +69,7 @@ def test_sql():
             commands.append(rng.choice([
                 f"INSERT OR REPLACE INTO kv VALUES({k},{v});",
                 f"UPDATE kv SET value={v} WHERE id={k};",
+                f"UPDATE kv SET value=value+{v} WHERE id={k};",
                 f"DELETE FROM kv WHERE id={k};",
                 f"SELECT value FROM kv WHERE id={k};",
                 f"SELECT id FROM kv WHERE id BETWEEN {k} AND {k+4} ORDER BY id;",

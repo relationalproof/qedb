@@ -225,7 +225,10 @@ struct Coordinator {
 
 fn key(statement: Sql) -> Option<i64> {
     match statement {
-        Statement::Insert(id, _, _) | Statement::Update(id, _) | Statement::Delete(id) => Some(id),
+        Statement::Insert(id, _, _)
+        | Statement::Update(id, _)
+        | Statement::Increment(id, _)
+        | Statement::Delete(id) => Some(id),
         _ => None,
     }
 }

@@ -102,12 +102,24 @@ def observations(stderr, width, distinct, inline, dedup):
     return samples
 
 
+def timing(stdout, rounds, samples):
+    # One producer waits for every receipt before submitting again.
+    # All syncs are disjoint and within the measured producer interval.
+    ns, count, p50, p99, groups = map(int, stdout.split())
+    sync_ns = sum(s["sync_ns"] for s in samples)
+    if (count != rounds or groups != rounds or len(samples) != rounds
+            or not 0 < p50 <= p99 <= ns or not 0 < sync_ns <= ns):
+        raise ValueError("inconsistent isolated publication interval")
+    return dict(elapsed_ns=ns, sync_ns=sync_ns, publications=samples)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--save-runner", type=Path, help="instrument the checked-out sources and exit")
     parser.add_argument("--prior", type=Path)
     parser.add_argument("--inline", type=Path, help="optional probe with only the record optimization")
     parser.add_argument("--runner", type=Path)
+    parser.add_argument("--rounds", type=int, default=8)
     parser.add_argument("--json", type=Path)
     args = parser.parse_args()
     BUILD.mkdir(exist_ok=True)
@@ -121,7 +133,9 @@ def main():
     if args.inline:
         runners["inline"] = args.inline
     runners["current"] = args.runner
-    rows, rounds = 4096, 8
+    if args.rounds < 1:
+        parser.error("expected positive rounds")
+    rows, rounds = 4096, args.rounds
     data = dict(platform=platform.platform(), rows=rows, rounds=rounds, samples=[])
     with tempfile.TemporaryDirectory(dir=BUILD) as tmp:
         folder = Path(tmp)
@@ -134,11 +148,9 @@ def main():
                 shutil.copyfile(seed, db)
                 cmd = [exe.resolve(), db, folder / "trace", "1", str(width), "shared-pipeline", str(width)]
                 run = subprocess.run(cmd, text=True, capture_output=True, timeout=60, check=True)
-                _, count, _, _, groups = map(int, run.stdout.split())
-                if count != rounds or groups != rounds:
-                    raise ValueError("expected one publication per receipt")
                 pages = unique_pages(db, seed.stat().st_size, rounds, width)
-                results[name] = observations(run.stderr, width, pages, name != "prior", name == "current")
+                samples = observations(run.stderr, width, pages, name != "prior", name == "current")
+                results[name] = timing(run.stdout, rounds, samples)
                 if name == "prior":
                     expected = db.read_bytes()
                 elif db.read_bytes() != expected:

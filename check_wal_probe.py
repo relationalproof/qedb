@@ -442,7 +442,15 @@ def staging():
         else:
             raise AssertionError("accepted a partial interior QD04 frame")
     data = "170 0 0 14336 1 90\n170 0 0 14336 2 120"
-    assert stage_probe.observations(data, 170, pages, True, True)[1]["pinned"] == 2
+    samples = stage_probe.observations(data, 170, pages, True, True)
+    assert samples[1]["pinned"] == 2
+    assert stage_probe.timing("230 2 95 125 2", 2, samples)["sync_ns"] == 210
+    for output in ("200 2 90 110 2", "230 2 95 125 1", "230 1 95 125 2"):
+        try:
+            stage_probe.timing(output, 2, samples)
+        except ValueError:
+            continue
+        raise AssertionError("accepted invalid publication interval")
     for bad in (data.splitlines()[0], data.replace("1 90", "2 90"), data.replace("0 0", "1 128"),
                 data.replace("0 0", "0 128"), data.replace("2 120", "2 0")):
         try:

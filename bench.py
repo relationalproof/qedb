@@ -68,12 +68,13 @@ def build_turso():
 
 def run(name, exe, source, disk, verify_reopen=False, wal=False):
     with tempfile.TemporaryDirectory(dir=BASE / "build") as folder:
-        cmd = [exe]
+        cmd = list(exe) if isinstance(exe, tuple) else [exe]
+        native = name.startswith("QEDB")
         if disk:
-            if name == "QEDB":
+            if native:
                 cmd.append("--db")
             cmd.append(Path(folder) / "test.db")
-        if wal and name != "QEDB":
+        if wal and not native:
             # Exclude copying SQL from the timer. Verify both pragma responses.
             with tempfile.TemporaryFile() as configured:
                 configured.write(WAL_SETUP)

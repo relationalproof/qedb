@@ -32,8 +32,24 @@ def ranges(n, queries, seed):
         yield f"sum {width}" + (" + updates" if mixed else ""), statements
 
 
+def commits(rows):
+    # Put CREATE in the first transaction. Each engine publishes the same
+    # number of SQL transactions without an extra schema-only commit.
+    for size in (100, 1000, 10000):
+        statements = []
+        for start in range(0, rows, size):
+            statements.append("BEGIN;")
+            if start == 0:
+                statements.append(CREATE)
+            statements.extend(f"INSERT INTO kv VALUES({k},{3 * k});" for k in range(start, start + size))
+            statements.append("COMMIT;")
+        yield f"{size} rows/commit", statements
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--commits", action="store_true",
+                        help="disk study with individual, grouped and larger SQL transactions")
     parser.add_argument("--rows", type=int, default=20000)
     parser.add_argument("--queries", type=int, default=5000)
     parser.add_argument("--seed", type=int, default=4711)
@@ -44,6 +60,8 @@ def main():
     args = parser.parse_args()
     if args.rows < 4096 or args.queries < 1 or args.repeats < 1:
         parser.error("need at least 4096 rows, one query and one repeat")
+    if args.commits and (args.baseline or args.rows % 10000):
+        parser.error("--commits requires a multiple of 10000 rows and no --baseline")
     (BASE / "build").mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory() as tmp:
         engines = {"QEDB": BASE / "bazel-bin/qedb"}
@@ -59,10 +77,21 @@ def main():
                     repeats=args.repeats, sqlite=version, milliseconds={})
         if not args.skip_turso:
             engines["Turso"], data["turso_core"] = build_turso()
-        print("Median ms including initial shuffled load")
-        print(f"{'workload':24}" + "".join(f"{key:>16}" for key in engines))
-        for name, statements in ranges(args.rows, args.queries, args.seed):
-            times = measure(engines, "\n".join(statements), args.repeats, False)
+        data["storage"] = "disk" if args.commits else "memory"
+        if args.commits:
+            del data["queries"], data["seed"]
+            data["sqlite_and_turso"] = "WAL + FULL"
+            batches = commits(args.rows)
+        else:
+            batches = ranges(args.rows, args.queries, args.seed)
+        print("Median ms including load")
+        for name, statements in batches:
+            commands = engines.copy()
+            if name == "100 rows/commit":
+                for group in (10, 100):
+                    commands[f"QEDB group {group}"] = (engines["QEDB"], "--group-commit", str(group))
+            print(f"{'workload':24}" + "".join(f"{key:>16}" for key in commands))
+            times = measure(commands, "\n".join(statements), args.repeats, args.commits, wal=args.commits)
             data["milliseconds"][name] = times
             print(f"{name:24}" + "".join(f"{statistics.median(t):16.2f}" for t in times.values()),
                   flush=True)

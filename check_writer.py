@@ -327,10 +327,13 @@ def inline_groups(tmp):
     folder.mkdir()
     (folder / "seed").write_bytes(seed)
     save_oracle(folder / "expected", make_trace(folder / "trace", threads, 64, writes, 0))
-    for _ in range(2):
-        sample = trial(folder, MIXED, threads, threads * writes, 64)
-        assert sample["cpu_us"] > 0 and sample["groups"] >= writes
-    print("PASS receipt benchmark resets each trial and records child CPU time")
+    for limit in (None, 1, 3, 8, 65536):
+        sample = trial(folder, MIXED, threads, threads * writes, 64, limit)
+        assert sample["cpu_us"] > 0 and sample["rss_kib"] > 0
+        assert sample["groups"] >= writes
+        if limit == 1:
+            assert sample["groups"] == threads * writes
+    print("PASS receipt benchmark resets, child CPU, peak RSS and queue limits 1..65536")
 
 
 def concurrent(tmp):

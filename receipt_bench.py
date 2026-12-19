@@ -13,17 +13,19 @@ from embedded_mixed import BASE, MIXED, make_trace, measure_mixed, save_oracle
 from session_reads import seed_native
 
 
-def trial(folder, runner, workers, writes, rows):
+def trial(folder, runner, workers, writes, rows, limit=None):
+    if limit is None:
+        limit = workers
     path = folder / "db"
     shutil.copyfile(folder / "seed", path)
-    cmd = [runner, path, folder / "trace", "inline", str(workers), str(workers)]
+    cmd = [runner, path, folder / "trace", "inline", str(workers), str(limit)]
     ns, count, p50, p99, groups, rss, cpu_us = measure_mixed(cmd)
     if (count != writes or cpu_us <= 0 or rss <= 0 or not 0 < p50 <= p99 <= ns
-            or not 0 < groups <= count <= groups * workers):
+            or not 0 < groups <= count <= groups * min(workers, limit)):
         raise ValueError(f"invalid results from {runner}")
     subprocess.run([MIXED, path, folder / "expected", "inline", "verify", str(rows)],
                    timeout=300, check=True)
-    return dict(ns=ns, cpu_us=cpu_us, p50_ns=p50, p99_ns=p99, groups=groups)
+    return dict(ns=ns, cpu_us=cpu_us, rss_kib=rss, p50_ns=p50, p99_ns=p99, groups=groups)
 
 
 def main():
@@ -32,10 +34,13 @@ def main():
     parser.add_argument("--directory", type=Path, default=Path("/dev/shm"),
                         help="existing directory for temporary databases (default Linux tmpfs)")
     parser.add_argument("--workers", type=int, nargs="+", default=[1, 8, 32, 256])
+    parser.add_argument("--limit", type=int, help="queue and group capacity (default client count)")
     parser.add_argument("--operations", type=int, default=32768, help="total increments per trial")
     parser.add_argument("--repeats", type=int, default=8)
     parser.add_argument("--json", type=Path, required=True)
     args = parser.parse_args()
+    if args.limit is not None and not 1 <= args.limit <= 65536:
+        parser.error("queue limit must be 1..65536")
     if args.repeats < 2 or args.repeats % 2:
         parser.error("use an even, positive number of trials to balance run order")
     if args.operations < 1 or any(not 1 <= n <= 256 or args.operations % n for n in args.workers):
@@ -54,13 +59,14 @@ def main():
         folder = Path(tmp)
         seed_native(folder / "seed", rows, "--wal-inline")
         for n in args.workers:
+            limit = args.limit or n
             values = make_trace(folder / "trace", n, rows, args.operations // n, 0)
             save_oracle(folder / "expected", values)
             results = {name: [] for name in runners}
             for rep in range(args.repeats):
                 for name in (reversed(runners) if rep % 2 else runners):
-                    results[name].append(trial(folder, runners[name], n, args.operations, rows))
-            data["samples"].append(dict(workers=n, limit=n, results=results))
+                    results[name].append(trial(folder, runners[name], n, args.operations, rows, limit))
+            data["samples"].append(dict(workers=n, limit=limit, results=results))
             for name, samples in results.items():
                 cpu = statistics.median(s["cpu_us"] for s in samples) / args.operations
                 rate = args.operations * 1e9 / statistics.median(s["ns"] for s in samples)

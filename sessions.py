@@ -298,6 +298,31 @@ def interleaved(exe, db):
     print(f"PASS 100 interleaved SQLite snapshot comparisons ({rejected} read conflicts)")
 
 
+def adaptive(exe, db):
+    # Even a 30 s collection budget must finish before the socket timeout
+    # once every connected worker is waiting for its reply.
+    cmd = [exe, "--db", db, "--wal-delta"]
+    seed = f"{CREATE};INSERT INTO kv VALUES(0,0);"
+    subprocess.run(cmd, input=seed, text=True, check=True)
+    for extra in ([], ["--group-wait-us", "0"], ["--group-wait-us", "10", "--group-commit", "8"]):
+        p = subprocess.run([*cmd, "--adaptive-group", *extra], input="", text=True, capture_output=True)
+        assert p.returncode == 1, p
+    flags = ("--wal-delta", "--group-commit", "64", "--group-wait-us", "30000000", "--adaptive-group")
+    with server(exe, db, *flags, clients=1) as ((a,), _, path):
+        add = "UPDATE kv SET value=value+1 WHERE id=0"
+        assert a.execute(add) == ""
+        assert a.execute("STATS") == "1|1\n"
+        with contextlib.closing(Client(path)) as b:
+            # Confirm both workers have been accepted before the next group.
+            assert b.execute("STATS") == "1|1\n"
+            a.send(add)
+            b.send(add)
+            assert a.receive() == b.receive() == ""
+            assert b.execute("STATS") == "3|2\n"
+    assert subprocess.check_output(cmd, input=SCAN, text=True) == "0|3\n"
+    print("PASS adaptive group closes at one and two connected writers with a higher group limit")
+
+
 def counters(exe, db):
     cmd = [exe, "--db", db, "--wal-delta"]
     high = (1 << 63) - 1
@@ -418,6 +443,7 @@ if __name__ == "__main__":
         exe = Path(sys.argv[1]).resolve()
         for serial in [False, True]:
             skew(exe, Path(tmp) / f"skew-{serial}", serial)
+        adaptive(exe, Path(tmp) / "adaptive")
         counters(exe, Path(tmp) / "counters")
         grouped(exe, Path(tmp) / "groups")
         interleaved(exe, Path(tmp) / "interleaved")

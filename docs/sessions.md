@@ -43,6 +43,13 @@ above one, the coordinator drains queued requests. Optionally add
 after the first request. The default wait is zero. A lone request will
 finish without waiting for a full group. The wait budget excludes disk I/O.
 
+For a variable number of connections, add `--adaptive-group` with a
+positive wait budget. Each worker can have just one outstanding commit.
+When all connected workers are waiting for replies, the coordinator
+publishes immediately even if N is larger. New arrivals can join the
+next group. Idle readers count as connected, so the deadline still
+matters. A disconnect during a wait does not wake the coordinator.
+
 The coordinator checks conflicts in queue order, including changes accepted
 earlier in the same group. Each accepted transaction retains its own marker
 or delta record. Readers see the previous snapshot until publication

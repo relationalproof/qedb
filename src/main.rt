@@ -142,6 +142,7 @@ fn run() -> DbResult<()> {
     let mut native = None;
     let mut serve = None;
     let mut serializable = false;
+    let mut adaptive = false;
     let mut group_size = None;
     let mut wait_us = None;
     let mut export = None;
@@ -152,6 +153,10 @@ fn run() -> DbResult<()> {
     let mut format = Format::Default;
     let mut args = std::env::args().skip(1);
     while let Some(flag) = args.next() {
+        if flag == "--adaptive-group" {
+            adaptive = true;
+            continue;
+        }
         if flag == "--serializable" {
             serializable = true;
             continue;
@@ -217,7 +222,7 @@ fn run() -> DbResult<()> {
             "--export" if export.is_none() => export = Some(path),
             _ => {
                 return Err(
-                    "usage: qedb [--db FILE [--read-only | --serve SOCKET [--serializable]] [--wal | --wal-delta] [--checkpoint | --auto-checkpoint N] [--group-commit N] | --import FILE] [--export NEW_FILE] [--check] [--prepared]",
+                    "usage: qedb [--db FILE [--read-only | --serve SOCKET [--serializable] [--group-wait-us W [--adaptive-group]]] [--wal | --wal-delta] [--checkpoint | --auto-checkpoint N] [--group-commit N] | --import FILE] [--export NEW_FILE] [--check] [--prepared]",
                 );
             }
         }
@@ -234,6 +239,9 @@ fn run() -> DbResult<()> {
             || prepared)
     {
         return Err("--serve requires --db with optional WAL format and --check");
+    }
+    if adaptive && wait_us.unwrap_or(0) == 0 {
+        return Err("--adaptive-group requires a positive --group-wait-us");
     }
     if wait_us.is_some() && (serve.is_none() || group_size.unwrap_or(1) <= 1) {
         return Err("--group-wait-us requires --serve and --group-commit greater than one");
@@ -278,8 +286,11 @@ fn run() -> DbResult<()> {
             db,
             &path,
             check,
-            group_size.unwrap_or(1),
-            wait_us.unwrap_or(0),
+            server::Grouping {
+                limit: group_size.unwrap_or(1),
+                wait_us: wait_us.unwrap_or(0),
+                adaptive,
+            },
             serializable,
         );
     }

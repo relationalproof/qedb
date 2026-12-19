@@ -20,9 +20,9 @@ from sessions import SqlError, server
 
 BASE = Path(__file__).resolve().parent
 EXE = BASE / "bazel-bin/qedb"
-ATOMIC = ("Atomic", "SQLiteAtomic", "TursoAtomic")
+ATOMIC = ("Atomic", "Adaptive", "SQLiteAtomic", "TursoAtomic")
 DEFAULT = ("SQLite", "Single", "Grouped", "SQLiteBatch", "Pairs", "Hot", "Atomic", "SQLiteAtomic")
-MODES = (*DEFAULT, "TursoAtomic")
+MODES = (*DEFAULT, "TursoAtomic", "Adaptive")
 BATCHED = ("SQLiteBatch", "SQLiteAtomic", "TursoAtomic")
 
 
@@ -169,7 +169,8 @@ def measure(connections, mode, seconds, counts, tickets):
     return result
 
 
-def trial(mode, n, seconds, warmup, wait_us, db, turso=None):
+def trial(mode, n, seconds, warmup, wait_us, db, turso=None, group_limit=None):
+    limit = group_limit or n
     size = n // 8 if mode == "Hot" or mode in ATOMIC else n
     seed = "BEGIN;" + CREATE + ";" + "".join(f"INSERT INTO kv VALUES({i},0);" for i in range(size)) + "COMMIT;"
     counts, tickets = [0]*n, [[] for _ in range(n)]
@@ -194,12 +195,14 @@ def trial(mode, n, seconds, warmup, wait_us, db, turso=None):
             commit = sqlite_writer(clients[0])
         else:
             subprocess.run(cmd, input=seed, text=True, check=True)
-            flags = [] if mode == "Single" else ["--group-commit", str(n), "--group-wait-us", str(wait_us)]
-            if mode in ("Hot", "Pairs", "Atomic"):
+            flags = [] if mode == "Single" else ["--group-commit", str(limit), "--group-wait-us", str(wait_us)]
+            if mode == "Adaptive":
+                flags.append("--adaptive-group")
+            if mode in ("Hot", "Pairs", "Atomic", "Adaptive"):
                 flags.append("--serializable")
             clients, _, _ = stack.enter_context(server(EXE, db, "--wal-delta", *flags, clients=n))
         if mode in BATCHED:
-            writer = stack.enter_context(closing(BatchWriter(commit, n, wait_us)))
+            writer = stack.enter_context(closing(BatchWriter(commit, limit, wait_us)))
             clients = [writer] * n
         if warmup:
             measure(clients, mode, warmup, counts, tickets)
@@ -238,14 +241,20 @@ def main():
     parser.add_argument("--warmup", type=float, default=1)
     parser.add_argument("--repeats", type=int, default=3)
     parser.add_argument("--wait-us", type=int, default=1000)
+    parser.add_argument("--group-limit", type=int, help="max requests per group, defaults to client count")
     parser.add_argument("--modes", nargs="+", choices=MODES, default=DEFAULT)
     parser.add_argument("--json", type=Path)
     args = parser.parse_args()
     if args.clients < 8 or args.clients % 8 or args.seconds <= 0 or args.warmup < 0 or args.repeats < 1 or args.wait_us < 0:
         parser.error("need a positive multiple of eight clients, positive duration and repeats, nonnegative warmup and wait")
+    if args.group_limit is not None and args.group_limit < 2:
+        parser.error("group limit must be at least two")
+    if "Adaptive" in args.modes and not args.wait_us:
+        parser.error("adaptive mode needs a positive wait")
     samples = {k: [] for k in args.modes}
     data = dict(platform=platform.platform(), sqlite=sqlite3.sqlite_version, clients=args.clients,
-                seconds=args.seconds, warmup=args.warmup, repeats=args.repeats, wait_us=args.wait_us, samples=samples)
+                seconds=args.seconds, warmup=args.warmup, repeats=args.repeats, wait_us=args.wait_us,
+                group_limit=args.group_limit or args.clients, samples=samples)
     (BASE / "build").mkdir(exist_ok=True)
     turso = None
     if "TursoAtomic" in args.modes:
@@ -254,7 +263,8 @@ def main():
         shift = i % len(args.modes)
         for mode in args.modes[shift:] + args.modes[:shift]:
             with tempfile.TemporaryDirectory(dir=BASE / "build") as tmp:
-                record = trial(mode, args.clients, args.seconds, args.warmup, args.wait_us, Path(tmp)/"data", turso)
+                record = trial(mode, args.clients, args.seconds, args.warmup, args.wait_us,
+                               Path(tmp)/"data", turso, args.group_limit)
             samples[mode].append(record)
             print(i, mode, *(round(record[k], 2) for k in ("tps", "p50_ms", "p99_ms", "retries")), flush=True)
     for mode, records in samples.items():

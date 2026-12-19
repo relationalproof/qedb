@@ -214,6 +214,12 @@ fn session(
     }
 }
 
+pub struct Grouping {
+    pub limit: usize,
+    pub wait_us: u64,
+    pub adaptive: bool,
+}
+
 struct Coordinator {
     db: Database,
     version: usize,
@@ -301,7 +307,8 @@ impl Coordinator {
         Ok(())
     }
 
-    fn serve(&mut self, receiver: Receiver<Message>, limit: usize, wait: Duration) -> DbResult<()> {
+    fn serve(&mut self, receiver: Receiver<Message>, group: Grouping) -> DbResult<()> {
+        let wait = Duration::from_micros(group.wait_us);
         loop {
             let mut message = receiver.recv().map_err(|_| CLOSED)?;
             let started = Instant::now();
@@ -319,7 +326,16 @@ impl Coordinator {
                         break;
                     }
                 }
-                if replies.len() >= limit {
+                if replies.len() >= group.limit {
+                    break;
+                }
+                // The listener and coordinator each hold one View handle.
+                // Each worker holds one more and blocks on its only reply.
+                // This count is a scheduling hint. A concurrent connection
+                // can always join the next group, with the usual validation.
+                if group.adaptive
+                    && replies.len() >= Arc::strong_count(&self.shared).saturating_sub(2)
+                {
                     break;
                 }
                 // Drain queued work immediately. Never restart the deadline
@@ -357,8 +373,7 @@ pub fn run(
     db: Database,
     path: &str,
     check: bool,
-    limit: usize,
-    wait_us: u64,
+    group: Grouping,
     serializable: bool,
 ) -> DbResult<()> {
     let shared = Arc::new(Mutex::new(View {
@@ -389,7 +404,7 @@ pub fn run(
             });
         }
     });
-    let result = coordinator.serve(receiver, limit, Duration::from_micros(wait_us));
+    let result = coordinator.serve(receiver, group);
     if let Ok(named) = fs::symlink_metadata(path) {
         if named.dev() == bound.dev() && named.ino() == bound.ino() {
             let _ = fs::remove_file(path);

@@ -32,6 +32,11 @@ Commit the samples, manifest and refreshed dashboard together.
 
 ## Studies
 
+The [short header study](header-prefix.md) measures bytes passed
+to Linux and file sync counts for QI06. In **Writes**, choose
+8,192 rows and 1, 32 or 128 updates per transaction to compare
+both writers with SQLite and Turso. Log growth excludes rewrites.
+
 The [multi-producer study](shared-groups.md) compares separate
 and shared receipts on QD04. In **Mixed**, select a producer count
 and a number of transactions per round. Each round includes

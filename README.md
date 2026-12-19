@@ -98,7 +98,7 @@ read interval merging, signed counter arithmetic, point index offsets,
 adaptive wait budgets, repack sizes, compact column offsets, leaf
 directory distances, rank table capacity, WAL record offsets, inline
 header bounds, publication ordering and queue ticket arithmetic.
-Twenty deliberately broken variants must fail verification.
+Twenty-three deliberately broken variants must fail verification.
 The proofs cover specific
 properties. They do not establish correctness of the entire engine.
 
@@ -114,6 +114,12 @@ Download the [offline dashboard](results/dashboard.html) and open the
 file in a browser to compare throughput, write latency and group sizes
 across runs. The [benchmark index](results/README.md) includes the
 commands for adding local measurements.
+
+The [QI06 write study](results/header-prefix.md) compares full and
+partial header writes. Over 1,216 random single-row transactions,
+bytes passed to Linux fell **50.9%** with identical files and sync
+counts. The study also measures grouped commits and compares
+synchronous throughput with SQLite and Turso.
 
 The [multi-producer study](results/shared-groups.md) compares
 separate submissions with `GroupedWriter::submit_group`. Multiple
@@ -196,7 +202,7 @@ QEDB used typed edits and both controls shared prepared SQL transactions.
 The five-trial ranges overlap. The report also compares an optional
 adaptive pipeline and a longer ten-trial run.
 
-For 96 single-update commits, [keeping the last records in the
+In the original 96-commit test, [keeping the last records in the
 header](results/qi06.md) cut QEDB writes from **768 KiB to 384 KiB**.
 The file grew by zero bytes. QI06 handled 178 updates/s and QP05
 handled 177. An instrumented QI06 run spent 99.56% of loop time

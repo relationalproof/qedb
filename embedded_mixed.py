@@ -92,6 +92,7 @@ def main():
     parser.add_argument("--repeats", type=int, default=4)
     parser.add_argument("--limit", type=int, default=64)
     parser.add_argument("--prior", type=Path, help="also run an older embedded mixed executable")
+    parser.add_argument("--compact", action="store_true", help="compare column compression and time both native opens")
     parser.add_argument("--skip-index", action="store_true", help="omit the indexed variant")
     parser.add_argument("--serial", action="store_true", help="include QEDB with one sync per call")
     parser.add_argument("--adaptive-us", type=int, help="also measure adaptive grouping with this wait cap")
@@ -110,6 +111,8 @@ def main():
                 repeats=args.repeats, samples=[])
     engines = {"QEDB": ([MIXED], "native"), "SQLite": ([control, "--mixed", "sqlite"], "sqlite"),
                "Turso": ([control, "--mixed", "turso"], "turso"), "Indexed": ([MIXED], "native")}
+    if args.compact:
+        engines["Compact"] = ([MIXED], "native")
     if args.skip_index:
         del engines["Indexed"]
     if args.prior:
@@ -152,15 +155,22 @@ def main():
                                 invocation.append("index")
                             if name == "Adaptive":
                                 invocation.extend(["adaptive", str(args.adaptive_us)])
+                            profiled = args.compact and name in ("QEDB", "Compact")
+                            if profiled:
+                                invocation.append("compact" if name == "Compact" else "plain")
                             raw = subprocess.check_output([sys.executable, "-c", MEASURE, *invocation], text=True)
-                            ns, writes, p50, p99, groups, rss = map(int, raw.split())
+                            counters = list(map(int, raw.split()))
+                            extra = {"open_ns": counters.pop(0)} if profiled else {}
+                            if profiled and extra["open_ns"] <= 0:
+                                raise ValueError("invalid open duration")
+                            ns, writes, p50, p99, groups, rss = counters
                             if (rss <= 0 or ns <= 0 or writes != n * args.writes or not 0 < p50 <= p99
                                     or not 0 < groups <= writes <= groups * min(limit, n)):
                                 raise ValueError(f"bad counters for {name}: {raw}")
                             verifier = [MIXED] if source == "native" else cmd
                             subprocess.run([*verifier, path, oracle, "verify", str(args.rows)],
                                            check=True, timeout=300)
-                            samples[name].append(dict(ns=ns, groups=groups, p50_ns=p50, p99_ns=p99, rss_kib=rss))
+                            samples[name].append(dict(ns=ns, groups=groups, p50_ns=p50, p99_ns=p99, rss_kib=rss, **extra))
                             print(n, reads, rep, name, round(ops*1e9/ns), groups, flush=True)
                 data["samples"].append(dict(workers=n, read_pct=reads, operations=ops, results=samples))
                 print("median ops/s", n, reads, {

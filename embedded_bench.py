@@ -8,10 +8,12 @@ import random
 import statistics
 import struct
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
 from bench import build_turso
+from embedded_mixed import MEASURE
 from session_reads import seed
 
 BASE = Path(__file__).resolve().parent
@@ -42,6 +44,7 @@ def main():
     parser.add_argument("--repeats", type=int, default=3)
     parser.add_argument("--json", type=Path)
     parser.add_argument("--skip-turso", action="store_true")
+    parser.add_argument("--compact", action="store_true", help="include compact snapshots, RSS and native open times")
     parser.add_argument("--index", action="store_true", help="also test dense index with 1 GiB budget")
     parser.add_argument("--random-hits", action="store_true", help="randomize hit order independently of row selection")
     parser.add_argument("--prior", type=Path, help="another QEDB point_bench executable")
@@ -62,6 +65,9 @@ def main():
     if not args.skip_turso:
         turso, data["turso_core"] = build_turso()
         engines["Turso"] = ([turso, "--point-bench"], "turso")
+    if args.compact:
+        engines["Compact"] = ([POINT], "native")
+        data["profiles"] = {}
     if args.index:
         engines["Indexed"] = ([POINT], "native")
         data["index_build_ns"] = []
@@ -76,6 +82,8 @@ def main():
         data["hits"] = make_trace(trace, args.queries, args.rows, args.random_hits)
         for workers in args.workers:
             samples = data["samples"][str(workers)] = {k: [] for k in engines}
+            if args.compact:
+                profiles = data["profiles"][str(workers)] = {k: [] for k in engines}
             names = list(engines)
             for i in range(args.repeats):
                 shift = i % len(names)
@@ -84,7 +92,19 @@ def main():
                     invocation = [*cmd, folder/db, trace, str(workers)]
                     if name == "Indexed":
                         invocation.append(str(1 << 30))
-                    output = subprocess.check_output(invocation, timeout=120, text=True).split()
+                    if args.compact:
+                        if name in ("QEDB", "Compact"):
+                            invocation.append("plain" if name == "QEDB" else "compact")
+                        output = subprocess.check_output([sys.executable, "-c", MEASURE, *invocation],
+                                                         text=True).split()
+                        profile = {"rss_kib": int(output.pop())}
+                        if name in ("QEDB", "Compact"):
+                            profile["open_ns"] = int(output.pop(0))
+                        if min(profile.values()) <= 0:
+                            raise ValueError("invalid RSS or open duration")
+                        profiles[name].append(profile)
+                    else:
+                        output = subprocess.check_output(invocation, timeout=120, text=True).split()
                     if name == "Indexed":
                         size, setup, elapsed = map(int, output)
                         span = 2 * args.rows - 1

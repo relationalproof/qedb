@@ -7,9 +7,9 @@ remove or reclassify a failing supported case to restore a green run.
 
 [compat.py](compat.py) is the executable case list. Each named case counts
 once and must agree in memory, on disk with the default, `--wal`,
-`--wal-delta` and `--wal-packed` formats (each with individual and grouped
-writes), on reopen,
-in a read-only snapshot and again after a native checkpoint.
+`--wal-delta`, `--wal-packed` and `--wal-inline` formats (each with individual
+and grouped writes), on reopen, in a read-only snapshot and again after a
+native checkpoint.
 The oracle is the local Python SQLite library. Record its version. New SQL
 features need matching success, boundary and failure cases. When implementing
 a previously unsupported feature, promote its probe into the declared suite.
@@ -39,7 +39,7 @@ of source coverage.
   structural invariants, native file operations and SQLite snapshot interchange.
   These tests are mandatory and separate from the SQL case count.
 * [check_embed.py](check_embed.py) compares prepared point reads and ordered
-  scans from the [Rattle API](docs/embedded.md) with SQLite across all three
+  scans from the [Rattle API](docs/embedded.md) with SQLite across all five
   native formats. It also covers the optional index, invalid plans, snapshot
   lifetime and parallel readers. These API checks are separate from SQL cases.
 

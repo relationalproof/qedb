@@ -57,6 +57,7 @@ The query prints `42`. Rollback restored the deleted row.
 | Prepare embedded writes during WAL sync | [`Writer::into_pipelined`](docs/embedded.md#preparing-a-group-during-sync) |
 | Pack up to 4,096 value updates per transaction | [`--db FILE --wal-delta`](docs/cli.md#packed-wal-updates) |
 | Group updates by page and encode variable-width integers | [`--db NEW_FILE --wal-packed`](docs/cli.md#variable-width-wal-records) |
+| Keep small value updates in alternating headers | [`--db NEW_FILE --wal-inline`](docs/cli.md#inline-wal-records) |
 | Rebuild partially filled pages offline | [`--repack`](docs/cli.md#reclaiming-log-space) |
 | Reclaim log space after a batch | [`--checkpoint` or `--auto-checkpoint N`](docs/cli.md#reclaiming-log-space) |
 | Add to an existing counter in one statement | [`UPDATE kv SET value=value+1 WHERE id=7`](docs/sessions.md#atomic-counters) |
@@ -92,8 +93,9 @@ checks [Rattle contracts](src/layout.rt) for page operations, signed sum
 bounds, delta record layout, recovery decisions, key versions,
 read interval merging, signed counter arithmetic, point index offsets,
 adaptive wait budgets, repack sizes, compact column offsets, leaf
-directory distances, rank table capacity and buffered WAL record offsets.
-Seventeen deliberately broken variants must fail verification.
+directory distances, rank table capacity, WAL record offsets, inline
+header bounds and publication ordering. Nineteen deliberately broken
+variants must fail verification.
 The proofs cover specific
 properties. They do not establish correctness of the entire engine.
 

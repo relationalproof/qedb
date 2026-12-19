@@ -73,7 +73,7 @@ still leave its own complete group recoverable. The tests require all
 previously acknowledged groups to survive, and exclude later staged
 groups from recovery. Background publication has no end-to-end proof.
 
-The [proof test](../check_proof.py) checks seventeen deliberately broken builds.
+The [proof test](../check_proof.py) checks nineteen deliberately broken builds.
 Rattle must reject a split that drops an entry, an overflow check that
 ignores an earlier maximum, a merge that omits the left prefix offset and
 a recovery decision that accepts an unvalidated previous group. It must
@@ -139,11 +139,26 @@ byte 4,096. It also proves completeness for valid inputs. The contract
 covers arithmetic on the supplied record width. Encoding and decoding
 the tag and signed values are tested separately.
 
+The eighteenth mutant permits a QI06 payload one byte past the end of
+the 4 KiB header. The nineteenth reverses the order of two tails that
+share a physical block count. Rattle checks that `inline_end` accounts
+for the extra eight bytes and that `prefer_first` orders two positions
+by physical block count, then by packed length. The caller must provide
+validated positions. The proofs do not establish that every publication
+advances that position or that a storage device persists a sync.
+
+[Inline recovery tests](../check.py) cut a header write at each byte of
+a short publication and simulate short writes to either slot. They check
+exact fit, spill, fallback to an earlier inline tail, failed repair retries,
+structural changes and automatic checkpoints after header-only updates.
+Both packed formats replay 49,152 updates across two buffer flushes.
+Tests corrupt the physical frames and interrupt writes before publication.
+
 The [storage suite](../check.py) exercises every signed byte transition,
 exact frame fill, page reuse, truncated groups, malformed records with
 recomputed checksums and short writes across two 128 KiB buffer flushes.
-The [writer tests](../check_writer.py) compare QP05 direct and pipelined
-files byte for byte when each transaction has its own sync.
+The [writer tests](../check_writer.py) compare direct and pipelined
+QP05 and QI06 files byte for byte when each transaction has its own sync.
 
 After building the CLI, run `python3 check_packed_large.py` separately
 to exercise a four-byte page ID. The test creates a 16,777,217-row
@@ -170,7 +185,7 @@ admits three requests and the adaptive worker keeps its original
 cutoff. The test checks queue order, rollback of a duplicate insert,
 isolation until sync and a separate publication for waiting requests.
 Injecting a sync failure must fail every receipt and prevent waiting
-writes from reaching the log. These execution tests run on all three
+writes from reaching the log. These execution tests run on all five
 file formats.
 
 The `increment` contract requires the exact mathematical sum
@@ -208,7 +223,7 @@ requires a second signal for a transaction that grows the tree, with
 unchanged file size. A third group starts during the second sync. Each
 of the first two syncs is failed in turn in separate runs. The test
 checks receipts and reopens the file to exclude every later edit.
-It runs on all four formats with indexed and compact tree readers.
+It runs on all five formats with indexed and compact tree readers.
 At a group limit of one, the writer suite also compares whole files
 against direct writes at 169, 170 and 339 edits per transaction.
 
@@ -217,7 +232,7 @@ publication at file sync during a tree split. A second request deletes
 the new rows before hitting a duplicate and rolling back. Readers must
 see the old root before publication and the complete grown tree after
 success. Forced sync failure must exclude later queued edits on reopen.
-Across all four formats the [writer suite](../check_writer.py) exercises
+Across all five formats the [writer suite](../check_writer.py) exercises
 34,001 keys, root growth and collapse, failed edits, free page reuse,
 indexed reads and fallback to the tree. It checks every key in the live
 view at each transition and compares a final reopened scan with SQLite.

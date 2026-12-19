@@ -24,10 +24,13 @@ fn example(path: &str) -> DbResult<()> {
 }
 ```
 
-Choose `Format::Default`, `Format::Wal`, `Format::Delta` or `Format::Packed`
-to match the writer. The last option selects [QP05 variable-width
-records](cli.md#variable-width-wal-records). Use `packed` in the lookup
-and writer examples and `--wal-packed` when creating the file with the CLI.
+Choose `Format::Default`, `Format::Wal`, `Format::Delta`, `Format::Packed`
+or `Format::Inline` to match the writer. [QP05](cli.md#variable-width-wal-records)
+uses variable-width records. [QI06](cli.md#inline-wal-records) also keeps
+the final records in the publication header. Pass `packed` or `inline`
+respectively in the lookup and writer examples, and `--wal-packed` or
+`--wal-inline` when creating the corresponding file with the CLI.
+
 Opening takes a shared file lock for recovery and loads the tree.
 The library releases the lock and validates the in-memory tree before
 returning. A missing file, wrong format or missing table fails the open.
@@ -89,7 +92,7 @@ write, preserving rollback and published versions. This can retain an
 older base or a wider encoding after an extreme value changes. Other
 edits expand the leaf. The writer recompresses expanded leaves before
 logging. Recovery uses the same offset update and recompresses expanded
-leaves after the complete QD04 delta frame or each QP05 page run.
+leaves after the complete QD04 delta frame or each QP05 or QI06 page run.
 Ordinary handles can read the same logs and checkpoints.
 
 An immutable `Snapshot::open_compact` also builds a leaf directory if

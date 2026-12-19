@@ -184,6 +184,60 @@ padding, leaf identity, slot and exact key. The complete checksummed
 group is the unit of publication and recovery. The same limitations
 on power-loss testing apply as for QW03.
 
+### Inline WAL records
+
+Use `--db NEW_FILE --wal-inline` for experimental QI06. Pass the same
+flag on every open, including read-only queries, checkpoints and repacks.
+QI06 files require an updated reader. There is no in-place conversion
+from QP05 or any other format. The default stays QH02.
+
+```sh
+dir=$(mktemp -d)
+./bazel-bin/qedb --db "$dir/data" --wal-inline <<'SQL'
+BEGIN;
+CREATE TABLE kv(id INTEGER PRIMARY KEY, value INTEGER NOT NULL);
+INSERT INTO kv VALUES(7,40);
+COMMIT;
+UPDATE kv SET value=value+1 WHERE id=7;
+UPDATE kv SET value=value+1 WHERE id=7;
+SQL
+echo 'SELECT value FROM kv WHERE id=7;' |
+    ./bazel-bin/qedb --db "$dir/data" --wal-inline --read-only
+```
+
+The result is `42`. The two increments each write and sync one header.
+Both fit without extending the file. The original snapshot and the two
+4 KiB header slots take the same space as QP05.
+
+QI06 uses the [QP05 record encoding](#variable-width-wal-records).
+It keeps up to **4,056 bytes** of the last frame's records in the
+alternate header. The active header stays untouched. Each publication
+includes all pending records since the last physical frame, including
+those from earlier commits that still fit. The writer can keep extending
+this tail across reopens. A frame with more than 4,056 bytes of records
+goes to the physical log. Before a page image or structural edit, the
+writer also flushes any tail to preserve replay order.
+
+The first 32 bytes identify the header slot, committed physical frame
+count, start and digest of the new physical group, and header checksum.
+The checksum covers the whole header, including the inline records and
+zero padding. Two little-endian 32-bit fields at offsets 32 and 36 hold
+the packed end offset and record count. Both are zero for an empty tail.
+Records begin at offset 40. A nonempty end offset ranges from 37 to
+4,088 in the original packed frame, equivalent to 45 to 4,096 in the
+header. A publication with only inline edits has equal physical start
+and end positions and a zero group digest.
+
+Recovery compares valid headers by physical frame count, then by
+packed end offset. A longer tail wins when the frame counts match.
+Recovery validates physical frames before applying the selected tail.
+An incomplete spill can fall back to the previous complete publication,
+including its tail. A retry repairs the rejected header and syncs before
+reusing those blocks. A checkpoint writes two headers with empty tails.
+Auto-checkpoint counts reclaimable physical blocks and checks the threshold
+even after a commit confined to a header. The same [recovery limits](verification.md#tests-and-benchmarks)
+apply as with the other WAL formats.
+
 ### Reclaiming log space
 
 Run a manual checkpoint on an existing database with the matching format.
@@ -235,7 +289,7 @@ even though the preceding SQL commits have already been published.
 The default synchronizes each write transaction. For a batch that can wait
 until completion for acknowledgement, `--db FILE --group-commit N` shares
 one publication across up to N write transactions (two syncs by default,
-one with either WAL format). Each transaction has a marker or a packed
+one with any WAL format). Each transaction has a marker or a packed
 update record. QEDB publishes the pending group before any SELECT, at batch
 end, or before reporting a subsequent SQL error. An unfinished transaction
 is still rolled back. After a crash an entire unpublished group may be lost.

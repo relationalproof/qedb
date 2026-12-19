@@ -34,6 +34,8 @@ def check(tmp, mode, flags):
         f"INSERT INTO kv VALUES({k},{v});" for k, v in zip(keys, reversed(keys))) + "COMMIT;"
     subprocess.run(write, input=seed, text=True, check=True)
     reject([LOOKUP, db, "wal" if mode != "wal" else "delta"])
+    # Full i64 span cannot fit even the largest 64-bit budget.
+    reject([*lookup, GET, str((1 << 64) - 1)])
     for sql in ("SELECT value FROM kv WHERE id=7", "SELECT id FROM kv WHERE id=?",
                 "SELECT value FROM kv WHERE id BETWEEN ? AND ?", "SELECT * FROM kv",
                 GET + ";DELETE FROM kv WHERE id=1", "UPDATE kv SET value=1 WHERE id=?"):
@@ -58,9 +60,39 @@ def check(tmp, mode, flags):
     print("PASS embedded prepared lookup, scans, bounds, invalid plans and pinned reopen", mode)
 
 
+def check_index(tmp, mode, flags):
+    for case, first in enumerate((MIN, -32, MAX-64)):
+        db = tmp / f"index-{mode}-{case}"
+        write = [ENGINE, "--db", db, *flags]
+        lookup = [LOOKUP, db, mode, GET]
+        subprocess.run(write, input=CREATE + ";", text=True, check=True)
+        empty = subprocess.run([*lookup, "0"], input="0\n", text=True, capture_output=True, check=True)
+        assert empty.stdout == "READY\nOK\n" and empty.stderr == "index payload 0\n"
+        pairs = [(first, MIN), (first+2, 0), (first+63, -1), (first+64, MAX)]
+        seed = "".join(f"INSERT INTO kv VALUES({k},{v});" for k, v in pairs)
+        subprocess.run(write, input=seed, text=True, check=True)
+        size = 65*8 + 2*8
+        reject([*lookup, str(size-1)])
+        keys = [MIN, MAX, *range(max(MIN, first-1), min(MAX, first+65)+1)]
+        source = "".join(f"{k}\n" for k in keys) + f"{MIN} {MAX}\n"
+        with closing(sqlite3.connect(":memory:")) as ref:
+            ref.executescript(CREATE + ";" + seed)
+            expected = "".join(rows(ref.execute(GET, (k,))) + "OK\n" for k in keys)
+            expected += rows(ref.execute("SELECT * FROM kv ORDER BY id")) + "OK\n"
+        with subprocess.Popen([*lookup, str(size)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                              stderr=subprocess.PIPE, text=True) as child:
+            assert child.stdout.readline() == "READY\n"
+            subprocess.run([*write, "--checkpoint"], input=f"DELETE FROM kv WHERE id={first};",
+                           text=True, check=True, timeout=10)
+            actual, err = child.communicate(source, timeout=10)
+            assert child.returncode == 0 and actual == expected and err == f"index payload {size}\n"
+    print("PASS embedded index payload, bitmap boundaries, signed limits and pinning", mode)
+
+
 if __name__ == "__main__":
     if not __debug__:
         raise RuntimeError("embedded tests require assertions")
     with tempfile.TemporaryDirectory() as tmp:
         for label, flags in [("default", []), ("wal", ["--wal"]), ("delta", ["--wal-delta"])]:
             check(Path(tmp), label, flags)
+            check_index(Path(tmp), label, flags)

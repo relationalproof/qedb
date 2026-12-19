@@ -12,10 +12,14 @@ fn run() -> DbResult<()> {
         Some("delta") => Format::Delta,
         _ => return Err("expected default, wal or delta"),
     };
-    let snapshot = Snapshot::open(&path, format)?;
+    let mut snapshot = Snapshot::open(&path, format)?;
     let sql = args
         .next()
         .unwrap_or_else(|| "SELECT value FROM kv WHERE id=?".to_string());
+    if let Some(budget) = args.next() {
+        let bytes = snapshot.build_point_index(budget.parse().map_err(|_| "bad index budget")?)?;
+        eprintln!("index payload {}", bytes);
+    }
     let point = snapshot.prepare_point(&sql)?;
     let mut out = io::BufWriter::new(io::stdout());
     writeln!(out, "READY").map_err(|_| "stdout")?;

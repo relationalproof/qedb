@@ -68,6 +68,12 @@ impl Rows {
         id
     }
 
+    pub fn bounds(&self) -> Option<(i64, i64)> {
+        let first = self.pager.read(self.leaf(i64::MIN)).entries.first()?.0;
+        let last = self.pager.read(self.leaf(i64::MAX)).entries.last()?.0;
+        Some((first, last))
+    }
+
     // The branch minima identify the only possible leaf. Dense integer
     // keys permit a direct probe, but only an exact match is authoritative.
     pub fn point(&self, key: i64) -> Option<i64> {

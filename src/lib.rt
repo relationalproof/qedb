@@ -16,6 +16,24 @@ pub type DbResult<T> = Result<T, &'static str>;
 
 pub struct Snapshot {
     rows: Rows,
+    index: Option<PointIndex>,
+}
+
+// A separate occupancy bitmap keeps all i64 values available to callers.
+struct PointIndex {
+    first: i64,
+    values: Vec<i64>,
+    present: Vec<u64>,
+}
+
+impl PointIndex {
+    fn get(&self, id: i64) -> Option<i64> {
+        let n = layout::point_slot(self.first, id, self.values.len())?;
+        if self.present[n / 64] & (1 << (n % 64)) == 0 {
+            return None;
+        }
+        Some(self.values[n])
+    }
 }
 
 impl Snapshot {
@@ -29,11 +47,53 @@ impl Snapshot {
         if rows.pager.root == 0 {
             return Err("no table");
         }
-        Ok(Self { rows })
+        Ok(Self { rows, index: None })
+    }
+
+    // Optional dense index. Charge both arrays against the caller's payload
+    // budget before allocating. An unsuccessful build leaves the tree usable.
+    pub fn build_point_index(&mut self, max_bytes: usize) -> DbResult<usize> {
+        let Some((first, last)) = self.rows.bounds() else {
+            return Ok(0);
+        };
+        let span = last as i128 - first as i128 + 1;
+        let words = (span + 63) / 64;
+        let bytes = (span + words) * 8;
+        if bytes > max_bytes as i128 || bytes > isize::MAX as i128 {
+            return Err("point index exceeds budget");
+        }
+        if self.index.is_none() {
+            let mut values = Vec::new();
+            let mut present = Vec::new();
+            values
+                .try_reserve_exact(span as usize)
+                .map_err(|_| "point index allocation")?;
+            present
+                .try_reserve_exact(words as usize)
+                .map_err(|_| "point index allocation")?;
+            values.resize(span as usize, 0);
+            present.resize(words as usize, 0u64);
+            let mut cursor = self.rows.scan(first, last);
+            while let Some((key, value)) = cursor.next() {
+                let n =
+                    layout::point_slot(first, key, values.len()).ok_or("invalid index bounds")?;
+                values[n] = value;
+                present[n / 64] |= 1 << (n % 64);
+            }
+            self.index = Some(PointIndex {
+                first,
+                values,
+                present,
+            });
+        }
+        Ok(bytes as usize)
     }
 
     pub fn get(&self, id: i64) -> Option<i64> {
-        self.rows.point(id)
+        match &self.index {
+            Some(index) => index.get(id),
+            None => self.rows.point(id),
+        }
     }
 
     pub fn scan(&self, low: i64, high: i64) -> Cursor<'_> {

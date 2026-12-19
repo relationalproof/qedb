@@ -1,5 +1,5 @@
 // Benchmark adapter only. This is the upstream embedded Turso engine.
-use std::io::{self, Read, Write};
+use std::io::{self, BufRead, Read, Write};
 use std::sync::Arc;
 use turso_core::{
     Database, IO, MemoryIO, OpenOptions, PlatformIO, SqliteDialect, Statement, Value,
@@ -7,11 +7,14 @@ use turso_core::{
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut sql = Vec::new();
-    io::stdin().read_to_end(&mut sql)?;
     let mut args = std::env::args().skip(1).peekable();
     let prepared = args.peek().is_some_and(|arg| arg == "--prepared");
-    if prepared {
+    let stream = args.peek().is_some_and(|arg| arg == "--stream");
+    if prepared || stream {
         args.next();
+    }
+    if !stream {
+        io::stdin().read_to_end(&mut sql)?;
     }
     let path = args.next().unwrap_or_else(|| ":memory:".to_string());
     let backend: Arc<dyn IO> = if path == ":memory:" {
@@ -22,7 +25,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let db = Database::open(backend, &path, OpenOptions::new(Arc::new(SqliteDialect)))?;
     let conn = db.connect()?;
     let mut out = io::BufWriter::new(io::stdout());
-    let mut execute = |statement: &mut Statement| {
+    let execute = |statement: &mut Statement, out: &mut dyn Write| {
         statement.run_with_row_callback(|row| {
             for (i, value) in row.get_values().enumerate() {
                 if i > 0 {
@@ -55,15 +58,29 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 if n != statement.parameters_count() {
                     return Err("wrong parameter count".into());
                 }
-                execute(statement)?;
+                execute(statement, &mut out)?;
                 statement.reset()?;
             }
         }
     } else {
-        for item in conn.query_runner(&sql) {
-            if let Some(mut statement) = item? {
-                execute(&mut statement)?;
+        let run = |sql: &[u8], out: &mut dyn Write| -> Result<(), Box<dyn std::error::Error>> {
+            for item in conn.query_runner(sql) {
+                if let Some(mut statement) = item? {
+                    execute(&mut statement, out)?;
+                }
             }
+            Ok(())
+        };
+        if stream {
+            // One line per benchmark batch, including its COMMIT. Never
+            // acknowledge a failed statement or wait for EOF to reply.
+            for line in io::stdin().lock().lines() {
+                run(line?.as_bytes(), &mut out)?;
+                writeln!(out, "OK")?;
+                out.flush()?;
+            }
+        } else {
+            run(&sql, &mut out)?;
         }
     }
     out.flush()?;

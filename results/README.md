@@ -1,5 +1,8 @@
 # QEDB benchmarks
 
+The [single-sync study](single-sync.md) measures the experimental native
+log against the default, SQLite and Turso at three transaction sizes.
+
 The [subtree study](subtrees.md) compares leaf-only caching with caching
 at every level. It includes small and wide ranges, full-table queries,
 updates and rollbacks with a separate SQLite and Turso comparison.

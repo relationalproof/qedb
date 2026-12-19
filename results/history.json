@@ -33,5 +33,7 @@
   ["coalesced-spread.json", "Sorted slots", "286e24c"],
   ["coalesced-active.json", "Sorted slots", "286e24c"],
   ["bitmap-spread.json", "Bitmap WAL", "ecd9a0e"],
-  ["bitmap-active.json", "Bitmap WAL", "ecd9a0e"]
+  ["bitmap-active.json", "Bitmap WAL", "ecd9a0e"],
+  ["qp05-spread.json", "Variable width", "909b37a"],
+  ["qp05-active.json", "Variable width", "909b37a"]
 ]

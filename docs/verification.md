@@ -244,6 +244,17 @@ scan at group limits of 1, 3 and 64 without any file growth.
 At a group limit of one, the writer suite also compares whole files
 against direct writes at 169, 170 and 339 edits per transaction.
 
+The [receipt tests](../embedded/src/group_check.rt) start a waiter on a
+separate thread while the first sync is paused. The test checks that
+the waiter has not finished when the next requests are queued and checks
+its result after sync succeeds or fails. Another test drops receipts for
+128 increments, interleaves empty requests and duplicate-key rollbacks,
+then waits on the retained receipts in reverse order after shutdown.
+It checks every result and reopens the file for a final value of 128
+across all five formats with immediate, pipelined and adaptive pipelined
+writers. These tests exercise selected schedules. They leave arbitrary
+thread interleavings outside the proof coverage.
+
 The [grouped reader tests](../embedded/src/group_check.rt) also hold
 publication at file sync during a tree split. A second request deletes
 the new rows before hitting a duplicate and rolling back. Readers must

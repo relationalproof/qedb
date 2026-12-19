@@ -294,9 +294,18 @@ have a separate snapshot publication path.
 `submit(Vec<Edit>)` returns a receipt once the queue accepts a request.
 Call `receipt.wait()` to learn the outcome. Dropping a receipt leaves
 the request in the queue. Dropping the last writer handle drains the
-queue and joins the worker, so a subsequent open can acquire the lock.
+queue and joins the worker threads, so a subsequent open can acquire
+the lock. Outstanding receipts remain usable after that join.
 A rejected append or failed sync disables the handle. Affected requests
 return errors and callers should reopen and inspect the recovered state.
+
+Each receipt holds one result. The worker and the caller share a mutex
+and a condition variable. If the caller arrives first, it registers as
+waiting under the lock, then sleeps and checks the result on each wake.
+If the worker arrives first, the caller reads the stored result directly.
+When shutdown discards a queued or staged request after a failure, the
+reply handle records a closed-writer error and wakes any waiter. The
+bounded submission queue still limits outstanding work.
 
 `get(id)` reads the last published snapshot, including while the next
 sync is running. Each call can see a different publication. Successful

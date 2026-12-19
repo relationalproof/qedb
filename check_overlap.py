@@ -40,6 +40,21 @@ def instrument(package):
 
 
 def embedded_test(package):
+    # In refill cases the first connection reports an applied edit,
+    # before the worker checks for arrivals. All others gate final sync.
+    path = package / "src/grouped.rt"
+    source = path.read_text()
+    before = "        let mut batch = Vec::new();"
+    after = "                applied += 1;"
+    assert source.count(before) == source.count(after) == 1
+    source = source.replace(before, before + '\n        let mut pause = std::env::var("QEDB_REFILL_GATE").ok();')
+    path.write_text(source.replace(after, after + """
+                if let Some(path) = pause.take() {
+                    let mut gate = std::os::unix::net::UnixStream::connect(path).unwrap();
+                    let mut cmd = [0u8; 1];
+                    std::io::Read::read_exact(&mut gate, &mut cmd).unwrap();
+                    assert_eq!(cmd[0], b'Y');
+                }"""))
     folder = package / "embedded"
     shutil.copytree("embedded", folder)
     build = folder / "BUILD.bazel"
@@ -55,12 +70,16 @@ def grouped_writer(exe, test, tmp, flags, fail, policy, options):
     seed = CREATE + ";INSERT INTO kv VALUES(0,0);INSERT INTO kv VALUES(1,9223372036854775807);"
     subprocess.run(cli, input=seed, text=True, check=True)
     size = db.stat().st_size
+    refill = policy.startswith("refill")
+    env = dict(os.environ, QEDB_SYNC_GATE=gate)
+    if refill:
+        env["QEDB_REFILL_GATE"] = gate
     with socket.socket(socket.AF_UNIX) as listener:
         listener.settimeout(5)
         listener.bind(gate)
         listener.listen()
         with subprocess.Popen([test, db, mode, "fail" if fail else "ok", policy, *options],
-                              env=dict(os.environ, QEDB_SYNC_GATE=gate),
+                              env=env,
                               stdin=subprocess.PIPE, stdout=subprocess.PIPE, bufsize=0) as child:
             def expect(msg):
                 assert select.select([child.stdout], [], [], 5)[0], msg
@@ -72,16 +91,17 @@ def grouped_writer(exe, test, tmp, flags, fail, policy, options):
                     expect(b"queued")
                     assert not select.select([child.stdout], [], [], .03)[0]
                     first.sendall(b"Y")
-                expect(b"published")
+                if not refill:
+                    expect(b"published")
                 with closing(listener.accept()[0]) as second:
                     child.stdin.write(b"go\n")
                     expect(b"pinned")
                     assert not select.select([child.stdout], [], [], .03)[0]
                     if mode == "delta" and policy != "split":
-                        assert db.stat().st_size == size + 2*4096
+                        assert db.stat().st_size == size + (1 if refill else 2)*4096
                     second.sendall(b"N" if fail else b"Y")
                 if not fail:
-                    expect(b"second")
+                    expect(b"published" if refill else b"second")
                     with closing(listener.accept()[0]) as last:
                         last.sendall(b"Y")
                 expect(b"done")
@@ -94,7 +114,12 @@ def grouped_writer(exe, test, tmp, flags, fail, policy, options):
     second = "0|7\n" + tail
     if policy == "split":
         second += "".join(f"{k}|{-k}\n" for k in range(2, 1000))
-    if fail:
+    if refill:
+        if fail:
+            assert result in ("0|0\n" + tail, second)
+        else:
+            assert result == "0|15\n" + tail
+    elif fail:
         assert result in ("0|1\n" + tail, second)
     else:
         assert result == second + "1000|55\n"
@@ -226,7 +251,8 @@ if __name__ == "__main__":
         with tempfile.TemporaryDirectory() as tmp:
             collect_during_sync(Path(sys.argv[1]).resolve(), test, Path(tmp))
         for flags in [(), ("--wal",), ("--wal-delta",)]:
-            for policy, options in (("eager", []), ("adaptive", []), ("split", []), ("split", ["--compact"])):
+            for policy, options in (("eager", []), ("adaptive", []), ("split", []), ("split", ["--compact"]),
+                                    ("refill", []), ("refill-adaptive", [])):
                 for fail in (False, True):
                     with tempfile.TemporaryDirectory() as tmp:
                         grouped_writer(Path(sys.argv[1]).resolve(), grouped, Path(tmp), flags, fail, policy, options)

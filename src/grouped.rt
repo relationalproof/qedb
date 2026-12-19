@@ -115,13 +115,28 @@ impl Writer {
             let service = Instant::now();
             let mut failure = None;
             let mut changed = false;
-            for (req, result) in &mut batch {
+            let mut applied = 0;
+            loop {
+                let (req, result) = &mut batch[applied];
                 *result = self.apply_batch(&req.edits, Some(&mut pages));
                 if self.failed {
                     failure = result.err();
                     break;
                 }
                 changed |= result.is_ok() && !req.edits.is_empty();
+                applied += 1;
+                if applied == batch.len() {
+                    // Edits take time. Fold arrivals already queued into
+                    // this sync without waiting or extending the deadline.
+                    // Count rejected requests toward the same hard limit.
+                    if applied == limit {
+                        break;
+                    }
+                    let Ok(req) = rx.try_recv() else {
+                        break;
+                    };
+                    batch.push((req, Ok(())));
+                }
             }
             if failure.is_none() && changed {
                 failure = self.direct().and_then(|store| store.publish()).err();

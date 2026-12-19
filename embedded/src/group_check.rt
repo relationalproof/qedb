@@ -134,6 +134,43 @@ fn routes(mut writer: Writer, change: &str) {
     }
 }
 
+// The test-only gate pauses after the first edit, before the queue
+// is checked again. Four more requests arrive with only three slots.
+fn refill(writer: Writer, fail: bool, adaptive: bool) {
+    let db = writer
+        .into_adaptive(4, if adaptive { 250 } else { 0 })
+        .unwrap();
+    let a = db.submit(vec![Edit::Increment(0, 1)]).unwrap();
+    rendezvous("first");
+    let b = db.submit(vec![Edit::Increment(0, 2)]).unwrap();
+    let bad = db
+        .submit(vec![Edit::Delete(0), Edit::Insert(1, 0)])
+        .unwrap();
+    let c = db.submit(vec![Edit::Increment(0, 4)]).unwrap();
+    let later = db.submit(vec![Edit::Increment(0, 8)]).unwrap();
+    rendezvous("queued");
+    assert_eq!(db.get(0), Ok(Some(0)));
+    println!("pinned");
+    io::stdout().flush().unwrap();
+    if fail {
+        for receipt in [a, b, bad, c, later] {
+            assert!(receipt.wait().is_err());
+        }
+        assert!(db.get(0).is_err());
+    } else {
+        a.wait().unwrap();
+        b.wait().unwrap();
+        assert_eq!(bad.wait(), Err("duplicate primary key"));
+        c.wait().unwrap();
+        assert_eq!(db.get(0), Ok(Some(7)));
+        println!("published");
+        io::stdout().flush().unwrap();
+        later.wait().unwrap();
+        assert_eq!(db.get(0), Ok(Some(15)));
+    }
+    println!("done");
+}
+
 fn main() {
     let mut args = std::env::args().skip(1);
     let path = args.next().unwrap();
@@ -154,6 +191,9 @@ fn main() {
     .unwrap();
     if action == "routes" {
         return routes(writer, &policy);
+    }
+    if policy.starts_with("refill") {
+        return refill(writer, fail, policy == "refill-adaptive");
     }
     if action == "churn" {
         return churn(writer, policy == "index");

@@ -86,13 +86,16 @@ def study(path, label, revision):
             workers, pct = case["workers"], case["read_pct"]
             results, ops = case["results"], case["operations"]
             writes = workers * data["writes_per_worker"]
-            if pct not in (50, 95) or ops * (100 - pct) != 100 * writes:
+            if pct not in (0, 50, 95) or ops * (100 - pct) != 100 * writes:
                 raise ValueError("inconsistent workload")
             settings = [workers, pct, data["limit"]]
             title = f"{workers} client{'s' if workers != 1 else ''} · {pct}% reads"
             if rows != 4096:
                 title += f" · {rows:,} rows"
             detail = f"Group limit {data['limit']}"
+            if "Adaptive pipeline" in results:
+                detail += f" · Adaptive cap {data['adaptive_us']} µs"
+                settings.append(data["adaptive_us"])
             if kind == "WAL":
                 settings.append(data["adaptive_us"])
                 detail += f" · Adaptive cap {data['adaptive_us']} µs"

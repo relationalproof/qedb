@@ -1,0 +1,86 @@
+```text
+  ██████╗ ███████╗██████╗ ██████╗
+ ██╔═══██╗██╔════╝██╔══██╗██╔══██╗
+ ██║   ██║█████╗  ██║  ██║██████╔╝
+ ██║▄▄ ██║██╔══╝  ██║  ██║██╔══██╗
+ ╚██████╔╝███████╗██████╔╝██████╔╝
+  ╚══▀▀═╝ ╚══════╝╚═════╝ ╚═════╝  ∎
+```
+
+# QEDB
+
+An experimental embedded SQL database written in [Rattle](https://github.com/anthropics/rattle), designed for formal verification.
+
+[Website](https://qedb.dev) · [Relational Proof](https://github.com/relationalproof)
+
+QEDB runs SQL batches against a single B+ tree table with signed 64-bit integer keys and values. It supports primary-key lookups, range queries, transactions with rollback, and a subset of the SQLite 3 file format for importing and exporting snapshots.
+
+## Quick start
+
+The build expects a [bootstrapped Rattle compiler](https://github.com/anthropics/rattle/blob/main/rattle/README.md#building-from-source) at `../../rattle/rattle/build/rattle` relative to this repository. With Bazel available, run the following from the repository root.
+
+```sh
+./build.sh
+./bazel-bin/qedb <<'SQL'
+CREATE TABLE kv(id INTEGER PRIMARY KEY, value INTEGER NOT NULL);
+INSERT INTO kv VALUES(1, 40);
+INSERT INTO kv VALUES(2, 2);
+BEGIN;
+DELETE FROM kv WHERE id = 2;
+ROLLBACK;
+SELECT SUM(value) FROM kv;
+SQL
+```
+
+The query returns `42` because the rollback restores the deleted row.
+
+## Storage
+
+By default, the database lives in memory. Use `--db FILE` for a native file.
+With a fresh directory, the following commands write a row, reopen the database,
+export a SQLite snapshot and query the snapshot.
+
+```sh
+dir=$(mktemp -d)
+./bazel-bin/qedb --db "$dir/example.qedb" <<'SQL'
+BEGIN;
+CREATE TABLE kv(id INTEGER PRIMARY KEY, value INTEGER NOT NULL);
+INSERT INTO kv VALUES(1, 42);
+COMMIT;
+SQL
+./bazel-bin/qedb --db "$dir/example.qedb" --export "$dir/snapshot.db" </dev/null
+echo 'SELECT * FROM kv ORDER BY id;' | ./bazel-bin/qedb --import "$dir/snapshot.db"
+```
+
+A native database takes an exclusive file lock. The pager keeps all logical
+pages in memory and saves each modified page once per transaction. A commit
+appends the pages and a marker, syncs the file, publishes the new length in
+one of two alternating checksummed headers and syncs again. Reopening replays
+the longest valid published prefix. Space usage grows with each write
+transaction. There is no log compaction or concurrent access yet.
+
+Only use `--import` with a closed, checkpointed SQLite snapshot of the schema
+above using 4 KiB pages. QEDB does not read SQLite sidecar files. Export
+requires a fresh path. Use disposable data while recovery is experimental.
+
+## What can we prove?
+
+Consider a B-tree level with 201 children. Packing 200 onto the first page would leave just one for the next. QEDB takes 199 instead, leaving two.
+
+The [page layout contracts](src/layout.rt) specify this rule and the space
+needed for the child pointers and keys on a 4 KiB page. Additional contracts
+bound the native split sizes and preserve entry order through splits, joins,
+insertions and removals on successful return. Rattle checks these properties
+at build time. The whole tree, SQL semantics and transaction recovery remain
+outside the proofs.
+
+## Tests and benchmarks
+
+Run `./test.sh` with Python 3 and SQLite support. The [compatibility goal](GOAL.md)
+requires all [declared SQL cases](compat.py) to match SQLite in memory, on disk
+and after reopening. The [storage tests](check.py) also check tree invariants,
+snapshot interchange, randomized transactions and simulated interruptions
+during page and header writes. These simulations use initialized files and
+do not establish power-loss safety.
+
+See the [benchmark results](results/README.md) for commands, versions and samples.

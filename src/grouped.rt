@@ -470,8 +470,10 @@ impl GroupedWriter {
         Ok(())
     }
 
-    fn prepare_submit(&self) -> DbResult<()> {
-        if self.publisher.is_some() && self.view.read().map_err(|_| CLOSED)?.is_none() {
+    fn prepare_submit(&self, group: bool) -> DbResult<()> {
+        // A failed worker invalidates the view before waking waiters.
+        // A producer can see that error before every slot has closed.
+        if (group || self.publisher.is_some()) && self.view.read().map_err(|_| CLOSED)?.is_none() {
             return Err(CLOSED);
         }
         if let Some(initial) = &self.foreground {
@@ -489,7 +491,7 @@ impl GroupedWriter {
         if count == 0 || count > self.queue.capacity() {
             return Err("invalid group size");
         }
-        self.prepare_submit()?;
+        self.prepare_submit(true)?;
         let group = Arc::new(Outcomes {
             results: Mutex::new(Vec::with_capacity(count)),
             done: Arc::new(Completion {
@@ -506,7 +508,7 @@ impl GroupedWriter {
     }
 
     pub fn submit(&self, edits: Vec<Edit>) -> DbResult<Receipt> {
-        self.prepare_submit()?;
+        self.prepare_submit(false)?;
         let (reply, receipt) = Reply::pair();
         self.queue.send(Request::new(edits, reply))?;
         Ok(receipt)

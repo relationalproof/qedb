@@ -73,6 +73,18 @@ def embedded_test(package):
     ]:
         assert source.count(anchor) == 1
         source = source.replace(anchor, replacement)
+    # Keep the failed worker alive with open queue slots until a
+    # woken caller tries to submit another group.
+    anchor = "                // Disconnect queued and blocked senders."
+    assert source.count(anchor) == 1
+    source = source.replace(anchor, """
+                if let Ok(path) = std::env::var("QEDB_FAILED_GATE") {
+                    let mut socket = std::os::unix::net::UnixStream::connect(path).unwrap();
+                    let mut cmd = [0u8; 1];
+                    std::io::Read::read_exact(&mut socket, &mut cmd).unwrap();
+                    assert_eq!(cmd[0], b'Y');
+                }
+""" + anchor)
     direct = "let (writer, pages) = guard.as_mut()?;"
     assert source.count(direct) == 1
     source = source.replace(direct, direct + """
@@ -328,6 +340,8 @@ def shared_gate(exe, test, tmp, policy, fail):
     cli = [exe, "--db", db, "--wal-inline", "--check"]
     subprocess.run(cli, input=CREATE+";INSERT INTO kv VALUES(0,0);", text=True, check=True)
     env = dict(os.environ, QEDB_QUEUE_GATE=gate, QEDB_SYNC_GATE=gate)
+    if fail and policy in ("immediate", "adaptive"):
+        env["QEDB_FAILED_GATE"] = gate
     with socket.socket(socket.AF_UNIX) as listener:
         listener.settimeout(10)
         listener.bind(gate)
@@ -352,6 +366,12 @@ def shared_gate(exe, test, tmp, policy, fail):
                     child.stdin.write(b"go\n")
                     assert not select.select([child.stdout], [], [], .02)[0]
                     first.sendall(b"N" if fail else b"Y")
+                if fail:
+                    expect(b"rejected")
+                    child.stdin.write(b"go\n")
+                    if "QEDB_FAILED_GATE" in env:
+                        with closing(listener.accept()[0]) as failed:
+                            failed.sendall(b"Y")
                 if not fail:
                     with closing(listener.accept()[0]) as second:
                         expect(b"first")

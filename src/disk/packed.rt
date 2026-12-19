@@ -5,6 +5,24 @@ use super::{BAD, BLOCK, Change, DbResult, Page, get, layout, put};
 
 const PAGE_BYTES: [usize; 4] = [0, 1, 2, 4];
 
+// Emit slots in page order. The pager guarantees that each leaf fits
+// 254 entries, so the bitmap fits four words. Enumerate only set bits.
+pub(super) fn group_slots(slots: &mut Vec<(usize, usize)>, pages: usize) {
+    let mut seen = vec![[0u64; 4]; pages];
+    for &(page, index) in slots.iter() {
+        seen[page][index / 64] |= 1u64 << (index % 64);
+    }
+    slots.clear();
+    for (page, words) in seen.into_iter().enumerate() {
+        for (i, mut word) in words.into_iter().enumerate() {
+            while word != 0 {
+                slots.push((page, 64 * i + word.trailing_zeros() as usize));
+                word &= word - 1;
+            }
+        }
+    }
+}
+
 fn page_code(previous: usize, page: usize) -> usize {
     if previous == page {
         0

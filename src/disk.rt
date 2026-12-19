@@ -74,7 +74,12 @@ impl Log {
             // Each leaf has at most 254 entries. A bit per slot avoids
             // sorting dense batches. Bound scratch space at 32 KiB and
             // avoid a table-sized allocation for sparse requests.
-            if format == Format::Delta && pages.len() <= 1024 && pages.len() <= slots.len() * 4 {
+            if format == Format::Packed && pages.len() <= 1024 && pages.len() <= slots.len() {
+                packed::group_slots(slots, pages.len());
+            } else if format == Format::Delta
+                && pages.len() <= 1024
+                && pages.len() <= slots.len() * 4
+            {
                 let mut seen = vec![[0u64; 4]; pages.len()];
                 slots.retain(|&(page, index)| {
                     let word = &mut seen[page][index / 64];

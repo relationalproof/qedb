@@ -265,6 +265,37 @@ def compact_transactions(tmp):
     print("PASS compact, grouped and pipelined transactions, frame limits and byte-identical replay")
 
 
+def packed_transactions(tmp):
+    from embedded_writes import QEDB, seed_native, verify
+
+    db = tmp / "packed-batches"
+    seed_native(db, 65536, "--wal-packed")
+    original = db.read_bytes()
+    trace = tmp / "packed-trace"
+    rng = random.Random(4711)
+    for batch, active, frames in [(128, 65536, 1), (1024, 65536, 2), (4096, 512, 1)]:
+        # Sparse sorting and bitmap enumeration must both preserve every
+        # increment. Page ordering lets 512 distinct keys share one frame.
+        keys = [rng.randrange(active)*(65536//active) for _ in range(4*batch)]
+        trace.write_bytes(b"".join(struct.pack("<q", 2*k) for k in keys))
+        values = [-i for i in range(65536)]
+        values[0] += 1
+        for k in keys:
+            values[k] += 1
+        expected = "".join(f"{2*i}|{v}\n" for i, v in enumerate(values))
+        for mode in ("packed", "packed-pipeline"):
+            db.write_bytes(original)
+            ns, growth = subprocess.check_output(
+                [QEDB, db, trace, str(batch), mode], text=True, timeout=15).split()
+            assert int(ns) > 0 and int(growth) == 4*frames*4096, (batch, mode, growth)
+            verify("Packed", db, expected, None)
+            if mode == "packed":
+                direct = db.read_bytes()
+            else:
+                assert db.read_bytes() == direct
+    print("PASS packed page ordering, repeated slots and byte-identical pipelined commits")
+
+
 def concurrent(tmp):
     from embedded_mixed import MIXED, inspect_seed, make_trace, save_oracle, seed
     from embedded_writes import verify
@@ -328,5 +359,6 @@ if __name__ == "__main__":
             grouped_routes(Path(tmp), mode, flags)
         compact_recovery(Path(tmp))
         compact_transactions(Path(tmp))
+        packed_transactions(Path(tmp))
         concurrent(Path(tmp))
         churn(Path(tmp))

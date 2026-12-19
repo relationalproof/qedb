@@ -28,6 +28,8 @@ def verify(name, path, expected, turso):
         with closing(sqlite3.connect(path)) as ref:
             actual = rows(ref.execute(SCAN))
     else:
+        if name == "Prior inline":
+            name = "Inline"
         flag = {"Packed": "--wal-packed", "Inline": "--wal-inline"}.get(name.split()[0], "--wal-delta")
         cmd = [turso, path] if name == "Turso" else [
             BASE / "bazel-bin/qedb", "--db", path, flag, "--check", "--read-only"]
@@ -64,6 +66,7 @@ def main():
                         help="previous direct writer executable, repeatable")
     parser.add_argument("--working-set", type=int, help="sample this many evenly spaced rows")
     parser.add_argument("--inline", action="store_true", help="compare QI06 inline headers and QP05")
+    parser.add_argument("--prior-inline", type=Path, help="compare an earlier QI06 direct writer")
     parser.add_argument("--packed", action="store_true", help="also run the variable-width QP05 writer")
     parser.add_argument("--direct-groups", action="store_true",
                         help="compare one producer supplying independent increments per round")
@@ -73,6 +76,8 @@ def main():
     parser.add_argument("--prior-compact", type=Path, help="previous engine with the compact write runner")
     parser.add_argument("--json", type=Path)
     args = parser.parse_args()
+    if args.prior_inline:
+        args.inline = True
     if min(args.rows, args.transactions, args.repeats, *args.batches) <= 0:
         parser.error("all sizes must be positive")
     if args.direct_groups and max(args.batches) > 65536:
@@ -106,6 +111,9 @@ def main():
         engines["Inline"] = ([QEDB], "inline")
         if args.pipelined:
             engines["Inline pipeline"] = ([QEDB], "inline")
+    if args.prior_inline:
+        data["prior_inline"] = args.prior_inline.name
+        engines["Prior inline"] = ([args.prior_inline.resolve()], "inline")
     if args.compact or args.prior_compact:
         engines["Compact"] = ([QEDB], "native")
     if args.prior_compact:
@@ -150,6 +158,7 @@ def main():
                     distinct.append(len(touched))
             expected = "".join(f"{2*i}|{v}\n" for i, v in enumerate(values))
             samples = data["samples"][str(batch)] = {k: [] for k in engines}
+            reference = None
             names = list(engines)
             for rep in range(args.repeats):
                 shift = rep % len(names)
@@ -163,6 +172,8 @@ def main():
                             invocation.append(GROUP_MODES[name])
                         elif name == "Indexed":
                             invocation.append("index")
+                        elif name == "Prior inline":
+                            invocation.append("inline")
                         elif source in ("packed", "inline"):
                             invocation.append(name.lower().replace(" ", "-"))
                         elif name == "Grouped":
@@ -191,6 +202,11 @@ def main():
                             if growth % 4096 or not minimum <= growth // 4096 <= maximum:
                                 raise ValueError("unexpected WAL growth for distinct updated keys")
                         verify(name, path, expected, turso)
+                        if args.prior_inline and name in ("Inline", "Prior inline"):
+                            image = path.read_bytes()
+                            if reference is not None and reference != image:
+                                raise ValueError("different direct inline publication bytes")
+                            reference = image
                         samples[name].append(sample)
                         print(batch, rep, name, round(count * 1e9 / ns), growth, flush=True)
             if args.inline:

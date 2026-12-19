@@ -171,6 +171,20 @@ def pipeline_variants():
     print("PASS named and legacy pipeline comparisons in six orders")
 
 
+def inline_dashboard():
+    with tempfile.TemporaryDirectory() as folder:
+        path = Path(folder) / "inline.json"
+        samples = {"QEDB": [dict(ns=100, growth=8192)],
+                   "Inline": [dict(ns=90, growth=0)], "Prior inline": [dict(ns=80, growth=0)]}
+        data = dict(rows=256, transactions=2, repeats=1, sqlite="test", platform="test",
+                    samples={"1": samples}, prior_inline="write-abcdef0")
+        path.write_text(json.dumps(data))
+        study, = dashboard.study(path, "inline", "local")
+        assert study["series"]["Prior QI06 abcdef0"]["bytes"] == [0, 0, 0]
+        assert study["series"]["Inline"]["rate"][1] == 2e9/90
+    print("PASS prior and current inline writers with zero file growth")
+
+
 def ready_dashboard():
     with tempfile.TemporaryDirectory() as folder:
         path = Path(folder) / "rounds.json"
@@ -235,6 +249,7 @@ def producer_dashboard():
 
 def main():
     producer_dashboard()
+    inline_dashboard()
     ready_dashboard()
     pipeline_variants()
     pipeline_waits()

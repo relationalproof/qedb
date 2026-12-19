@@ -245,7 +245,7 @@ def study(path, label, revision):
                         raise ValueError("invalid ready group count")
                     metrics["group"] = summary(groups, repeats, ops)
                 metrics["bytes"] = summary([v["growth"] for v in runs], repeats,
-                                           allow_zero=name in ("Inline", "Inline pipeline"))
+                                           allow_zero=name in ("Inline", "Inline pipeline", "Prior inline"))
             if reads and "profiles" in data:
                 profiles = data["profiles"][case][name]
                 metrics["rss"] = summary([p["rss_kib"] for p in profiles], repeats)
@@ -262,7 +262,7 @@ def study(path, label, revision):
             elif name == "Prior inline adaptive":
                 name = "Prior QI06 adaptive " + data["prior_inline"].removeprefix("mixed-")
             elif name == "Prior inline":
-                name = "Prior QI06 " + data["prior_inline"].removeprefix("mixed-")
+                name = "Prior QI06 " + data["prior_inline"].removeprefix("mixed-").removeprefix("write-")
             elif name == "Prior" and kind == "WAL":
                 name = "Prior immediate"
             elif name == "Prior":

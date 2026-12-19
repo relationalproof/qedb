@@ -196,6 +196,22 @@ writes are acknowledged after the whole group has synced and the reader
 view has been updated. Build the optional point index before conversion.
 The worker refreshes that index from the final committed state.
 
+Use `get_many` for related keys that must come from one publication.
+
+```rust
+let mut values = [None; 3];
+shared.get_many(&[7, 9, 7], &mut values)?;
+assert_eq!(values[0], values[2]);
+```
+
+The caller supplies equal-length key and output slices. The method fills
+the slots in input order, including duplicates, with `None` for missing
+keys. Errors leave the output unchanged. An empty batch still checks the
+writer's health. One shared lock covers the batch. The call copies scalar
+values into the reusable buffer without cloning pages or allocating a new
+snapshot. Large batches can delay publication, so keep unrelated reads
+in separate calls when they can observe different versions.
+
 See the [mixed workload study](../results/embedded-mixed.md) for
 throughput, write latency and the number of requests per publication.
 

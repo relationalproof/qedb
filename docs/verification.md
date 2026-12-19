@@ -128,3 +128,9 @@ Across all three formats the [writer suite](../check_writer.py) exercises
 indexed reads and fallback to the tree. It checks every key in the live
 view at each transition and compares a final reopened scan with SQLite.
 These tests cover incremental publication outside the current proofs.
+
+The same gate checks that `get_many` observes the previous publication
+during sync and leaves the buffer unchanged on failure. The writer suite
+races paired updates against reads with duplicate keys and misses. It
+checks both versions before receipt delivery and requires the new pair
+after acknowledgement. These tests run with the tree and dense index.

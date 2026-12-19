@@ -164,6 +164,20 @@ impl GroupedWriter {
         Ok(guard.as_ref().ok_or(CLOSED)?.get(key))
     }
 
+    // Read one committed version. Keep the guard internal so callers
+    // cannot wait on a receipt while holding the publication lock.
+    pub fn get_many(&self, keys: &[i64], out: &mut [Option<i64>]) -> DbResult<()> {
+        if keys.len() != out.len() {
+            return Err("point result length mismatch");
+        }
+        let guard = self.view.read().map_err(|_| CLOSED)?;
+        let snapshot = guard.as_ref().ok_or(CLOSED)?;
+        for (&key, slot) in keys.iter().zip(out) {
+            *slot = snapshot.get(key);
+        }
+        Ok(())
+    }
+
     pub fn submit(&self, edits: Vec<Edit>) -> DbResult<Receipt> {
         let (reply, rx) = mpsc::channel();
         self.queue

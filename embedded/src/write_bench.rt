@@ -1,0 +1,32 @@
+#![dialect(Rust)]
+
+use qedb_embed::{Edit, Format, Writer};
+use std::time::Instant;
+
+fn main() {
+    let mut args = std::env::args().skip(1);
+    let path = args.next().unwrap();
+    let trace = std::fs::read(args.next().unwrap()).unwrap();
+    let batch = args.next().unwrap().parse::<usize>().unwrap();
+    let mut db = Writer::open(&path, Format::Delta).unwrap();
+    if args.next().as_deref() == Some("index") {
+        assert!(db.build_point_index(1 << 30).unwrap() > 0);
+    }
+    let mut edits = Vec::new();
+    for key in trace.chunks_exact(8) {
+        edits.push(Edit::Increment(
+            i64::from_le_bytes(key.try_into().unwrap()),
+            1,
+        ));
+    }
+    assert!(batch > 0 && trace.len() == edits.len() * 8 && edits.len() % batch == 0);
+    db.write(&[Edit::Increment(0, 1)]).unwrap();
+    let size = || std::fs::metadata(&path).unwrap().len();
+    let before = size();
+    let start = Instant::now();
+    for group in edits.chunks_exact(batch) {
+        db.write(group).unwrap();
+    }
+    let elapsed = start.elapsed();
+    println!("{} {}", elapsed.as_nanos(), size() - before);
+}

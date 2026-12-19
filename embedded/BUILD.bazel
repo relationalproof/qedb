@@ -19,3 +19,10 @@ rattle_binary(
     o3 = True,
     deps = ["//:qedb_embed", "@rattle//library/std"],
 )
+
+rattle_binary(
+    name = "write_bench",
+    root = "src/write_bench.rt",
+    o3 = True,
+    deps = ["//:qedb_embed", "@rattle//library/std"],
+)

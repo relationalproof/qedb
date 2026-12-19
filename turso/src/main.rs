@@ -6,10 +6,14 @@ use turso_core::{
 };
 
 mod point_bench;
+mod write_bench;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut sql = Vec::new();
     let mut args = std::env::args().skip(1).peekable();
+    if args.peek().is_some_and(|arg| arg == "--write-bench") {
+        return write_bench::run();
+    }
     if args.peek().is_some_and(|arg| arg == "--point-bench") {
         return point_bench::run();
     }

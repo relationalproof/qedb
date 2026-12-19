@@ -10,6 +10,7 @@ python3 check_embed.py
 ./build.sh //embedded:mixed
 ./build.sh //embedded:group_check
 python3 check_writer.py
+python3 check_wal_probe.py
 python3 dashboard.py --check
 python3 check_proof.py
 python3 check.py ./bazel-bin/qedb

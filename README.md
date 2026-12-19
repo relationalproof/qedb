@@ -113,6 +113,14 @@ file in a browser to compare throughput, write latency and group sizes
 across runs. The [benchmark index](results/README.md) includes the
 commands for adding local measurements.
 
+With 64 independent clients, [single-use write receipts](results/receipts.md)
+reduced QI06 CPU time per write from 25.06 to **19.85 µs** on disk.
+Median throughput rose from 8,104 to 8,469 writes/s. SQLite handled
+7,388 and Turso 6,735 on the same trace. At 256 clients QI06 was
+within 1.2% of SQLite throughput, with higher p99 latency. The study
+compares typed edits with prepared SQL. A separate 256-client test
+on tmpfs showed a throughput regression of 17–24% across two runs.
+
 With 256 independent clients, raising the [group commit limit](results/group-sync.md)
 from 64 to 256 increased QI06 adaptive throughput from 10,680 to
 **43,288 acknowledged writes/s**. Write p99 fell from 29.33 to 11.65 ms.

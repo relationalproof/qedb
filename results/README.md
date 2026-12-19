@@ -32,11 +32,18 @@ Commit the samples, manifest and refreshed dashboard together.
 
 ## Studies
 
+The [write receipt study](receipts.md) compares two QI06 revisions,
+QD04, SQLite and Turso with 1 to 256 clients. Under **Mixed** select
+**Receipt waits** and **CPU per operation** to compare whole-process
+CPU time per timed operation on disk. The report also includes separate
+tmpfs trials that isolate the cost of coordinating writers.
+
 The [shared sync study](group-sync.md) compares immediate, adaptive,
 pipelined and adaptive pipelined commits on QD04 and QI06. Under
 **Mixed** select **Shared syncs** for 32 or 64 clients with 0% or 50%
 reads. With 256 clients, choose 8,192 operations and **Limit 64** or
-**Limit 256**. The 16,384-operation trace uses ten trials at limit 256.
+**Limit 256**. For the 16,384-operation comparison of ten grouping
+variants, choose **Longer run**.
 Switch between throughput, write p99 and writes per group.
 Each client has at most one outstanding request.
 

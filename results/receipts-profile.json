@@ -1,0 +1,73 @@
+{
+  "revision": "06e4d11",
+  "platform": "Linux-7.2.15-1-omarchy-x86_64-with-glibc2.44",
+  "format": "QI06",
+  "policy": "immediate",
+  "rows": 4096,
+  "operations": 32768,
+  "directory": "/dev/shm",
+  "event": "cycles:u",
+  "period": 200003,
+  "call_graph": "dwarf,1024",
+  "runs": [
+    {
+      "workers": 32,
+      "samples": 1525,
+      "contend": 644,
+      "callers": {
+        "qedb_embed::grouped::impl-GroupedWriter::submit": 571,
+        "std::lang::rust::sync::mpsc::impl-Receiver-T::take": 72,
+        "qedb_embed::grouped::impl-Completion::finish": 1
+      }
+    },
+    {
+      "workers": 256,
+      "samples": 4766,
+      "contend": 3395,
+      "callers": {
+        "qedb_embed::grouped::impl-GroupedWriter::submit": 3342,
+        "std::lang::rust::sync::mpsc::impl-Receiver-T::take": 51,
+        "unknown": 2
+      }
+    },
+    {
+      "workers": 32,
+      "samples": 1665,
+      "contend": 798,
+      "callers": {
+        "qedb_embed::grouped::impl-GroupedWriter::submit": 720,
+        "std::lang::rust::sync::mpsc::impl-Receiver-T::take": 78
+      }
+    },
+    {
+      "workers": 256,
+      "samples": 3814,
+      "contend": 2394,
+      "callers": {
+        "qedb_embed::grouped::impl-GroupedWriter::submit": 2369,
+        "qedb_embed::grouped::impl-Completion::finish": 2,
+        "std::lang::rust::sync::mpsc::impl-Receiver-T::take": 23
+      }
+    },
+    {
+      "workers": 32,
+      "samples": 2854,
+      "contend": 2103,
+      "callers": {
+        "qedb_embed::grouped::impl-GroupedWriter::submit": 1911,
+        "std::lang::rust::sync::mpsc::impl-Receiver-T::take": 189,
+        "qedb_embed::grouped::impl-Completion::finish": 3
+      }
+    },
+    {
+      "workers": 256,
+      "samples": 3363,
+      "contend": 1995,
+      "callers": {
+        "qedb_embed::grouped::impl-GroupedWriter::submit": 1938,
+        "std::lang::rust::sync::mpsc::impl-Receiver-T::take": 55,
+        "unknown": 2
+      }
+    }
+  ]
+}

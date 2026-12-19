@@ -1,5 +1,9 @@
 # QEDB benchmarks
 
+The [WAL overlap study](overlap.md) measures how publication timing affects
+group sizes, latency and throughput. The [snapshot study](session-reads.md)
+compares point reads at 10,000, one million and ten million rows.
+
 The [write pipeline study](pipeline.md) measures throughput, burst latency
 and native WAL growth with 1,024 outstanding increments across 8 or 64 clients.
 It includes paired runs against the first pipeline server, SQLite and Turso.

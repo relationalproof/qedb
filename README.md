@@ -55,6 +55,7 @@ The query prints `42`. Rollback restored the deleted row.
 | Reclaim log space after a batch | [`--checkpoint` or `--auto-checkpoint N`](docs/cli.md#reclaiming-log-space) |
 | Add to an existing counter in one statement | [`UPDATE kv SET value=value+1 WHERE id=7`](docs/sessions.md#atomic-counters) |
 | Pipeline independent writes on one socket | [`--serve SOCKET --group-commit N --pipeline`](docs/sessions.md#pipelined-writes) |
+| Prepare the next group while the current one syncs | [`--serve SOCKET --overlap`](docs/sessions.md#overlapping-wal-preparation) |
 | Share a database across local connections | [`--db FILE --serve SOCKET`](docs/sessions.md) |
 | Exchange compatible SQLite snapshots | [`--import FILE` or `--export NEW_FILE`](docs/cli.md#sqlite-snapshots) |
 
@@ -65,7 +66,8 @@ flag on reopen. Use a private directory for the local Unix socket.
 
 - **Reads.** The [tree](src/tree.rt) checks a direct offset for dense keys
   and falls back to binary search for gaps. Cached subtree summaries let
-  repeated SUM and COUNT queries skip fully covered pages.
+  repeated SUM and COUNT queries skip fully covered pages. Socket sessions
+  share the immutable page directory for point lookups and ordered scans.
 - **Transactions.** The [pager](src/pager.rt) shares immutable page versions
   across snapshots. Concurrent writers edit private copies. A
   [coordinator](src/server.rt) checks for key conflicts and installs accepted
@@ -94,12 +96,18 @@ rollback, forced short writes and reopening after process death.
 
 ## Performance
 
+For [point reads across ten million rows](results/session-reads.md),
+sharing the page directory raised single-connection throughput from
+1,069 to **112,022 queries/s**. SQLite handled 122,885 queries/s in
+process. QEDB used a Unix socket and Turso used a pipe.
+
 For clients that can send 16 independent increments at once,
 [write pipelining](results/pipeline.md) delivered **161,027 updates/s**
 with 64 clients sharing eight counters. The p99 for all 16 replies was
 11.99 ms. In the same test, application-batched SQLite reached 148,289
 updates/s and Turso reached 77,556. These results apply to repeated
-updates on a small working set.
+updates on a small working set. A [separate study](results/overlap.md)
+compares preparing WAL groups during sync with serial publication.
 
 In a [64-client benchmark](results/sustained.md), QEDB group commit delivered
 **9,668 acknowledged updates/s** with a p99 latency of **12.87 ms**.

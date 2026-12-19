@@ -208,6 +208,28 @@ pub fn delta_batch_offset(frame: usize, slot: usize) -> Option<usize>
     Some(frame * 4096 + offset)
 }
 
+// Packed frames store a tag, slot, optional page ID and two signed
+// integers. The returned exclusive end cannot overlap the next frame.
+#[total]
+pub fn packed_end(start: usize, width: usize) -> Option<usize>
+    ensures record {
+        (n : ℕ) → result ≡ Some n →
+        (32 ≤ start) × (4 ≤ width) × (width ≤ 22) × (n ≡ start + width) × (n ≤ 4096)
+    }
+    ensures complete {
+        32 ≤ start → 4 ≤ width → width ≤ 22 → start + width ≤ 4096 → result ≢ None
+    }
+{
+    if start < 32 || start > 4096 || width < 4 || width > 22 {
+        return None;
+    }
+    let end = start + width;
+    if end > 4096 {
+        return None;
+    }
+    Some(end)
+}
+
 // A writer may install a key only if its snapshot is current or older,
 // and the key has not been rewritten since that snapshot (including ABA).
 #[total]

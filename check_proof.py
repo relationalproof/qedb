@@ -66,6 +66,8 @@ def main():
         print("PASS Rattle rejects omitting the final rank mask")
         reject(layout, package, "frame * 4096 + offset", "frame * 4095 + offset", "clause-position")
         print("PASS Rattle rejects overlapping buffered WAL frames")
+        reject(layout, package, "if end > 4096 {", "if end > 4097 {", "clause-record")
+        print("PASS Rattle rejects a packed record crossing the frame boundary")
 
 
 if __name__ == "__main__":

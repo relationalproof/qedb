@@ -54,7 +54,8 @@ The query prints `42`. Rollback restored the deleted row.
 | Reuse SQL templates with integer parameters | [`--prepared`](docs/cli.md#prepared-statements) |
 | Persist pages with the default two-sync protocol | [`--db FILE`](docs/cli.md#storage) |
 | Share a writer across Rattle threads | [`Writer::into_grouped`](docs/embedded.md#sharing-a-writer-across-threads) |
-| Pack up to 169 value updates per transaction | [`--db FILE --wal-delta`](docs/cli.md#packed-wal-updates) |
+| Prepare embedded writes during WAL sync | [`Writer::into_pipelined`](docs/embedded.md#preparing-a-group-during-sync) |
+| Pack up to 4,096 value updates per transaction | [`--db FILE --wal-delta`](docs/cli.md#packed-wal-updates) |
 | Rebuild partially filled pages offline | [`--repack`](docs/cli.md#reclaiming-log-space) |
 | Reclaim log space after a batch | [`--checkpoint` or `--auto-checkpoint N`](docs/cli.md#reclaiming-log-space) |
 | Add to an existing counter in one statement | [`UPDATE kv SET value=value+1 WHERE id=7`](docs/sessions.md#atomic-counters) |

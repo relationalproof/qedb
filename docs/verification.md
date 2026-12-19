@@ -84,8 +84,11 @@ increment. The ninth allows a point offset equal to the array length.
 The tenth attempts to fit 170 changes into one frame. The `delta_frames`
 contract checks that the reservation is the minimum number of 169-record
 frames needed for an incoming batch plus previously buffered updates.
-The [storage tests](../check.py) exercise damage to each half of a
-two-frame group and short writes. Atomic recovery of arbitrary files
+The bound covers up to 4,096 incoming changes and 168 buffered
+records, requiring at most 26 frames. The [storage tests](../check.py)
+exercise both limits, fallback to page images, damage and truncation in
+each frame of a three-frame transaction, and short writes at all four
+frames of a two-transaction group. Atomic recovery of arbitrary files
 remains outside this arithmetic proof.
 
 The eleventh mutant doubles the fraction of service time available for
@@ -176,7 +179,7 @@ of the first two syncs is failed in turn in separate runs. The test
 checks receipts and reopens the file to exclude every later edit.
 It runs on all three formats with indexed and compact tree readers.
 At a group limit of one, the writer suite also compares whole files
-against direct writes at 169 and 170 edits per transaction.
+against direct writes at 169, 170 and 339 edits per transaction.
 
 The [grouped reader tests](../embedded/src/group_check.rt) also hold
 publication at file sync during a tree split. A second request deletes

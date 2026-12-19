@@ -99,16 +99,21 @@ Pass the same option on every reopen, including manual checkpoints. QD04,
 QW03 and QH02 reject each other's headers. QD04 follows the same single-sync
 publication and recovery policy as QW03.
 
-A transaction with 1 to 169 physical value updates and no other physical
-edits uses a 24-byte record per update containing leaf number, slot, key
-and final value. Repeated updates to one key can repeat its final value.
-Replay checks the leaf, slot and exact key before applying each record.
-One 4 KiB frame holds up to 169 records. One transaction can straddle two
-frames if an earlier transaction partly filled the first. The publication
-digest covers both frames and recovery accepts or rejects the whole group.
-Group limits still count transactions. Larger batches and structural
-edits flush buffered records before logging full pages and a commit marker.
-Checkpoints always contain complete pages.
+A transaction with up to 4,096 physical value updates and no structural
+edits can use a 24-byte record per update containing leaf number, slot,
+key and final value. Repeated updates to one key can repeat its final
+value. Replay checks the leaf, slot and exact key before applying it.
+
+One 4 KiB frame holds up to 169 records. The writer reserves enough
+frames for the entire transaction, including any earlier buffered
+updates. The publication digest covers every frame. Recovery accepts
+or rejects the whole group. Group limits still count transactions.
+
+The writer uses full images when a transaction changes the tree
+structure, exceeds the tracking limit or would need more delta frames
+on its own than dirty pages plus a commit marker. It flushes any
+earlier buffered records before appending those images. Checkpoints
+always contain complete pages.
 In [pipelined sessions](sessions.md#pipelined-writes), consecutive updates
 to one key can use a single record for the final value of that run.
 The Rattle `delta_offset` contract checks every record boundary.

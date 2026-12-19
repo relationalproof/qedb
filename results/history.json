@@ -36,5 +36,6 @@
   ["bitmap-active.json", "Bitmap WAL", "ecd9a0e"],
   ["qp05-spread.json", "Variable width", "909b37a"],
   ["qp05-active.json", "Variable width", "909b37a"],
-  ["qp05-repeat.json", "128 repeat", "909b37a"]
+  ["qp05-repeat.json", "128 repeat", "909b37a"],
+  ["qi06-writes.json", "Inline WAL", "a2943f6"]
 ]

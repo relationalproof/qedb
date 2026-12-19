@@ -151,7 +151,8 @@ def study(path, label, revision):
                     if v["p50_ns"] > v["p99_ns"] or not v["groups"] <= writes <= v["groups"] * limit:
                         raise ValueError("invalid group or latency counters")
             elif not reads:
-                metrics["bytes"] = summary([v["growth"] for v in runs], repeats)
+                metrics["bytes"] = summary([v["growth"] for v in runs], repeats,
+                                           allow_zero=name in ("Inline", "Inline pipeline"))
             if reads and "profiles" in data:
                 profiles = data["profiles"][case][name]
                 metrics["rss"] = summary([p["rss_kib"] for p in profiles], repeats)

@@ -7,21 +7,22 @@ use std::sync::Arc;
 // An i128 can hold the sum of up to usize::MAX signed 64-bit values.
 type Summary = (i128, i128, i128);
 
-// A page is either editable or a pair of immutable columns. Keep the
-// packed form behind Arc so saving an undo image does not copy either
-// column when the first edit materializes the page.
+// A packed page shares its columns with published and undo copies.
+// In-range value changes detach on write. Structural edits expand rows.
 #[derive(Clone)]
 enum Entries {
     Plain(Vec<(i64, i64)>),
     Compact(Arc<Columns>),
 }
 
+#[derive(Clone)]
 struct Columns {
     len: usize,
     keys: Column,
     values: Column,
 }
 
+#[derive(Clone)]
 enum Column {
     Constant(i64),
     Stride(i64, u32),
@@ -233,6 +234,31 @@ impl Page {
             unreachable!()
         };
         rows
+    }
+
+    // A value-only change can keep the current base and width. Detach
+    // only after the fit check so a widening edit need not clone first.
+    pub fn set_value(&mut self, index: usize, value: i64) {
+        if let Entries::Compact(cols) = &mut self.entries {
+            let encoding = match &cols.values {
+                Column::Byte(base, _) => Some((*base, u8::MAX as u32)),
+                Column::Short(base, _) => Some((*base, u16::MAX as u32)),
+                Column::Word(base, _) => Some((*base, u32::MAX)),
+                _ => None,
+            };
+            if let Some((base, limit)) = encoding {
+                if let Some(d) = crate::layout::column_offset(base, value).filter(|&d| d <= limit) {
+                    match &mut Arc::make_mut(cols).values {
+                        Column::Byte(_, data) => data[index] = d as u8,
+                        Column::Short(_, data) => data[index] = d as u16,
+                        Column::Word(_, data) => data[index] = d,
+                        _ => unreachable!(),
+                    }
+                    return;
+                }
+            }
+        }
+        self.edit_entries()[index].1 = value;
     }
 
     pub fn point(&self, key: i64) -> Option<i64> {
@@ -487,7 +513,7 @@ impl Pager {
                 self.update_slots.clear();
             }
         }
-        self.edit_page(id).edit_entries()[index].1 = value;
+        self.edit_page(id).set_value(index, value);
     }
 
     pub fn edit(&mut self, id: usize) -> &mut Page {

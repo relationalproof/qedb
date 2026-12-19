@@ -133,6 +133,53 @@ def churn(tmp):
     print("PASS incremental publication through splits, rollback, root collapse, page reuse and reopen")
 
 
+def encoded_updates(tmp, mode, flags):
+    # Exercise both ends of each offset width on an irregular full leaf.
+    # Compare successful writes, rollback and replay with a plain writer.
+    keys = [i*5 + i%3 for i in range(254)]
+    for bits, base in ((8, MIN), (16, MAX-65535), (32, -(1 << 31))):
+        high = base + (1 << bits) - 1
+        initial = [(key, base + i) for i, key in enumerate(keys)]
+        initial[-1] = keys[-1], high
+        widened = base - 1 if base > MIN else high + 1
+        with closing(sqlite3.connect(":memory:")) as ref:
+            ref.execute(CREATE)
+            ref.executemany(SQL["insert"], initial)
+            commands = [";".join(f"insert {k} {v}" for k, v in initial)]
+            expected = ["READY\nOK\n"]
+
+            def scan():
+                commands.append("scan")
+                expected.append(rows(ref.execute(SCAN)) + "OK\n")
+
+            def write(edits):
+                ref.executemany(SQL["update"], edits)
+                commands.append(";".join(f"update {k} {v}" for k, v in edits))
+                expected.append("OK\n")
+                scan()
+
+            write([(keys[0], high), (keys[1], base), (keys[1], high), (keys[2], base)])
+            for v in (base, widened):
+                commands.append(f"update {keys[1]} {base};update {keys[3]} {v};insert 0 0")
+                expected.append("ERR duplicate primary key\n")
+                scan()
+            write([(keys[3], high)])
+            write([(keys[4], widened), (keys[5], base)])
+            final = rows(ref.execute(SCAN))
+        images = []
+        for compact in (False, True):
+            path = tmp / f"value-{mode}-{bits}-{compact}"
+            writer = [WRITER, path, mode] + (["--compact"] if compact else [])
+            result = subprocess.check_output(writer, input="\n".join(commands)+"\n", text=True)
+            assert result == "".join(expected)
+            assert subprocess.check_output(writer, input="scan\n", text=True) == "READY\n" + final + "OK\n"
+            cli = [ENGINE, "--db", path, *flags, "--check", "--read-only"]
+            assert subprocess.check_output(cli, input=SCAN+";", text=True) == final
+            images.append(path.read_bytes())
+        assert images[0] == images[1]
+    print("PASS encoded value bounds, rollback, widening and byte-identical replay", mode)
+
+
 def compact_recovery(tmp):
     # A full 169-change frame, many visits to the same leaf and slot,
     # a widened column and a damaged next publication.
@@ -222,6 +269,7 @@ if __name__ == "__main__":
             check(compact, mode, flags, compact=True)
             assert plain.read_bytes() == compact.read_bytes()
             print("PASS byte-identical writer output with compact leaves", mode)
+            encoded_updates(Path(tmp), mode, flags)
         compact_recovery(Path(tmp))
         concurrent(Path(tmp))
         churn(Path(tmp))

@@ -489,11 +489,11 @@ impl Store {
                     {
                         return Err(BAD);
                     }
-                    leaf.edit_entries()[index].1 = integer(&data, at + 16);
+                    leaf.set_value(index, integer(&data, at + 16));
                 }
                 if compact {
-                    // Re-encode only after applying the entire frame. A page
-                    // may occur repeatedly, and compression is idempotent.
+                    // Re-encode expanded leaves only after the last update.
+                    // Pages that retained their encoding need no work.
                     for i in 0..count {
                         let at = layout::delta_offset(i).ok_or(BAD)?;
                         pages[get(&data, at)].compress_leaf();

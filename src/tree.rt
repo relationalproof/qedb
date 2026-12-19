@@ -306,7 +306,7 @@ impl Rows {
                     if !replace {
                         return Err("duplicate primary key");
                     }
-                    self.pager.edit(id).edit_entries()[i].1 = value;
+                    self.pager.edit(id).set_value(i, value);
                     return Ok(false);
                 }
                 Err(i) => insert(self.pager.edit(id).edit_entries(), i, (key, value)),

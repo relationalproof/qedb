@@ -255,7 +255,8 @@ impl Rows {
 
     pub fn insert(&mut self, key: i64, value: i64, replace: bool) -> DbResult<()> {
         let root = self.pager.root;
-        if let Some(right) = self.put(root, key, value, replace)? {
+        if self.put(root, key, value, replace)? {
+            let right = self.split_page(root);
             let mut branch = Page::empty(false);
             branch.entries.push(self.descriptor(root));
             branch.entries.push(self.descriptor(right));
@@ -264,8 +265,9 @@ impl Rows {
         Ok(())
     }
 
-    // Return the new right sibling when the current page splits.
-    fn put(&mut self, id: usize, key: i64, value: i64, replace: bool) -> DbResult<Option<usize>> {
+    // Report overflow to the parent. It can use space in the adjacent
+    // leaf before allocating a new page.
+    fn put(&mut self, id: usize, key: i64, value: i64, replace: bool) -> DbResult<bool> {
         let page = self.pager.read(id);
         if page.leaf {
             match page.entries.binary_search_by_key(&key, |pair| pair.0) {
@@ -274,27 +276,54 @@ impl Rows {
                         return Err("duplicate primary key");
                     }
                     self.pager.edit(id).entries[i].1 = value;
-                    return Ok(None);
+                    return Ok(false);
                 }
                 Err(i) => insert(&mut self.pager.edit(id).entries, i, (key, value)),
             }
         } else {
             let i = route(page, key);
             let (minimum, child) = page.entries[i];
-            let right = self.put(child as usize, key, value, replace)?;
+            let overflow = self.put(child as usize, key, value, replace)?;
             self.pager.invalidate_parent(id);
             if key < minimum {
                 self.pager.edit(id).entries[i].0 = key;
             }
-            if let Some(sibling) = right {
+            if overflow {
+                let child = child as usize;
+                if self.pack_append(id, i, child, key) {
+                    return Ok(false);
+                }
+                let sibling = self.split_page(child);
                 let link = self.descriptor(sibling);
                 insert(&mut self.pager.edit(id).entries, i + 1, link);
             }
         }
-        let size = self.pager.read(id).entries.len();
-        if fits(size) {
-            return Ok(None);
+        Ok(!fits(self.pager.read(id).entries.len()))
+    }
+
+    // A growing right edge normally strands a half-empty page on each
+    // split. If its predecessor is still half full, move the low half
+    // there and keep the high half at the original id. Both leaf links
+    // stay valid. Only the current child's separator changes.
+    fn pack_append(&mut self, parent: usize, index: usize, id: usize, key: i64) -> bool {
+        let leaf = self.pager.read(id);
+        if index == 0 || !leaf.leaf || leaf.next != 0 || leaf.entries.last().unwrap().0 != key {
+            return false;
         }
+        let prev = self.pager.read(parent).entries[index - 1].1 as usize;
+        if self.pager.read(prev).entries.len() != MINIMUM {
+            return false;
+        }
+        let entries = &mut self.pager.edit(id).entries;
+        let upper = split(entries);
+        let mut lower = std::mem::replace(entries, upper);
+        join(&mut self.pager.edit(prev).entries, &mut lower);
+        let link = self.descriptor(id);
+        self.pager.edit(parent).entries[index] = link;
+        true
+    }
+
+    fn split_page(&mut self, id: usize) -> usize {
         let left = self.pager.edit(id);
         let leaf = left.leaf;
         let mut right = Page::empty(leaf);
@@ -304,7 +333,7 @@ impl Rows {
         if leaf {
             self.pager.edit(id).next = sibling;
         }
-        Ok(Some(sibling))
+        sibling
     }
 
     pub fn remove(&mut self, key: i64) {

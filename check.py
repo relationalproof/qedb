@@ -148,7 +148,7 @@ def test_files(folder):
 
 
 def test_subtrees(folder):
-    # Ordered inserts force several 127-child branches at depth one.
+    # Ordered inserts grow a second level of branches.
     # Start with sparse keys, so a high endpoint can fall between leaves.
     n = 66000
     db = folder / "deep.qedb"
@@ -193,10 +193,10 @@ def test_subtrees(folder):
 
 
 def test_branch_overflow(folder):
-    # The second internal child starts at 127 * 127. Its local running sum
+    # The second internal child starts after 127 packed leaves. Its local running sum
     # crosses an i64 limit, but a preceding offset makes the whole scan safe.
-    n = 66000
-    first = 127 * 127
+    first = 127 * 254
+    n = 3 * first + 500
     args = ("--db", folder / "overflow.qedb")
     run("BEGIN;" + CREATE + "".join(f"INSERT INTO kv VALUES({k},0);" for k in range(n)) +
         "COMMIT;", *args)
@@ -223,6 +223,40 @@ def test_branch_overflow(folder):
         assert run(total, *args) == display(ref.execute(total))
     ref.close()
     print("PASS cached internal prefixes at both signed overflow boundaries")
+
+
+def test_packed_append(folder, *flags):
+    db = folder / "append.qedb"
+    args = ("--db", db, "--check", *flags)
+    setup = "BEGIN;" + CREATE + "".join(f"INSERT INTO kv VALUES({2*i},{-i});" for i in range(381))
+    ref = sqlite3.connect(":memory:", isolation_level=None)
+    ref.executescript(setup + "COMMIT;")
+    run(setup + "COMMIT;", *args)
+    before = db.read_bytes()
+    # Start from two leaves of 127 and 254 entries. The next append
+    # moves keys 254..506 to the left and changes the right separator.
+    reads = ["SELECT sum(value) FROM kv;", "SELECT count(*) FROM kv;", SCAN]
+    insert = "INSERT INTO kv VALUES(762,-381);"
+    for end in ("ROLLBACK;", "COMMIT;"):
+        commands = reads + ["BEGIN;", insert] + reads + [end] + reads
+        expected = "".join(display(ref.execute(sql)) for sql in commands)
+        assert run("".join(commands), *args) == expected
+        if end == "ROLLBACK;":
+            assert db.read_bytes() == before
+    run("", *args, "--checkpoint")
+    # Two headers, two leaves, one parent, one commit. Check physical
+    # occupancy as a separate invariant from SQLite query equivalence.
+    raw = db.read_bytes()
+    assert len(raw) == 6 * 4096
+    leaves = [int.from_bytes(raw[i+16:i+20], "little") for i in range(8192, len(raw), 4096)
+              if int.from_bytes(raw[i+4:i+8], "little") == 1]
+    assert sorted(leaves) == [128, 254]
+    commands = ["UPDATE kv SET value=19 WHERE id=506;", "DELETE FROM kv WHERE id=508;",
+                "INSERT INTO kv VALUES(255,7);", "INSERT INTO kv VALUES(509,9);"] + reads
+    assert run("".join(commands), *args) == "".join(display(ref.execute(sql)) for sql in commands)
+    assert run(SCAN, *args) == display(ref.execute(SCAN))
+    ref.close()
+    print("PASS packed append, rollback, checkpoint, separator changes and interior insert", *flags)
 
 
 def test_pager(folder):
@@ -876,6 +910,7 @@ if __name__ == "__main__":
         test_branch_overflow(folder)
         for directory, flags in [(folder, ()), (folder / "wal", ("--wal",))]:
             directory.mkdir(exist_ok=True)
+            test_packed_append(directory, *flags)
             test_checksums(directory, *flags)
             test_read_only(directory, *flags)
             test_auto_checkpoint(directory, *flags)
@@ -886,6 +921,7 @@ if __name__ == "__main__":
             test_group_commit(directory, *flags)
         delta = folder / "delta"
         delta.mkdir()
+        test_packed_append(delta, "--wal-delta")
         test_read_only(delta, "--wal-delta")
         test_auto_checkpoint(delta, "--wal-delta")
         test_delta_stream(delta)

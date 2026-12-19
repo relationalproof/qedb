@@ -287,7 +287,8 @@ if __name__ == "__main__":
         for flags in [(), ("--wal",), ("--wal-delta",), ("--wal-packed",), ("--wal-inline",)]:
             for policy, options in (("eager", []), ("adaptive", []), ("split", []), ("split", ["--compact"]),
                                     ("refill", []), ("refill-adaptive", []),
-                                    ("pipeline", []), ("pipeline-tree", ["--compact"])):
+                                    ("pipeline", []), ("pipeline-tree", ["--compact"]),
+                                    ("pipeline-adaptive", [])):
                 failures = (0, 1, 2) if policy.startswith("pipeline") else (0, 2)
                 for fail in failures:
                     with tempfile.TemporaryDirectory() as tmp:

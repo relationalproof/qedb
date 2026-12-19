@@ -50,7 +50,16 @@ impl Writer {
 
     // One group may be prepared while the preceding group syncs.
     pub fn into_pipelined(self, limit: usize) -> DbResult<GroupedWriter> {
-        self.start_grouped(limit, 0, true)
+        self.into_adaptive_pipeline(limit, 0)
+    }
+
+    // Use spare slots for late arrivals after the preceding sync.
+    pub fn into_adaptive_pipeline(
+        self,
+        limit: usize,
+        max_wait_us: usize,
+    ) -> DbResult<GroupedWriter> {
+        self.start_grouped(limit, max_wait_us, true)
     }
 
     fn start_grouped(
@@ -86,7 +95,7 @@ impl Writer {
         let published = view.clone();
         let (queue, rx) = mpsc::sync_channel(limit);
         let (worker, publisher) = if pipelined {
-            let (worker, publisher) = pipeline::start(self, rx, published, limit)?;
+            let (worker, publisher) = pipeline::start(self, rx, published, limit, max_wait_us)?;
             (worker, Some(publisher))
         } else {
             let worker = thread::Builder::new()

@@ -6,6 +6,29 @@ use crate::{
     pager::{FrozenPages, Publication},
 };
 
+use std::time::{Duration, Instant};
+
+// Only a successful, nonempty publication can grant a wait budget.
+// The timestamp precedes receipt delivery, so waking clients, queue
+// draining and applying late edits all consume the same window.
+struct Window {
+    end: Instant,
+    service_us: usize,
+    cap: usize,
+    burst: bool,
+}
+
+impl Window {
+    fn receive(&self, requests: &Receiver<Request>, count: usize) -> Option<Request> {
+        let us = crate::layout::collection_budget(self.service_us, self.cap, count, self.burst);
+        let left = Duration::from_micros(us as u64).checked_sub(self.end.elapsed())?;
+        if left.is_zero() {
+            return None;
+        }
+        requests.recv_timeout(left).ok()
+    }
+}
+
 struct Group {
     records: Vec<Record>,
     pages: FrozenPages,
@@ -17,6 +40,7 @@ pub(super) fn start(
     requests: Receiver<Request>,
     view: Published,
     limit: usize,
+    cap: usize,
 ) -> DbResult<(thread::JoinHandle<()>, thread::JoinHandle<()>)> {
     let store = writer.log.as_mut().ok_or(CLOSED)?.stage()?;
     // A readiness token allows one handoff. Disconnecting on sync
@@ -24,7 +48,7 @@ pub(super) fn start(
     let (ready, permit) = mpsc::sync_channel(1);
     let (send, groups) = mpsc::sync_channel(0);
     let publisher = thread::Builder::new()
-        .spawn(move || publish(store, view, ready, groups))
+        .spawn(move || publish(store, view, ready, groups, cap))
         .map_err(|_| "cannot start WAL publisher")?;
     let worker =
         thread::Builder::new().spawn(move || prepare(writer, requests, limit, permit, send));
@@ -41,7 +65,7 @@ fn prepare(
     mut writer: Writer,
     requests: Receiver<Request>,
     limit: usize,
-    permit: Receiver<()>,
+    permit: Receiver<Option<Window>>,
     send: SyncSender<Group>,
 ) {
     while let Ok(first) = requests.recv() {
@@ -49,25 +73,23 @@ fn prepare(
         let mut pages = Publication::default();
         let mut replies = Vec::new();
         let mut next = Some(first);
-        // Execute ready work during the previous sync. If the queue
-        // empties, wait for publication, then use the remaining slots
-        // for arrivals that would otherwise need another sync.
+        // Drain available work while the publisher syncs. After handoff
+        // permission, drain again and optionally wait for stragglers.
         for pass in 0..2 {
-            if pass == 1 {
-                if permit.recv().is_err() {
-                    return;
-                }
-                if replies.len() < limit {
-                    next = requests.try_recv().ok();
-                }
-            }
-            while let Some(req) = next.take() {
+            let window = if pass == 0 {
+                None
+            } else {
+                let Ok(grant) = permit.recv() else { return };
+                grant
+            };
+            while replies.len() < limit {
+                let request = next
+                    .take()
+                    .or_else(|| requests.try_recv().ok())
+                    .or_else(|| window.as_ref()?.receive(&requests, replies.len()));
+                let Some(req) = request else { break };
                 let result = writer.apply_batch(&req.edits, Some(&mut pages));
                 replies.push((req, result));
-                if replies.len() == limit {
-                    break;
-                }
-                next = requests.try_recv().ok();
             }
         }
         let records = writer.log.as_mut().unwrap().take_batch().unwrap();
@@ -85,8 +107,15 @@ fn prepare(
     }
 }
 
-fn publish(mut store: Store, view: Published, ready: SyncSender<()>, groups: Receiver<Group>) {
-    while ready.send(()).is_ok() {
+fn publish(
+    mut store: Store,
+    view: Published,
+    ready: SyncSender<Option<Window>>,
+    groups: Receiver<Group>,
+    cap: usize,
+) {
+    let mut window = None;
+    while ready.send(window.take()).is_ok() {
         let Ok(group) = groups.recv() else { return };
         let Group {
             records,
@@ -94,6 +123,7 @@ fn publish(mut store: Store, view: Published, ready: SyncSender<()>, groups: Rec
             replies,
         } = group;
         if !records.is_empty() {
+            let started = (cap != 0).then(Instant::now);
             if let Err(error) = store.publish_batch(records) {
                 *view.write().unwrap() = None;
                 for (req, _) in replies {
@@ -110,6 +140,19 @@ fn publish(mut store: Store, view: Published, ready: SyncSender<()>, groups: Rec
                 if result.is_ok() {
                     snapshot.refresh(&req.edits);
                 }
+            }
+            drop(guard);
+            if let Some(start) = started {
+                let end = Instant::now();
+                window = Some(Window {
+                    end,
+                    service_us: end
+                        .duration_since(start)
+                        .as_micros()
+                        .min(usize::MAX as u128) as usize,
+                    cap,
+                    burst: replies.len() > 1,
+                });
             }
         }
         for (req, result) in replies {

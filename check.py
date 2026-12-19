@@ -155,6 +155,39 @@ def test_pager(folder):
     print("PASS 66,000-row tree, transactions, page reuse, reopen, lock and damaged files")
 
 
+def test_publication(folder):
+    # Simulate termination after a prefix of the next append or of the
+    # alternate header write. Only the old or complete new snapshot is legal.
+    db = folder / "publish.qedb"
+    args = ("--db", db)
+    run("BEGIN;" + CREATE + "INSERT INTO kv VALUES(0,1);COMMIT;", *args)
+    old = db.read_bytes()
+    run("BEGIN;UPDATE kv SET value=2 WHERE id=0;" +
+        "".join(f"INSERT INTO kv VALUES({i},{i});" for i in range(1, 600)) + "COMMIT;", *args)
+    new = db.read_bytes()
+    expected = run(SCAN, *args)
+    assert expected == "0|2\n" + display((i, i) for i in range(1, 600))
+    assert old[8192:] == new[8192:len(old)]
+    for size in range(len(old), len(new), 4096):
+        for offset in [0, 1, 31, 1024, 4095]:
+            db.write_bytes(old + new[len(old):size+offset])
+            assert run(SCAN, *args) == "0|1\n"
+    for size in range(33):
+        db.write_bytes(new[:size] + old[size:8192] + new[8192:])
+        assert run(SCAN, *args) in ("0|1\n", expected)
+    # Repeat with the other header slot active.
+    db.write_bytes(new)
+    run("UPDATE kv SET value=4 WHERE id=0;", *args)
+    third = db.read_bytes()
+    for size in range(4096, 4096 + 33):
+        db.write_bytes(third[:size] + new[size:8192] + third[8192:])
+        assert run(SCAN, *args) in (expected, expected.replace("0|2\n", "0|4\n", 1))
+    db.write_bytes(old[:8192] + new[8192:])
+    run("UPDATE kv SET value=3 WHERE id=0;", *args)
+    assert run(SCAN, *args) == "0|3\n"
+    print("PASS interrupted page and commit header writes, subsequent commit")
+
+
 def test_churn(folder):
     db = folder / "churn.qedb"
     rng = random.Random(8842)
@@ -186,3 +219,4 @@ if __name__ == "__main__":
         test_files(folder)
         test_pager(folder)
         test_churn(folder)
+        test_publication(folder)

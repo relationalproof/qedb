@@ -8,6 +8,7 @@ import shutil
 import statistics
 import struct
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
@@ -16,6 +17,16 @@ from embedded_writes import BASE, BUILD
 from session_reads import seed
 
 MIXED = BASE / "bazel-bin/embedded/mixed"
+
+
+# Use a fresh parent for each measurement. RUSAGE_CHILDREN otherwise
+# includes the largest prior child, including the compiler and seed load.
+MEASURE = """
+import resource, subprocess, sys
+raw = subprocess.check_output(sys.argv[1:], timeout=300, text=True)
+rss = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss
+print(raw.strip(), rss // 1024 if sys.platform == 'darwin' else rss)
+"""
 
 
 def make_trace(path, workers, rows, writes, ratio):
@@ -83,6 +94,9 @@ def main():
     with tempfile.TemporaryDirectory(dir=BUILD) as tmp:
         folder = Path(tmp)
         seed(folder, args.rows)
+        data["seed_bytes"] = {name: (folder / name).stat().st_size
+                              for name in ("native", "sqlite", "turso")}
+        print("seed bytes", data["seed_bytes"], flush=True)
         trace = folder / "trace"
         oracle = folder / "expected"
         for n in args.workers:
@@ -105,15 +119,15 @@ def main():
                                 invocation.append("index")
                             if name == "Adaptive":
                                 invocation.extend(["adaptive", str(args.adaptive_us)])
-                            raw = subprocess.check_output(invocation, timeout=90, text=True)
-                            ns, writes, p50, p99, groups = map(int, raw.split())
-                            if (ns <= 0 or writes != n * args.writes or not 0 < p50 <= p99
+                            raw = subprocess.check_output([sys.executable, "-c", MEASURE, *invocation], text=True)
+                            ns, writes, p50, p99, groups, rss = map(int, raw.split())
+                            if (rss <= 0 or ns <= 0 or writes != n * args.writes or not 0 < p50 <= p99
                                     or not 0 < groups <= writes <= groups * min(limit, n)):
                                 raise ValueError(f"bad counters for {name}: {raw}")
                             verifier = [MIXED] if source == "native" else cmd
                             subprocess.run([*verifier, path, oracle, "verify", str(args.rows)],
-                                           check=True, timeout=90)
-                            samples[name].append(dict(ns=ns, groups=groups, p50_ns=p50, p99_ns=p99))
+                                           check=True, timeout=300)
+                            samples[name].append(dict(ns=ns, groups=groups, p50_ns=p50, p99_ns=p99, rss_kib=rss))
                             print(n, reads, rep, name, round(ops*1e9/ns), groups, flush=True)
                 data["samples"].append(dict(workers=n, read_pct=reads, operations=ops, results=samples))
                 print("median ops/s", n, reads, {

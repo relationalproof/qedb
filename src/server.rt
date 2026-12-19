@@ -5,7 +5,7 @@ use crate::{
     disk::{Record, Store},
     layout,
     pager::Pager,
-    sql::{self, Statement},
+    sql::{self, Projection, Statement},
 };
 use std::collections::BTreeMap;
 use std::fs;
@@ -31,7 +31,7 @@ struct View {
     prepared: usize,
     overlapped: usize,
     version: usize,
-    pages: Pager,
+    rows: Arc<Rows>,
     readers: Arc<()>,
 }
 
@@ -63,8 +63,13 @@ impl Stamp {
     }
 }
 
+enum SessionRows {
+    Shared(Arc<Rows>),
+    Private(Database),
+}
+
 struct Transaction {
-    db: Database,
+    rows: SessionRows,
     stamp: Stamp,
     writes: Vec<Sql>,
 }
@@ -73,13 +78,7 @@ impl Transaction {
     fn begin(shared: &Shared) -> DbResult<Self> {
         let view = shared.lock().map_err(|_| CLOSED)?;
         Ok(Transaction {
-            db: Database {
-                rows: Rows {
-                    pager: view.pages.clone(),
-                },
-                store: None,
-                read_only: false,
-            },
+            rows: SessionRows::Shared(view.rows.clone()),
             stamp: Stamp {
                 reads: if view.serializable {
                     Some(Vec::new())
@@ -91,6 +90,33 @@ impl Transaction {
             },
             writes: Vec::new(),
         })
+    }
+
+    fn execute(&mut self, stmt: Sql, check: bool, output: &mut Vec<u8>) -> DbResult<()> {
+        if let SessionRows::Shared(rows) = &self.rows {
+            if let Statement::Select(projection, low, high) = stmt {
+                if low == high || !matches!(projection, Projection::Count | Projection::Sum) {
+                    Database::read_rows(rows, projection, low, high, output)?;
+                    if check {
+                        rows.validate()?;
+                    }
+                    return Ok(());
+                }
+            }
+            // A write or a cached aggregate needs a private directory.
+            // Clone outside the publication lock, keeping the pinned root.
+            self.rows = SessionRows::Private(Database {
+                rows: Rows {
+                    pager: rows.pager.clone(),
+                },
+                store: None,
+                read_only: false,
+            });
+        }
+        let SessionRows::Private(db) = &mut self.rows else {
+            unreachable!()
+        };
+        db.execute(stmt, check, output)
     }
 }
 
@@ -208,18 +234,16 @@ fn dispatch(
         }
         Statement::Select(_, low, high) => {
             if let Some(tx) = transaction {
-                tx.db.execute(statement, check, output)?;
+                tx.execute(statement, check, output)?;
                 tx.stamp.observe(low, high);
                 Ok(())
             } else {
-                Transaction::begin(shared)?
-                    .db
-                    .execute(statement, check, output)
+                Transaction::begin(shared)?.execute(statement, check, output)
             }
         }
         _ => {
             if let Some(tx) = transaction {
-                tx.db.execute(statement, check, output)?;
+                tx.execute(statement, check, output)?;
                 tx.writes.push(statement);
                 Ok(())
             } else {
@@ -326,7 +350,7 @@ fn publish_loop(mut store: Store, shared: Shared, batches: Receiver<Publication>
         store.publish_batch(batch.records)?;
         if let Some((pages, version)) = batch.snapshot {
             let mut view = shared.lock().map_err(|_| CLOSED)?;
-            view.pages = pages;
+            view.rows = Arc::new(Rows { pager: pages });
             view.version = version;
             view.groups += 1;
         }
@@ -466,8 +490,11 @@ impl Coordinator {
 
     fn publish(&mut self) -> DbResult<()> {
         self.db.publish()?;
+        let rows = Arc::new(Rows {
+            pager: self.db.rows.pager.clone(),
+        });
         let mut view = self.shared.lock().map_err(|_| CLOSED)?;
-        view.pages = self.db.rows.pager.clone();
+        view.rows = rows;
         view.version = self.version;
         view.groups += 1;
         view.prepared += 1;
@@ -620,7 +647,9 @@ pub fn run(
         prepared: 0,
         overlapped: 0,
         version: 0,
-        pages: db.rows.pager.clone(),
+        rows: Arc::new(Rows {
+            pager: db.rows.pager.clone(),
+        }),
         readers: Arc::new(()),
     }));
     let mut coordinator = Coordinator {

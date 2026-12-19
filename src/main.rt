@@ -70,6 +70,42 @@ impl Database {
         Ok(())
     }
 
+    // Point projections and ordered scans need no mutable summary cache.
+    fn read_rows<W: Write>(
+        rows: &Rows,
+        projection: Projection,
+        low: i64,
+        high: i64,
+        out: &mut W,
+    ) -> DbResult<()> {
+        if rows.pager.root == 0 {
+            return Err("no table");
+        }
+        if low == high {
+            let hit = rows.point(low);
+            return match (projection, hit) {
+                (Projection::Count, _) => writeln!(out, "{}", hit.is_some() as usize),
+                (Projection::Sum, None) => writeln!(out),
+                (_, None) => return Ok(()),
+                (Projection::Both, Some(value)) => writeln!(out, "{}|{}", low, value),
+                (Projection::Id, Some(_)) => writeln!(out, "{}", low),
+                (_, Some(value)) => writeln!(out, "{}", value),
+            }
+            .map_err(|_| "stdout");
+        }
+        let mut cursor = rows.scan(low, high);
+        while let Some((id, value)) = cursor.next() {
+            match projection {
+                Projection::Both => writeln!(out, "{}|{}", id, value),
+                Projection::Id => writeln!(out, "{}", id),
+                Projection::Value => writeln!(out, "{}", value),
+                _ => return Err("unexpected projection"),
+            }
+            .map_err(|_| "stdout")?;
+        }
+        Ok(())
+    }
+
     fn apply<W: Write>(&mut self, statement: Statement<i64>, out: &mut W) -> DbResult<()> {
         let rows = &mut self.rows;
         match statement {
@@ -89,23 +125,11 @@ impl Database {
                 layout::increment(current, delta).ok_or("integer overflow")
             })?,
             Statement::Delete(id) => rows.remove(id),
-            Statement::Select(projection, low, high) if low == high => {
-                let hit = rows.point(low);
-                return match (projection, hit) {
-                    (Projection::Count, _) => writeln!(out, "{}", hit.is_some() as usize),
-                    (Projection::Sum, None) => writeln!(out),
-                    (_, None) => return Ok(()),
-                    (Projection::Both, Some(value)) => writeln!(out, "{}|{}", low, value),
-                    (Projection::Id, Some(_)) => writeln!(out, "{}", low),
-                    (_, Some(value)) => writeln!(out, "{}", value),
-                }
-                .map_err(|_| "stdout");
-            }
-            Statement::Select(Projection::Count, low, high) => {
+            Statement::Select(Projection::Count, low, high) if low != high => {
                 let (count, _) = rows.aggregate(low, high, false)?;
                 writeln!(out, "{}", count).map_err(|_| "stdout")?;
             }
-            Statement::Select(Projection::Sum, low, high) => {
+            Statement::Select(Projection::Sum, low, high) if low != high => {
                 let (count, sum) = rows.aggregate(low, high, true)?;
                 if count == 0 {
                     writeln!(out).map_err(|_| "stdout")?;
@@ -114,16 +138,7 @@ impl Database {
                 }
             }
             Statement::Select(projection, low, high) => {
-                let mut cursor = rows.scan(low, high);
-                while let Some((id, value)) = cursor.next() {
-                    match projection {
-                        Projection::Both => writeln!(out, "{}|{}", id, value),
-                        Projection::Id => writeln!(out, "{}", id),
-                        Projection::Value => writeln!(out, "{}", value),
-                        _ => return Err("unexpected projection"),
-                    }
-                    .map_err(|_| "stdout")?;
-                }
+                return Self::read_rows(rows, projection, low, high, out);
             }
         }
         if !rows.pager.active {

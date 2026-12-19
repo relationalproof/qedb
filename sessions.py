@@ -100,6 +100,27 @@ def reject(c, sql, message):
     raise AssertionError(f"unexpected success: {sql}")
 
 
+def lazy_snapshot(exe, db):
+    with server(exe, db, "--wal-delta", "--overlap", "--serializable", "--check") as ((a, b), _, _):
+        reject(a, SCAN, "no table")
+        a.execute(CREATE)
+        a.execute("INSERT INTO kv VALUES(1,4)")
+        for materialize in ("SELECT SUM(value) FROM kv", "INSERT INTO kv VALUES(2,5)"):
+            a.execute("BEGIN")
+            assert a.execute("SELECT COUNT(*) FROM kv WHERE id=1") == "1\n"
+            assert a.execute("SELECT SUM(value) FROM kv WHERE id=2") == "\n"
+            b.execute("UPDATE kv SET value=8 WHERE id=1")
+            assert a.execute(SCAN) == "1|4\n"
+            assert a.execute(materialize) == ("4\n" if materialize.startswith("SELECT") else "")
+            assert a.execute("SELECT value FROM kv WHERE id=1") == "4\n"
+            a.execute("UPDATE kv SET value=value+1 WHERE id=1")
+            assert a.execute("SELECT value FROM kv WHERE id=1") == "5\n"
+            reject(a, "COMMIT", "write conflict")
+            assert a.execute(SCAN) == "1|8\n"
+            b.execute("UPDATE kv SET value=4 WHERE id=1")
+    print("PASS shared point reads and scans stay pinned through cache creation and writes")
+
+
 def isolation(exe, db, *flags):
     ref = sqlite3.connect(":memory:", isolation_level=None)
     with server(exe, db, *flags, "--check", clients=3) as ((a, b, r), proc, path):
@@ -602,6 +623,7 @@ if __name__ == "__main__":
         assert p.returncode == 1 and "--overlap requires" in p.stderr
         for test in (grouped, mixed_pipeline, interleaved):
             test(exe, Path(tmp) / f"overlap-{test.__name__}", "--overlap")
+        lazy_snapshot(exe, Path(tmp) / "lazy")
         adaptive(exe, Path(tmp) / "adaptive")
         counters(exe, Path(tmp) / "counters")
         mixed_pipeline(exe, Path(tmp) / "mixed")

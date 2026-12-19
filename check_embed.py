@@ -147,19 +147,28 @@ def check_key_search(tmp, mode, flags):
     for i, (first, step, count) in enumerate(((MIN, 3, 127), (MAX - 508, 2, 254),
                                              (MAX - (2**32-1), (2**32-1)//51, 52),
                                              (MIN, (2**32-1)//255, 254),
-                                             (-40000, 257, 200))):
+                                             (-40000, 257, 200),
+                                             (MAX - 2032, 8, 254), (MIN, 1, 254))):
         for irregular in (False, True):
             keys = [first + j * step for j in range(count)]
-            if irregular:
+            if step == 1:
+                # Fill 31 complete masks, then skip whole groups. Test the
+                # final ranked offset and the first one over the size limit.
+                keys[-1] = first + 8*count - int(irregular)
+            elif irregular:
                 keys[count//2] += 1
             db = tmp / f"search-{mode}-{i}-{irregular}"
             seed = "BEGIN;" + CREATE + ";" + "".join(
                 f"INSERT INTO kv VALUES({k},{-j});" for j,k in enumerate(keys)) + "COMMIT;"
             subprocess.run([ENGINE, "--db", db, *flags], input=seed, text=True, check=True)
             probes = sorted({k+d for k in keys for d in (-1, 0, 1) if MIN <= k+d <= MAX} | {MIN, MAX})
+            if step in (1, 8):
+                probes = [MIN, *range(keys[0], min(keys[-1] + 1, MAX) + 1), MAX]
             points = "".join(f"{k}\n" for k in probes)
             # Query each lower bound, including insertion points in gaps.
             ranges = [(k, min(k + step, MAX)) for k in probes]
+            if step == 1:
+                ranges.extend((k, keys[-1]) for k in range(keys[-2] + 1, keys[-1]))
             source = points + "".join(f"{a} {b}\n" for a,b in ranges)
             with closing(sqlite3.connect(":memory:")) as ref:
                 ref.executescript(seed)

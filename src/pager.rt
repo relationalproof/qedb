@@ -25,6 +25,8 @@ struct Columns {
 enum Column {
     Constant(i64),
     Stride(i64, u32),
+    // Sorted offsets for scans followed by one rank/mask pair per eight keys.
+    Ranked(i64, Arc<[u16]>),
     Byte(i64, Vec<u8>),
     Short(i64, Vec<u16>),
     Word(i64, Vec<u32>),
@@ -45,6 +47,28 @@ impl Column {
                     .all(|(i, row)| row.0 == first + i as i64 * step as i64)
             {
                 return Self::Stride(first, step);
+            }
+            // Bound the rank table to one word per row. Input from disk
+            // still awaits tree validation, so check the order first.
+            if rows.len() <= u8::MAX as usize
+                && (span as usize) < 8 * rows.len()
+                && rows.windows(2).all(|w| w[0].0 < w[1].0)
+            {
+                let n = rows.len();
+                let mut words = vec![0u16; n + span as usize / 8 + 1];
+                let mut next = n;
+                for (i, &(key, _)) in rows.iter().enumerate() {
+                    let delta = (key - first) as usize;
+                    words[i] = delta as u16;
+                    let group = n + delta / 8;
+                    // Empty groups have the insertion rank of the next key.
+                    while next <= group {
+                        words[next] = (i as u16) << 8;
+                        next += 1;
+                    }
+                    words[group] |= 1 << (delta % 8);
+                }
+                return Self::Ranked(first, words.into());
             }
         }
         Self::encode(rows, |row| row.0)
@@ -69,6 +93,17 @@ impl Column {
                 } else {
                     Err(i as usize + 1)
                 }
+            }
+            Self::Ranked(first, words) => {
+                let Some(delta) = crate::layout::key_distance(*first, key) else {
+                    return Err(0);
+                };
+                let Some(&word) = words[len..].get((delta / 8) as usize) else {
+                    return Err(len);
+                };
+                let bit = 1u16 << (delta % 8);
+                let i = (word >> 8) as usize + (word & (bit - 1)).count_ones() as usize;
+                if word & bit == 0 { Err(i) } else { Ok(i) }
             }
             Self::Byte(base, data) => data.binary_search_by_key(&key, |&d| *base + d as i64),
             Self::Short(base, data) => data.binary_search_by_key(&key, |&d| *base + d as i64),
@@ -112,6 +147,7 @@ impl Column {
             Self::Constant(v) => *v,
             Self::Stride(first, step) => *first + i as i64 * *step as i64,
             Self::Byte(base, data) => *base + data[i] as i64,
+            Self::Ranked(base, data) => *base + data[i] as i64,
             Self::Short(base, data) => *base + data[i] as i64,
             Self::Word(base, data) => *base + data[i] as i64,
             Self::Wide(data) => data[i],

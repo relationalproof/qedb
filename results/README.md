@@ -1,4 +1,43 @@
-# SQL batch measurements
+# QEDB benchmarks
+
+[Turso's concurrent write benchmarks](turso.md) compare SQLite and Turso
+using the upstream programs. The separate comparison below runs the same
+SQL transactions through all three batch interfaces.
+
+## Single writer, 100 rows per commit
+
+On QEDB `e934655`, system SQLite 3.54.1 and turso_core 0.8.4, each process
+creates a fresh database and writes 10,000 distinct integer keys in 100
+transactions. SQLite and Turso confirm WAL and synchronous FULL before the
+first write. QEDB uses its native two-sync publication protocol. The Turso
+version here is the embedded release pinned in `turso/Cargo.lock`. The
+upstream concurrency tests build a different version and enable MVCC.
+
+| Engine | Median elapsed ms | Effective transactions/s |
+|---|---:|---:|
+| QEDB | 1,048.43 | 95.38 |
+| SQLite | 571.65 | 174.93 |
+| Turso | 581.70 | 171.91 |
+
+[Seven samples per engine](txn100.json). Run from the repository root with
+
+```sh
+./test.sh
+python3 bench.py --disk --txn100 --rows 10000 --repeats 7 --json build/txn100.json
+```
+
+The runner compares every row with SQLite before timing and verifies the
+reopened contents. One warmup is excluded. Effective throughput divides
+100 by median elapsed seconds including startup, schema creation, SQL
+parsing, a final count and sum, and process exit. Sequential literal
+inserts use integer values and one connection. The upstream benchmark
+uses prepared statements, text values and a steady-state time window.
+Compare rates only within each experiment.
+
+## Earlier SQL batch measurements
+
+These older measurements predate the two-sync commit protocol introduced
+in `e934655`. The disk times describe the original storage implementation.
 
 The baseline uses QEDB commit `d93f3ad` and the runner in `0091625`,
 Rattle O3, system SQLite 3.54.1 via sqlite3_exec and embedded
@@ -30,7 +69,7 @@ keys. Updates and deletes modify N and remove N/2 keys in one transaction.
 Rollbacks undo 200 single-row deletes in separate transactions. The runner
 rotates engine order and excludes one warmup per engine.
 
-## Disk, 100,000 rows
+### Disk, 100,000 rows
 
 [Samples](disk-100000.json) · median ms
 
@@ -42,7 +81,7 @@ rotates engine order and excludes one warmup per engine.
 | insert + updates + deletes | 74.50 | 315.42 | 1171.34 |
 | insert + 200 rollbacks | 38.66 | 147.44 | 395.32 |
 
-## Disk, 20,000 rows
+### Disk, 20,000 rows
 
 [Samples](disk-20000.json) · median ms
 
@@ -54,7 +93,7 @@ rotates engine order and excludes one warmup per engine.
 | insert + updates + deletes | 28.56 | 109.12 | 267.44 |
 | insert + 200 rollbacks | 17.27 | 64.45 | 108.73 |
 
-## Memory, 100,000 rows
+### Memory, 100,000 rows
 
 [Samples](memory-100000.json) · median ms
 
@@ -66,7 +105,7 @@ rotates engine order and excludes one warmup per engine.
 | insert + updates + deletes | 47.15 | 219.58 | 1110.77 |
 | insert + 200 rollbacks | 21.11 | 90.20 | 333.98 |
 
-## Memory, 20,000 rows
+### Memory, 20,000 rows
 
 [Samples](memory-20000.json) · median ms
 

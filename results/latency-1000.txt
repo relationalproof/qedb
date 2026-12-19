@@ -1,0 +1,19 @@
+sqlite-c32-r1.log
+[sqlite/immediate] 4912 transactions in 32.5s, 151/s achieved
+[sqlite/immediate] p50 15462.88ms  p99 26137.09ms  p99.9 29138.27ms  max 31402.46ms
+[sqlite/immediate] cpu: user 0.4s  sys 1.1s  5% of one core over 33.5s, 0.1% of 32 hardware threads
+[sqlite/immediate] WARNING: only reached 151/s of the 1000/s offered. The latencies are real, but this database is past saturation.
+sqlite-c8-r1.log
+[sqlite/immediate] 4912 transactions in 33.5s, 147/s achieved
+[sqlite/immediate] p50 16303.59ms  p99 27725.31ms  p99.9 27953.76ms  max 32493.81ms
+[sqlite/immediate] cpu: user 0.5s  sys 1.4s  6% of one core over 34.5s, 0.2% of 32 hardware threads
+[sqlite/immediate] WARNING: only reached 147/s of the 1000/s offered. The latencies are real, but this database is past saturation.
+turso-c32-r1.log
+[turso/concurrent] 4912 transactions in 5.0s, 980/s achieved
+[turso/concurrent] p50 8.42ms  p99 83.72ms  p99.9 109.18ms  max 114.84ms
+[turso/concurrent] cpu: user 3.4s  sys 0.3s  61% of one core over 6.0s, 1.9% of 32 hardware threads
+turso-c8-r1.log
+[turso/concurrent] 4912 transactions in 8.7s, 566/s achieved
+[turso/concurrent] p50 2404.76ms  p99 3659.22ms  p99.9 3679.79ms  max 3683.64ms
+[turso/concurrent] cpu: user 4.1s  sys 1.7s  59% of one core over 9.7s, 1.9% of 32 hardware threads
+[turso/concurrent] WARNING: only reached 566/s of the 1000/s offered. The latencies are real, but this database is past saturation.

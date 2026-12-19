@@ -44,6 +44,22 @@ def workloads(n, seed, range_queries=None):
     yield "rollback", undo
 
 
+def points(n, seed, count):
+    rng = random.Random(seed)
+    ids = list(range(n))
+    rng.shuffle(ids)
+    targets = [rng.randrange(n) for _ in range(count)]
+    for stride in (1, 17):
+        def key(i):
+            return (i - n // 2) * stride
+        load = [(CREATE,), ("BEGIN",)] + [(INSERT, key(i), -i) for i in ids] + [("COMMIT",)]
+        label = "dense" if stride == 1 else "sparse"
+        yield label + " hit", load + [(GET, key(i)) for i in targets]
+        delta = n if stride == 1 else 1
+        yield label + " miss", load + [(GET, key(i) + delta) for i in targets]
+        yield label + " mixed", load + [(GET, key(i) + (j % 2) * delta) for j, i in enumerate(targets)]
+
+
 def render(trace):
     # Render only the generated integer operands. The third representation
     # is the direct SQLite API oracle, never derived from either script.
@@ -85,13 +101,18 @@ def main():
     parser.add_argument("--rows", type=int, default=20000)
     parser.add_argument("--repeats", type=int, default=7)
     parser.add_argument("--seed", type=int, default=4711)
-    parser.add_argument("--range-queries", type=int,
-                        help="sweep SUM widths 1 to 4096, with this many queries per width")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--point-queries", type=int,
+                      help="measure dense and sparse point reads against a prepared baseline")
+    mode.add_argument("--range-queries", type=int,
+                      help="sweep SUM widths 1 to 4096, with this many queries per width")
     parser.add_argument("--baseline", type=Path)
     parser.add_argument("--json", type=Path)
     args = parser.parse_args()
     if args.rows < 100 or args.repeats < 1:
         parser.error("need at least 100 rows and one repeat")
+    if args.point_queries is not None and args.point_queries < 1:
+        parser.error("need at least one point query")
     if args.range_queries is not None and (args.rows < 4096 or args.range_queries < 1):
         parser.error("range sweep needs at least 4096 rows and one query")
     with tempfile.TemporaryDirectory() as tmp:
@@ -103,14 +124,21 @@ def main():
         commands = {"QEDB": [db, "--prepared"], "QEDB literal": [db],
                     "SQLite": [sqlite], "Turso": [turso, "--prepared"]}
         if args.baseline:
-            commands["prior literal"] = [args.baseline.resolve()]
+            if args.point_queries:
+                commands["prior prepared"] = [args.baseline.resolve(), "--prepared"]
+            else:
+                commands["prior literal"] = [args.baseline.resolve()]
         data = dict(system=platform.platform(), sqlite=sqlite3.sqlite_version, turso_core=version,
                     rows=args.rows, seed=args.seed, repeats=args.repeats, milliseconds={})
         if args.range_queries:
             data["range_queries"] = args.range_queries
+        batches = workloads(args.rows, args.seed, args.range_queries)
+        if args.point_queries:
+            data["point_queries"] = args.point_queries
+            batches = points(args.rows, args.seed, args.point_queries)
         print("Median ms including load and final scan")
         print(f"{'batch':14}" + "".join(f"{name:>16}" for name in commands))
-        for name, trace in workloads(args.rows, args.seed, args.range_queries):
+        for name, trace in batches:
             times = compare(commands, trace, args.repeats)
             data["milliseconds"][name] = times
             print(f"{name:14}" + "".join(f"{statistics.median(t):16.2f}" for t in times.values()),

@@ -101,7 +101,7 @@ def main():
     parser.add_argument("--limit", type=int, default=64)
     parser.add_argument("--prior", type=Path, help="also run an older embedded mixed executable")
     parser.add_argument("--prior-inline", type=Path,
-                        help="compare a QI06 runner with a publication counter in immediate mode")
+                        help="compare prior QI06 in immediate mode and, with --pipelined, pipeline mode")
     parser.add_argument("--prior-adaptive", action="store_true",
                         help="also apply the adaptive wait cap to --prior and --prior-inline")
     parser.add_argument("--prior-compact", action="append", type=Path, default=[],
@@ -173,6 +173,8 @@ def main():
                 engines["Prior inline adaptive"] = ([args.prior_inline.resolve()], "inline")
         if args.pipelined:
             engines["Inline pipeline"] = ([MIXED], "inline")
+            if args.prior_inline:
+                engines["Prior inline pipeline"] = ([args.prior_inline.resolve()], "inline")
             if args.adaptive_us:
                 engines["Inline adaptive pipeline"] = ([MIXED], "inline")
     if args.serial:
@@ -208,7 +210,7 @@ def main():
                             shutil.copyfile(folder / source, path)
                             flags = ["inline"] if source == "inline" else []
                             invocation = [*cmd, path, trace, *flags, str(n), str(limit)]
-                            if name in ("Pipelined", "Inline pipeline"):
+                            if name in ("Pipelined", "Inline pipeline", "Prior inline pipeline"):
                                 invocation.append("pipeline")
                             if name == "Indexed":
                                 invocation.append("index")

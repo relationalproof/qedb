@@ -125,6 +125,7 @@ def study(path, label, revision):
         if ops < 1 or "QEDB" not in results:
             raise ValueError("missing QEDB control")
         series = {}
+        has_cpu = mixed and any("cpu_us" in run for runs in results.values() for run in runs)
         for name, runs in results.items():
             ns = runs if reads else [v["ns"] for v in runs]
             metrics = {"rate": summary(ns, repeats, ops * 1e9)}
@@ -132,6 +133,9 @@ def study(path, label, revision):
                 for key in ("p50", "p99"):
                     metrics[key] = summary([v[key + "_ns"] for v in runs], repeats)
                 metrics["group"] = summary([v["groups"] for v in runs], repeats, writes)
+                if has_cpu:
+                    cpu = summary([v.get("cpu_us") for v in runs], repeats)
+                    metrics["cpu"] = [us / ops for us in cpu]
                 if kind == "WAL":
                     metrics["joined"] = summary([v["joined"] for v in runs], repeats, allow_zero=True)
                     for phase in ("queue", "sync", "wait", "refresh"):
@@ -165,6 +169,8 @@ def study(path, label, revision):
                 metrics["open"] = summary([r["open_ns"] for r in opens], repeats)
             if name == "Adaptive":
                 name = f"Adaptive {data['adaptive_us']} µs"
+            elif name == "Prior inline":
+                name = "Prior QI06 " + data["prior_inline"].removeprefix("mixed-")
             elif name == "Prior" and kind == "WAL":
                 name = "Prior immediate"
             elif name == "Prior":

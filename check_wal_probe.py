@@ -8,6 +8,7 @@ from subprocess import CompletedProcess
 from unittest.mock import patch
 
 import dashboard
+import handoff_probe
 import inline_probe
 import pipeline_order
 import pipeline_probe
@@ -135,6 +136,52 @@ def pipeline_phases():
             continue
         raise AssertionError("invalid pipeline phases accepted")
     print("PASS pipeline sync and reply intervals, timestamps and totals")
+
+
+def full_pipeline_handoffs():
+    stdout = "160 4 30 70 2"
+    first = "4 30 [0, 4, 8, 10, 45, 47, 50]\n"
+    # The second offer overlaps the first sync, but the publisher
+    # can receive it only after finishing the first group's replies.
+    second = "4 40 [12, 18, 25, 52, 100, 104, 110]\n"
+
+    def read(lines):
+        return handoff_probe.observations(stdout, lines, 4, 2, 4, 1)
+
+    assert read(first + second) == dict(ns=160, groups=2, round_p99_ns=70, full=2, early=1,
+                                        drain_ns=10, handoff_ns=2, write_ns=13, sync_ns=70,
+                                        install_ns=6, reply_ns=9)
+    assert read(first + second.replace("25", "50"))["early"] == 0
+    for bad in (first, second + first, first.replace("30", "36") + second,
+                first + second.replace("52", "49"), first + second.replace("25", "17"),
+                first + second.replace("18", "18.0"), first + second.replace("4 40", "3 40"),
+                first + second.replace("12", "1"), first + second.replace("104", "161")):
+        try:
+            read(bad)
+        except ValueError:
+            continue
+        raise AssertionError("invalid handoff trace accepted")
+
+    with tempfile.TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()), \
+            patch.object(handoff_probe, "BUILD", Path(tmp)), patch.object(handoff_probe, "seed_native"), \
+            patch.object(handoff_probe, "make_trace"), patch.object(handoff_probe, "save_oracle"), \
+            patch.object(handoff_probe.subprocess, "run"), patch.object(handoff_probe, "trial") as trial:
+        folder = Path(tmp)
+        old, new = folder / "old", folder / "new"
+        old.touch()
+        new.touch()
+        trial.return_value = {"ns": 12}
+        output = folder / "out.json"
+        handoff_probe.main(["--runner", str(new), "--prior", str(old), "--limits", "48", "160",
+                            "--repeats", "4", "--json", str(output)])
+        calls = [(c.args[4], c.args[0]) for c in trial.call_args_list]
+        assert len(calls) == 16
+        for i in (0, 2):
+            assert len(set(calls[i::4])) == 4
+        for (l1, a), (l2, b) in zip(calls[::2], calls[1::2]):
+            assert l1 == l2 and {a, b} == {old, new}
+        assert set(json.loads(output.read_text())["samples"]) == {"48", "160"}
+    print("PASS full group handoff, publisher gaps, invalid phase ordering and paired limits")
 
 
 def pipeline_variants():
@@ -314,6 +361,7 @@ def main():
     pipeline_variants()
     pipeline_waits()
     pipeline_phases()
+    full_pipeline_handoffs()
     check_bursts()
     compare_barriers()
     check_frame_trace()

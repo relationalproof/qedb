@@ -93,7 +93,7 @@ fail verification. The proofs cover
 specific properties. They do not establish correctness of the entire engine.
 
 The [compatibility goal](GOAL.md) requires every declared case to match
-SQLite. The latest run passed **67/67** against SQLite 3.54.1. Twelve probes
+SQLite. The latest run passed **71/71** against SQLite 3.54.1. Twelve probes
 for unsupported SQL are tracked separately. This is a local differential
 suite. The [session tests](sessions.py) also cover concurrent conflicts,
 rollback, forced short writes and reopening after process death.

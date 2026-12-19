@@ -10,8 +10,11 @@ CREATE = "CREATE TABLE kv(id INTEGER PRIMARY KEY, value INTEGER NOT NULL)"
 SCAN = "SELECT * FROM kv ORDER BY id"
 SEED = (CREATE, "INSERT INTO kv VALUES(-1,5)", "INSERT INTO kv VALUES(2,-7)")
 TOTAL = "SELECT sum(value) FROM kv"
-# Sequential inserts make keys 127..253 a complete interior leaf.
+# Sequential inserts fill two leaves. Inserting the maximum first keeps
+# the original three-leaf shape, with an interior leaf covering 127..253.
 LEAVES = (CREATE, "BEGIN", *(f"INSERT INTO kv VALUES({i},0)" for i in range(508)), "COMMIT")
+INTERIOR = (CREATE, "BEGIN", "INSERT INTO kv VALUES(507,0)",
+            *(f"INSERT INTO kv VALUES({i},0)" for i in range(507)), "COMMIT")
 MAX = (1 << 63) - 1
 MIN = -(1 << 63)
 
@@ -68,6 +71,10 @@ CASES = {
                                   set_value(128, 1), TOTAL, TOTAL),
         "sum-cached-offset": (*LEAVES, set_value(0, 1), set_value(127, MIN),
                               set_value(128, -1), TOTAL, TOTAL),
+        "interior-prefix-offset": (*INTERIOR, set_value(0, -1), set_value(127, MAX),
+                                   set_value(128, 1), TOTAL, TOTAL),
+        "interior-negative-offset": (*INTERIOR, set_value(0, 1), set_value(127, MIN),
+                                     set_value(128, -1), TOTAL, TOTAL),
         "sum-all": (*SEED, "SELECT sum(value) FROM kv"),
         "sum-range": (*SEED, "SELECT sum(value) FROM kv WHERE id BETWEEN -2 AND 1"),
     },
@@ -113,6 +120,12 @@ CASES = {
         "cached-merge-rollback": (*LEAVES, TOTAL, "BEGIN", set_value(42, -100), TOTAL,
                                   "DELETE FROM kv WHERE id=1", TOTAL, "ROLLBACK", TOTAL,
                                   "SELECT count(*) FROM kv"),
+        "interior-merge-rollback": (*INTERIOR, TOTAL, "BEGIN", set_value(42, -100), TOTAL,
+                                    "DELETE FROM kv WHERE id=1", TOTAL, "ROLLBACK", TOTAL, SCAN),
+        "packed-separator": (CREATE, "BEGIN", *((INSERT, k, -k) for k in range(381)),
+                             "COMMIT", TOTAL, "BEGIN", (INSERT, 381, 18), (GET, 253),
+                             (GET, 254), TOTAL, "ROLLBACK", (GET, 381), TOTAL,
+                             (INSERT, 381, 19), (UPDATE, 72, 253), (GET, 253), (GET, 254), SCAN),
         "aggregate-commit": (*LEAVES, TOTAL, "BEGIN", set_value(127, 21), TOTAL, "COMMIT",
                              "INSERT OR REPLACE INTO kv VALUES(127,42)", TOTAL),
         "commit": (*SEED, "BEGIN TRANSACTION", "DELETE FROM kv WHERE id=-1", "COMMIT", SCAN),

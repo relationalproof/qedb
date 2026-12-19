@@ -19,7 +19,7 @@ QEDB `8070bec` and Turso 0.8.4 receive literal SQL. SQLite 3.54.1 runs
 both literal SQL and a version that binds the generated INSERT values to
 a reusable statement. SQLite and Turso confirm WAL and synchronous FULL.
 QEDB keeps all pages in memory, locks the file exclusively and appends to
-a native log without checkpointing. [QW03 recovery](../README.md#experimental-single-sync-log)
+a native log without checkpointing. [QW03 recovery](../docs/cli.md#experimental-single-sync-log)
 can discard a damaged final group. The measurements establish no equivalence
 between the engines' crash guarantees.
 

@@ -1,0 +1,52 @@
+# What can we prove?
+
+Consider a B-tree level with 201 children. Packing 200 onto the first page would leave just one for the next. QEDB takes 199 instead, leaving two.
+
+The [page layout contracts](../src/layout.rt) specify this rule and the space
+needed for the child pointers and keys on a 4 KiB page. Additional contracts
+bound the native split sizes and preserve entry order through splits, joins,
+insertions and removals on successful return. Rattle checks these properties
+at build time.
+
+QEDB builds in-memory row counts and sum summaries for complete leaves
+and internal subtrees on demand. A sum summary contains the total and
+the minimum and maximum partial sums in key order. The verified
+`concatenate` function shifts the right child's partial sums by the left
+child's total and combines their bounds. The verified `add_summary` function checks
+that adding the incoming sum keeps every value between the supplied extrema
+inside the signed 64-bit range. This catches intermediate overflow even when
+the final sum would fit. Building and invalidating the cache, the whole tree,
+SQL semantics and end-to-end transaction recovery remain outside the proofs.
+
+## How reads reuse work
+
+A fully covered subtree can answer subsequent SUM and COUNT requests
+from its root. At the range boundaries QEDB follows leaf links and reads
+individual rows for the partially covered leaves. A write invalidates
+summaries along its path. The pager remembers the old summaries during
+a transaction, so rollback can restore them without rebuilding the tree.
+These caches add no fields to the native log or SQLite snapshots.
+
+## Tests and benchmarks
+
+Run `./test.sh` with Python 3 and SQLite support. The [compatibility goal](../GOAL.md)
+requires all [declared SQL cases](../compat.py) to match SQLite in memory, on disk
+and after reopening. The [storage tests](../check.py) also check tree invariants,
+snapshot interchange, randomized transactions and simulated interruptions
+during page and header writes. We force short writes on initialized files
+to check recovery. These tests do not establish power-loss safety.
+
+The [proof test](../check_proof.py) checks six deliberately broken builds.
+Rattle must reject a split that drops an entry, an overflow check that
+ignores an earlier maximum, a merge that omits the left prefix offset and
+a recovery decision that accepts an unvalidated previous group. It must
+also reject a 170th update that exceeds the delta frame and a version
+check that admits stale writers. The version contract concerns supplied
+timestamps. Thread coordination and version tracking remain outside it.
+
+The [recovery contract](../src/layout.rt) proves that, given frame validation
+results, recovery chooses the complete latest group or a validated predecessor
+ending exactly at the group start. Otherwise it rejects the file. Reading
+the headers, computing checksums and persisting data remain outside the proof.
+
+See the [benchmark results](../results/README.md) for commands, versions and samples.

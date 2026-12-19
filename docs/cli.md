@@ -1,0 +1,156 @@
+# Batch commands and storage
+
+Run examples from the [repository root](../README.md#build-and-run).
+
+## Prepared statements
+
+Use `--prepared` for repeated SQL with integer parameters. Each `prepare`
+parses a template once and stores it in a numbered slot. Each `run`
+supplies new arguments for all the anonymous `?` placeholders, in order.
+Commands use one line each. The example prints `42`.
+
+```sh
+./bazel-bin/qedb --prepared <<'END'
+prepare 0 CREATE TABLE kv(id INTEGER PRIMARY KEY, value INTEGER NOT NULL)
+run 0
+prepare 1 INSERT INTO kv VALUES(?,?)
+prepare 2 SELECT SUM(value) FROM kv WHERE id BETWEEN ? AND ?
+run 1 1 40
+run 1 2 2
+run 2 1 2
+END
+```
+
+Slots 0 through 255 can be replaced and live only for the current batch.
+See the [parameter and error contract](../GOAL.md#prepared-batches).
+
+## Storage
+
+By default, the database lives in memory. Use `--db FILE` for a native file.
+With a fresh directory, the following commands write a row, reopen the database,
+export a SQLite snapshot and query the snapshot.
+
+```sh
+dir=$(mktemp -d)
+./bazel-bin/qedb --db "$dir/example.qedb" <<'SQL'
+BEGIN;
+CREATE TABLE kv(id INTEGER PRIMARY KEY, value INTEGER NOT NULL);
+INSERT INTO kv VALUES(1, 42);
+COMMIT;
+SQL
+./bazel-bin/qedb --db "$dir/example.qedb" --export "$dir/snapshot.db" </dev/null
+echo 'SELECT * FROM kv ORDER BY id;' | ./bazel-bin/qedb --import "$dir/snapshot.db"
+```
+
+A native writer takes an exclusive file lock. The pager keeps all logical
+pages in memory and saves each modified page once per transaction. By default a commit
+appends the pages and a marker, syncs the file, publishes the new length in
+one of two alternating checksummed headers and syncs again. Reopening replays
+the longest valid published prefix. Space usage grows with each write
+transaction. Use a manual or automatic checkpoint to reclaim space.
+
+See [concurrent local sessions](sessions.md) for multi-client access.
+
+### Read-only batch snapshots
+
+Use `--db FILE --read-only` with the matching file format. A reader takes a
+shared lock, loads the published state into its own memory and releases
+the lock before consuming stdin. The batch sees that same snapshot even
+across BEGIN and COMMIT. Start another process to see later changes.
+For example, read a delta database with
+
+```sh
+echo 'SELECT count(*) FROM kv;' | ./bazel-bin/qedb --db example.qedb --wal-delta --read-only
+```
+
+Pinned readers can continue while a writer commits or checkpoints. New
+readers cannot acquire their initial lock during an exclusive write session.
+Lock conflicts fail immediately. Only one writer is supported. Each reader
+uses memory for its own tree and pays the replay cost. This provides snapshot
+reads without a shared MVCC version store. DDL, DML, group commit and checkpoint
+options are rejected in read-only mode.
+
+### Experimental single-sync log
+
+Use `--db FILE --wal` with a fresh file and pass the same flags on every
+reopen. The native QW03 format is incompatible with the default QH02 format.
+There is no automatic conversion or SQLite WAL sidecar.
+
+QEDB appends the frames, writes the alternate header and syncs the file once
+per publication. A new file still requires file and directory initialization
+syncs. The first write after reopening also syncs the recovered prefix before
+reusing the other header. Reads alone leave an existing file unchanged.
+
+A new header can reach disk before its frames. Recovery checks the newest
+group's frame checksums and combined digest while replaying into a private
+pager. Only a validated pager becomes visible. If incomplete,
+QEDB warns and uses the previous header only if its length matches the
+group start and its group validates. A retry first replaces the rejected
+header to prevent stale frames from reviving a discarded group. A torn
+header leaves the other valid header in use. Replay validates the published
+prefix. Damage to the latest group can look like an interrupted write and
+lose that group. Tests simulate reordered writes and inject short writes.
+Power-loss safety remains unproven. Use disposable data.
+
+### Packed WAL updates
+
+Choose `--db FILE --wal-delta` on a fresh file to enable experimental QD04.
+Pass the same option on every reopen, including manual checkpoints. QD04,
+QW03 and QH02 reject each other's headers. QD04 follows the same single-sync
+publication and recovery policy as QW03.
+
+A transaction whose only edit is one successful UPDATE can use a 24-byte
+record containing leaf number, slot, key and value. Replay checks the leaf,
+slot and exact key before applying each record in order. One 4 KiB frame
+holds up to 169 such commits from one group. Individual publication uses
+one frame per update. Other writes flush buffered records before logging
+full pages and a commit marker. Checkpoints always contain complete pages.
+The Rattle `delta_offset` contract checks every record boundary.
+
+### Reclaiming log space
+
+Run a manual checkpoint on an existing database with the matching format.
+
+```sh
+./bazel-bin/qedb --db example.qedb --wal --checkpoint </dev/null
+```
+
+Omit `--wal` for QH02. After a successful batch, QEDB rolls back any open
+transaction, discards unused pages, rewrites page links and validates the
+tree. Both new headers reference the same complete snapshot. QEDB syncs
+the replacement before renaming it over the original, then syncs the parent
+directory. The old and new files stay locked during replacement. Earlier
+SQL commits remain committed if the checkpoint fails. A directory sync
+error happens after replacement and leaves durability uncertain.
+
+Allow room for the new file alongside the old one. Use a trusted directory
+and a regular database with a single link. The replacement keeps ownership
+and permission bits. Extended attributes and custom ACLs are unsupported.
+A leftover `FILE.checkpoint` from an interrupted process blocks another
+checkpoint. Inspect it before moving it aside.
+
+Use `--auto-checkpoint N` instead of `--checkpoint` to opt into automatic
+compaction at the end of a successful batch that published writes. N is a
+positive number of reclaimable 4 KiB blocks. For example, 256 targets
+1 MiB of history and unused pages beyond the compact snapshot. The
+threshold is evaluated after rolling back an unfinished transaction. It
+does not cap growth during a batch. A failed checkpoint reports an error
+even though the preceding SQL commits have already been published.
+
+### Grouping commits within one batch
+
+The default synchronizes each write transaction. For a batch that can wait
+until completion for acknowledgement, `--db FILE --group-commit N` shares
+one publication across up to N write transactions (two syncs by default,
+one with either WAL format). Each transaction has a marker or a packed
+update record. QEDB publishes the pending group before any SELECT, at batch
+end, or before reporting a subsequent SQL error. An unfinished transaction
+is still rolled back. After a crash an entire unpublished group may be lost.
+Use the default when each COMMIT must be independently durable. For independent clients, use the
+[server group commit policy](sessions.md#group-commit).
+
+## SQLite snapshots
+
+Only use `--import` with a closed, checkpointed SQLite snapshot of the schema
+above using 4 KiB pages. QEDB does not read SQLite sidecar files. Export
+requires a fresh path. Use disposable data while recovery is experimental.

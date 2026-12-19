@@ -71,5 +71,5 @@ values and native file sizes across repeats.
 python3 update_bench.py --repeats 7 --json build/delta.json
 ```
 
-Use [the native storage instructions](../README.md#packed-wal-updates)
+Use [the native storage instructions](../docs/cli.md#packed-wal-updates)
 for format selection, recovery limits and the checkpoint policy.

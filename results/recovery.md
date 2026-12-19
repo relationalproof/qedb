@@ -39,7 +39,7 @@ into the checksum. The final build also validates the latest group during
 private replay. For the largest group the intermediate and final reopen
 medians were 22.60 and 11.94 ms in separate runs. Fallback may require
 additional passes when a group is incomplete. See the
-[recovery limits](../README.md#experimental-single-sync-log).
+[recovery limits](../docs/cli.md#experimental-single-sync-log).
 
 ## Point reads
 

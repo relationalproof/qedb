@@ -239,6 +239,7 @@ def compact_transactions(tmp):
     trace = folder / "trace"
     keys = [(i*17) % 512 for i in range(338)]
     trace.write_bytes(b"".join(struct.pack("<q", 2*k) for k in keys))
+    original = db.read_bytes()
     before = db.stat().st_size
     mode, elapsed, growth = subprocess.check_output(
         [QEDB, db, trace, "169", "compact"], text=True, timeout=10).split()
@@ -246,7 +247,21 @@ def compact_transactions(tmp):
     assert db.stat().st_size == before + 3*4096  # Includes warmup.
     expected = "".join(f"{2*i}|{-i + keys.count(i) + (i == 0)}\n" for i in range(512))
     verify("Compact", db, expected, None)
-    print("PASS compact synchronous runner, full frames and recovered increments")
+    # Exercise both sides of the delta limit with two receipts in flight.
+    # One publication per transaction must reproduce the direct file.
+    for count in (169, 170):
+        trace.write_bytes(b"".join(struct.pack("<q", 2*k) for k in keys[:count]) * 4)
+        for mode in ("direct", "grouped", "pipeline"):
+            db.write_bytes(original)
+            flags = [] if mode == "direct" else [mode]
+            ns, growth = subprocess.check_output(
+                [QEDB, db, trace, str(count), *flags], text=True, timeout=10).split()
+            assert int(ns) > 0 and int(growth) >= 4*4096
+            if not flags:
+                direct = db.read_bytes()
+            else:
+                assert db.read_bytes() == direct
+    print("PASS compact, grouped and pipelined transactions, frame limits and byte-identical replay")
 
 
 def concurrent(tmp):

@@ -98,6 +98,7 @@ def main():
                         help="also measure this prior mixed executable in compact mode, repeatable")
     parser.add_argument("--compact", action="store_true", help="compare column compression and time both native opens")
     parser.add_argument("--skip-index", action="store_true", help="omit the indexed variant")
+    parser.add_argument("--pipelined", action="store_true", help="also prepare one group during WAL sync")
     parser.add_argument("--serial", action="store_true", help="include QEDB with one sync per call")
     parser.add_argument("--adaptive-us", type=int, help="also measure adaptive grouping with this wait cap")
     parser.add_argument("--json", type=Path)
@@ -139,6 +140,8 @@ def main():
         engines["Adaptive"] = ([MIXED], "native")
         if args.prior_adaptive:
             engines["Prior adaptive"] = ([args.prior.resolve()], "native")
+    if args.pipelined:
+        engines["Pipelined"] = ([MIXED], "native")
     if args.serial:
         engines["Serial"] = ([MIXED], "native")
     with tempfile.TemporaryDirectory(dir=BUILD) as tmp:
@@ -167,6 +170,8 @@ def main():
                             path = Path(run) / "db"
                             shutil.copyfile(folder / source, path)
                             invocation = [*cmd, path, trace, str(n), str(limit)]
+                            if name == "Pipelined":
+                                invocation.append("pipeline")
                             if name == "Indexed":
                                 invocation.append("index")
                             if name in ("Adaptive", "Prior adaptive"):

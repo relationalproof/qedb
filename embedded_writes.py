@@ -42,6 +42,8 @@ def main():
     parser.add_argument("--transactions", type=int, default=48)
     parser.add_argument("--repeats", type=int, default=5)
     parser.add_argument("--prior", type=Path)
+    parser.add_argument("--pipelined", action="store_true",
+                        help="compare queued and pipelined writes with two outstanding transactions")
     parser.add_argument("--compact", action="store_true", help="also run the compact writer")
     parser.add_argument("--prior-compact", type=Path, help="previous engine with the compact write runner")
     parser.add_argument("--json", type=Path)
@@ -58,6 +60,9 @@ def main():
                "Turso": ([turso, "--write-bench"], "turso"), "Indexed": ([QEDB], "native")}
     data = dict(platform=platform.platform(), rows=args.rows, transactions=args.transactions,
                 repeats=args.repeats, sqlite=sqlite3.sqlite_version, turso_core=version, samples={})
+    if args.pipelined:
+        engines["Grouped"] = ([QEDB], "native")
+        engines["Pipelined"] = ([QEDB], "native")
     if args.compact or args.prior_compact:
         engines["Compact"] = ([QEDB], "native")
     if args.prior_compact:
@@ -93,6 +98,10 @@ def main():
                         invocation = [*cmd, path, trace, str(batch)]
                         if name == "Indexed":
                             invocation.append("index")
+                        elif name == "Grouped":
+                            invocation.append("grouped")
+                        elif name == "Pipelined":
+                            invocation.append("pipeline")
                         elif name.startswith("Compact"):
                             invocation.append("compact")
                         result = subprocess.check_output(invocation, timeout=120, text=True)
@@ -103,11 +112,15 @@ def main():
                         ns, growth = map(int, result.split())
                         if ns <= 0 or growth < 0:
                             raise ValueError("invalid timing or WAL growth")
-                        if name in ("QEDB", "Compact", "Indexed") and batch <= 169 and growth != 4096 * args.transactions:
+                        if name in ("QEDB", "Compact", "Indexed", "Grouped", "Pipelined") and batch <= 169 and growth != 4096 * args.transactions:
                             raise ValueError("expected one delta frame per synchronous transaction")
                         verify(name, path, expected, turso)
                         samples[name].append(dict(ns=ns, growth=growth))
                         print(batch, rep, name, round(count * 1e9 / ns), growth, flush=True)
+            if args.pipelined:
+                sizes = {run["growth"] for engine in ("Grouped", "Pipelined", "QEDB") for run in samples[engine]}
+                if len(sizes) != 1:
+                    raise ValueError("pipeline and synchronous writers produced different file growth")
             print("median updates/s", batch, {
                 k: round(count*1e9/statistics.median(r["ns"] for r in runs))
                 for k, runs in samples.items()}, flush=True)

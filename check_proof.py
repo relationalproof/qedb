@@ -54,6 +54,8 @@ def main():
         reject(layout, package, "buffered + added <= 169", "buffered + added <= 170",
                "clause-capacity")
         print("PASS Rattle rejects reserving one WAL frame for 170 updates")
+        reject(layout, package, "previous / 16", "previous / 8", "clause-bounded")
+        print("PASS Rattle rejects exceeding the adaptive collection budget")
 
 
 if __name__ == "__main__":

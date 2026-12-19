@@ -257,3 +257,18 @@ pub fn delta_frames(buffered: usize, added: usize) -> Option<usize>
     }
     Some(2)
 }
+
+// Budget in microseconds. An isolated request never starts a timer.
+// Only a live burst can spend up to 1/16 of the last publication time.
+#[total]
+pub fn collection_budget(previous: usize, cap: usize, ready: usize, recent: bool) -> usize
+    ensures bounded { (result ≤ cap) × (result * 16 ≤ previous) }
+    ensures isolated { ready < 2 → recent ≡ false → result ≡ 0 }
+    ensures busy { (2 ≤ ready ⊎ recent ≡ true) → (result ≡ cap) ⊎ (previous < (result + 1) * 16) }
+{
+    if ready < 2 && !recent {
+        return 0;
+    }
+    let share = previous / 16;
+    if share < cap { share } else { cap }
+}

@@ -251,12 +251,14 @@ also exercise group limits of one and three and eight writers incrementing
 the same key. These are execution tests. The arithmetic proofs do not
 establish thread safety or power-loss durability.
 
-For `into_pipelined`, a test build signals after applying the first
-transaction of each group. While the first sync is paused, the test
-requires a second signal for a transaction that grows the tree, with
-unchanged file size. A third group starts during the second sync. Each
-of the first two syncs is failed in turn in separate runs. The test
-checks receipts and reopens the file to exclude every later edit.
+For `into_pipelined`, a test build signals after applying each transaction
+and before sleeping on an empty ticket slot. During a single blocked
+sync, the test feeds the next four transactions one at a time. It
+requires three separate waits and sees the entire successor prepared
+without changing the file size or published view. A partial third
+group then waits during the second sync. Failing the first or second
+sync exercises disconnection with a full or partially prepared group.
+The test checks receipts and reopens the file to exclude later edits.
 It runs on all five formats with indexed and compact tree readers.
 The same failure schedule covers the adaptive pipeline with an index.
 While sync is paused, the gate checks that the public group count has

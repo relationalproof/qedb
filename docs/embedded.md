@@ -384,10 +384,13 @@ b?;
 ```
 
 One thread applies transactions in queue order to a private tree. It can
-work one group ahead of the publisher. When the queue empties, it waits
-for the publisher to become available and checks for late arrivals up to
-the same limit. There is no timed collection window. With one caller
-waiting after every submission, the extra thread has no work to overlap.
+work one group ahead of the publisher. If it runs out of work before
+the group is full, it sleeps until either the next ticket arrives or
+the publisher is ready. It can resume several times during a single
+sync or while the publisher delivers receipts. Once the publisher
+is ready it checks the queue again, up to the same limit. There is
+no timed collection window. With one caller waiting after every
+submission, the extra thread has no work to overlap.
 
 Only the publisher writes the file. It holds references to the completed
 group's page versions while the next group changes the tree. After sync

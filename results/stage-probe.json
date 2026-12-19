@@ -1,0 +1,4381 @@
+{
+  "platform": "Linux-7.2.15-1-omarchy-x86_64-with-glibc2.44",
+  "rows": 4096,
+  "rounds": 32,
+  "samples": [
+    {
+      "width": 1,
+      "distinct_pages": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1
+      ],
+      "results": {
+        "prior": {
+          "elapsed_ns": 289199047,
+          "sync_ns": 274849392,
+          "publications": [
+            {
+              "change_vectors": 1,
+              "change_bytes": 128,
+              "record_bytes": 256,
+              "pinned": 1,
+              "sync_ns": 6396579
+            },
+            {
+              "change_vectors": 1,
+              "change_bytes": 128,
+              "record_bytes": 256,
+              "pinned": 1,
+              "sync_ns": 5841368
+            },
+            {
+              "change_vectors": 1,
+              "change_bytes": 128,
+              "record_bytes": 256,
+              "pinned": 1,
+              "sync_ns": 6156248
+            },
+            {
+              "change_vectors": 1,
+              "change_bytes": 128,
+              "record_bytes": 256,
+              "pinned": 1,
+              "sync_ns": 6027215
+            },
+            {
+              "change_vectors": 1,
+              "change_bytes": 128,
+              "record_bytes": 256,
+              "pinned": 1,
+              "sync_ns": 5635391
+            },
+            {
+              "change_vectors": 1,
+              "change_bytes": 128,
+              "record_bytes": 256,
+              "pinned": 1,
+              "sync_ns": 6421726
+            },
+            {
+              "change_vectors": 1,
+              "change_bytes": 128,
+              "record_bytes": 256,
+              "pinned": 1,
+              "sync_ns": 4834188
+            },
+            {
+              "change_vectors": 1,
+              "change_bytes": 128,
+              "record_bytes": 256,
+              "pinned": 1,
+              "sync_ns": 5934272
+            },
+            {
+              "change_vectors": 1,
+              "change_bytes": 128,
+              "record_bytes": 256,
+              "pinned": 1,
+              "sync_ns": 5887083
+            },
+            {
+              "change_vectors": 1,
+              "change_bytes": 128,
+              "record_bytes": 256,
+              "pinned": 1,
+              "sync_ns": 7955814
+            },
+            {
+              "change_vectors": 1,
+              "change_bytes": 128,
+              "record_bytes": 256,
+              "pinned": 1,
+              "sync_ns": 5986469
+            },
+            {
+              "change_vectors": 1,
+              "change_bytes": 128,
+              "record_bytes": 256,
+              "pinned": 1,
+              "sync_ns": 6559985
+            },
+            {
+              "change_vectors": 1,
+              "change_bytes": 128,
+              "record_bytes": 256,
+              "pinned": 1,
+              "sync_ns": 14469161
+            },
+            {
+              "change_vectors": 1,
+              "change_bytes": 128,
+              "record_bytes": 256,
+              "pinned": 1,
+              "sync_ns": 10377496
+            },
+            {
+              "change_vectors": 1,
+              "change_bytes": 128,
+              "record_bytes": 256,
+              "pinned": 1,
+              "sync_ns": 11761342
+            },
+            {
+              "change_vectors": 1,
+              "change_bytes": 128,
+              "record_bytes": 256,
+              "pinned": 1,
+              "sync_ns": 10572222
+            },
+            {
+              "change_vectors": 1,
+              "change_bytes": 128,
+              "record_bytes": 256,
+              "pinned": 1,
+              "sync_ns": 10724166
+            },
+            {
+              "change_vectors": 1,
+              "change_bytes": 128,
+              "record_bytes": 256,
+              "pinned": 1,
+              "sync_ns": 15776072
+            },
+            {
+              "change_vectors": 1,
+              "change_bytes": 128,
+              "record_bytes": 256,
+              "pinned": 1,
+              "sync_ns": 5780253
+            },
+            {
+              "change_vectors": 1,
+              "change_bytes": 128,
+              "record_bytes": 256,
+              "pinned": 1,
+              "sync_ns": 15793095
+            },
+            {
+              "change_vectors": 1,
+              "change_bytes": 128,
+              "record_bytes": 256,
+              "pinned": 1,
+              "sync_ns": 6614387
+            },
+            {
+              "change_vectors": 1,
+              "change_bytes": 128,
+              "record_bytes": 256,
+              "pinned": 1,
+              "sync_ns": 10693418
+            },
+            {
+              "change_vectors": 1,
+              "change_bytes": 128,
+              "record_bytes": 256,
+              "pinned": 1,
+              "sync_ns": 11752465
+            },
+            {
+              "change_vectors": 1,
+              "change_bytes": 128,
+              "record_bytes": 256,
+              "pinned": 1,
+              "sync_ns": 11195571
+            },
+            {
+              "change_vectors": 1,
+              "change_bytes": 128,
+              "record_bytes": 256,
+              "pinned": 1,
+              "sync_ns": 16056018
+            },
+            {
+              "change_vectors": 1,
+              "change_bytes": 128,
+              "record_bytes": 256,
+              "pinned": 1,
+              "sync_ns": 12275376
+            },
+            {
+              "change_vectors": 1,
+              "change_bytes": 128,
+              "record_bytes": 256,
+              "pinned": 1,
+              "sync_ns": 7435928
+            },
+            {
+              "change_vectors": 1,
+              "change_bytes": 128,
+              "record_bytes": 256,
+              "pinned": 1,
+              "sync_ns": 4940768
+            },
+            {
+              "change_vectors": 1,
+              "change_bytes": 128,
+              "record_bytes": 256,
+              "pinned": 1,
+              "sync_ns": 6665172
+            },
+            {
+              "change_vectors": 1,
+              "change_bytes": 128,
+              "record_bytes": 256,
+              "pinned": 1,
+              "sync_ns": 5936977
+            },
+            {
+              "change_vectors": 1,
+              "change_bytes": 128,
+              "record_bytes": 256,
+              "pinned": 1,
+              "sync_ns": 7396163
+            },
+            {
+              "change_vectors": 1,
+              "change_bytes": 128,
+              "record_bytes": 256,
+              "pinned": 1,
+              "sync_ns": 4997004
+            }
+          ]
+        },
+        "inline": {
+          "elapsed_ns": 325483439,
+          "sync_ns": 286668408,
+          "publications": [
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 224,
+              "pinned": 1,
+              "sync_ns": 7075712
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 224,
+              "pinned": 1,
+              "sync_ns": 5083616
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 224,
+              "pinned": 1,
+              "sync_ns": 5963216
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 224,
+              "pinned": 1,
+              "sync_ns": 4735152
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 224,
+              "pinned": 1,
+              "sync_ns": 5876674
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 224,
+              "pinned": 1,
+              "sync_ns": 4835660
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 224,
+              "pinned": 1,
+              "sync_ns": 11595762
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 224,
+              "pinned": 1,
+              "sync_ns": 4993467
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 224,
+              "pinned": 1,
+              "sync_ns": 5848931
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 224,
+              "pinned": 1,
+              "sync_ns": 21402757
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 224,
+              "pinned": 1,
+              "sync_ns": 10328874
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 224,
+              "pinned": 1,
+              "sync_ns": 10315690
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 224,
+              "pinned": 1,
+              "sync_ns": 5979446
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 224,
+              "pinned": 1,
+              "sync_ns": 11810545
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 224,
+              "pinned": 1,
+              "sync_ns": 11290829
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 224,
+              "pinned": 1,
+              "sync_ns": 10694100
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 224,
+              "pinned": 1,
+              "sync_ns": 12141595
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 224,
+              "pinned": 1,
+              "sync_ns": 10494265
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 224,
+              "pinned": 1,
+              "sync_ns": 10643455
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 224,
+              "pinned": 1,
+              "sync_ns": 10163575
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 224,
+              "pinned": 1,
+              "sync_ns": 5186969
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 224,
+              "pinned": 1,
+              "sync_ns": 6043486
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 224,
+              "pinned": 1,
+              "sync_ns": 10500106
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 224,
+              "pinned": 1,
+              "sync_ns": 10751688
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 224,
+              "pinned": 1,
+              "sync_ns": 10420687
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 224,
+              "pinned": 1,
+              "sync_ns": 12715571
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 224,
+              "pinned": 1,
+              "sync_ns": 4978829
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 224,
+              "pinned": 1,
+              "sync_ns": 6108258
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 224,
+              "pinned": 1,
+              "sync_ns": 4815292
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 224,
+              "pinned": 1,
+              "sync_ns": 13097768
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 224,
+              "pinned": 1,
+              "sync_ns": 9857621
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 224,
+              "pinned": 1,
+              "sync_ns": 10918812
+            }
+          ]
+        },
+        "current": {
+          "elapsed_ns": 320708472,
+          "sync_ns": 310414854,
+          "publications": [
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 224,
+              "pinned": 1,
+              "sync_ns": 10180877
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 224,
+              "pinned": 1,
+              "sync_ns": 11586223
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 224,
+              "pinned": 1,
+              "sync_ns": 13560427
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 224,
+              "pinned": 1,
+              "sync_ns": 11851170
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 224,
+              "pinned": 1,
+              "sync_ns": 10888715
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 224,
+              "pinned": 1,
+              "sync_ns": 10898934
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 224,
+              "pinned": 1,
+              "sync_ns": 11849988
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 224,
+              "pinned": 1,
+              "sync_ns": 14024057
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 224,
+              "pinned": 1,
+              "sync_ns": 9747855
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 224,
+              "pinned": 1,
+              "sync_ns": 7673955
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 224,
+              "pinned": 1,
+              "sync_ns": 25303574
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 224,
+              "pinned": 1,
+              "sync_ns": 5211737
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 224,
+              "pinned": 1,
+              "sync_ns": 7450515
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 224,
+              "pinned": 1,
+              "sync_ns": 7285647
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 224,
+              "pinned": 1,
+              "sync_ns": 9463451
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 224,
+              "pinned": 1,
+              "sync_ns": 5598712
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 224,
+              "pinned": 1,
+              "sync_ns": 7296657
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 224,
+              "pinned": 1,
+              "sync_ns": 4863072
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 224,
+              "pinned": 1,
+              "sync_ns": 7756359
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 224,
+              "pinned": 1,
+              "sync_ns": 5037309
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 224,
+              "pinned": 1,
+              "sync_ns": 7956715
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 224,
+              "pinned": 1,
+              "sync_ns": 4822526
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 224,
+              "pinned": 1,
+              "sync_ns": 5924563
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 224,
+              "pinned": 1,
+              "sync_ns": 6239444
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 224,
+              "pinned": 1,
+              "sync_ns": 9230895
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 224,
+              "pinned": 1,
+              "sync_ns": 9999757
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 224,
+              "pinned": 1,
+              "sync_ns": 9125337
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 224,
+              "pinned": 1,
+              "sync_ns": 13489103
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 224,
+              "pinned": 1,
+              "sync_ns": 10579876
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 224,
+              "pinned": 1,
+              "sync_ns": 10650529
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 224,
+              "pinned": 1,
+              "sync_ns": 11042173
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 224,
+              "pinned": 1,
+              "sync_ns": 13824702
+            }
+          ]
+        }
+      }
+    },
+    {
+      "width": 128,
+      "distinct_pages": [
+        17,
+        17,
+        17,
+        17,
+        17,
+        17,
+        17,
+        17,
+        17,
+        17,
+        17,
+        17,
+        17,
+        17,
+        17,
+        17,
+        17,
+        17,
+        17,
+        17,
+        17,
+        17,
+        17,
+        16,
+        17,
+        17,
+        17,
+        17,
+        17,
+        17,
+        17,
+        17
+      ],
+      "results": {
+        "prior": {
+          "elapsed_ns": 285713400,
+          "sync_ns": 270169408,
+          "publications": [
+            {
+              "change_vectors": 128,
+              "change_bytes": 16384,
+              "record_bytes": 8192,
+              "pinned": 128,
+              "sync_ns": 5792205
+            },
+            {
+              "change_vectors": 128,
+              "change_bytes": 16384,
+              "record_bytes": 8192,
+              "pinned": 128,
+              "sync_ns": 4713151
+            },
+            {
+              "change_vectors": 128,
+              "change_bytes": 16384,
+              "record_bytes": 8192,
+              "pinned": 128,
+              "sync_ns": 5726522
+            },
+            {
+              "change_vectors": 128,
+              "change_bytes": 16384,
+              "record_bytes": 8192,
+              "pinned": 128,
+              "sync_ns": 4759878
+            },
+            {
+              "change_vectors": 128,
+              "change_bytes": 16384,
+              "record_bytes": 8192,
+              "pinned": 128,
+              "sync_ns": 6490084
+            },
+            {
+              "change_vectors": 128,
+              "change_bytes": 16384,
+              "record_bytes": 8192,
+              "pinned": 128,
+              "sync_ns": 5976080
+            },
+            {
+              "change_vectors": 128,
+              "change_bytes": 16384,
+              "record_bytes": 8192,
+              "pinned": 128,
+              "sync_ns": 5837481
+            },
+            {
+              "change_vectors": 128,
+              "change_bytes": 16384,
+              "record_bytes": 8192,
+              "pinned": 128,
+              "sync_ns": 4854296
+            },
+            {
+              "change_vectors": 128,
+              "change_bytes": 16384,
+              "record_bytes": 8192,
+              "pinned": 128,
+              "sync_ns": 5737843
+            },
+            {
+              "change_vectors": 128,
+              "change_bytes": 16384,
+              "record_bytes": 8192,
+              "pinned": 128,
+              "sync_ns": 10550931
+            },
+            {
+              "change_vectors": 128,
+              "change_bytes": 16384,
+              "record_bytes": 8192,
+              "pinned": 128,
+              "sync_ns": 10747069
+            },
+            {
+              "change_vectors": 128,
+              "change_bytes": 16384,
+              "record_bytes": 8192,
+              "pinned": 128,
+              "sync_ns": 14676290
+            },
+            {
+              "change_vectors": 128,
+              "change_bytes": 16384,
+              "record_bytes": 8192,
+              "pinned": 128,
+              "sync_ns": 7695385
+            },
+            {
+              "change_vectors": 128,
+              "change_bytes": 16384,
+              "record_bytes": 8192,
+              "pinned": 128,
+              "sync_ns": 11012927
+            },
+            {
+              "change_vectors": 128,
+              "change_bytes": 16384,
+              "record_bytes": 8192,
+              "pinned": 128,
+              "sync_ns": 12447269
+            },
+            {
+              "change_vectors": 128,
+              "change_bytes": 16384,
+              "record_bytes": 8192,
+              "pinned": 128,
+              "sync_ns": 11785608
+            },
+            {
+              "change_vectors": 128,
+              "change_bytes": 16384,
+              "record_bytes": 8192,
+              "pinned": 128,
+              "sync_ns": 17525294
+            },
+            {
+              "change_vectors": 128,
+              "change_bytes": 16384,
+              "record_bytes": 8192,
+              "pinned": 128,
+              "sync_ns": 10931515
+            },
+            {
+              "change_vectors": 128,
+              "change_bytes": 16384,
+              "record_bytes": 8192,
+              "pinned": 128,
+              "sync_ns": 12929903
+            },
+            {
+              "change_vectors": 128,
+              "change_bytes": 16384,
+              "record_bytes": 8192,
+              "pinned": 128,
+              "sync_ns": 11060016
+            },
+            {
+              "change_vectors": 128,
+              "change_bytes": 16384,
+              "record_bytes": 8192,
+              "pinned": 128,
+              "sync_ns": 12862036
+            },
+            {
+              "change_vectors": 128,
+              "change_bytes": 16384,
+              "record_bytes": 8192,
+              "pinned": 128,
+              "sync_ns": 12889738
+            },
+            {
+              "change_vectors": 128,
+              "change_bytes": 16384,
+              "record_bytes": 8192,
+              "pinned": 128,
+              "sync_ns": 14929254
+            },
+            {
+              "change_vectors": 128,
+              "change_bytes": 16384,
+              "record_bytes": 8192,
+              "pinned": 128,
+              "sync_ns": 4838957
+            },
+            {
+              "change_vectors": 128,
+              "change_bytes": 16384,
+              "record_bytes": 8192,
+              "pinned": 128,
+              "sync_ns": 5968566
+            },
+            {
+              "change_vectors": 128,
+              "change_bytes": 16384,
+              "record_bytes": 8192,
+              "pinned": 128,
+              "sync_ns": 4923565
+            },
+            {
+              "change_vectors": 128,
+              "change_bytes": 16384,
+              "record_bytes": 8192,
+              "pinned": 128,
+              "sync_ns": 5808876
+            },
+            {
+              "change_vectors": 128,
+              "change_bytes": 16384,
+              "record_bytes": 8192,
+              "pinned": 128,
+              "sync_ns": 4867681
+            },
+            {
+              "change_vectors": 128,
+              "change_bytes": 16384,
+              "record_bytes": 8192,
+              "pinned": 128,
+              "sync_ns": 6085875
+            },
+            {
+              "change_vectors": 128,
+              "change_bytes": 16384,
+              "record_bytes": 8192,
+              "pinned": 128,
+              "sync_ns": 4873341
+            },
+            {
+              "change_vectors": 128,
+              "change_bytes": 16384,
+              "record_bytes": 8192,
+              "pinned": 128,
+              "sync_ns": 5901920
+            },
+            {
+              "change_vectors": 128,
+              "change_bytes": 16384,
+              "record_bytes": 8192,
+              "pinned": 128,
+              "sync_ns": 4969852
+            }
+          ]
+        },
+        "inline": {
+          "elapsed_ns": 279633434,
+          "sync_ns": 266370540,
+          "publications": [
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 7168,
+              "pinned": 128,
+              "sync_ns": 9341172
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 7168,
+              "pinned": 128,
+              "sync_ns": 15923209
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 7168,
+              "pinned": 128,
+              "sync_ns": 6405395
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 7168,
+              "pinned": 128,
+              "sync_ns": 10857447
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 7168,
+              "pinned": 128,
+              "sync_ns": 10724046
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 7168,
+              "pinned": 128,
+              "sync_ns": 10451595
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 7168,
+              "pinned": 128,
+              "sync_ns": 10304379
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 7168,
+              "pinned": 128,
+              "sync_ns": 11293705
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 7168,
+              "pinned": 128,
+              "sync_ns": 10549809
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 7168,
+              "pinned": 128,
+              "sync_ns": 11252347
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 7168,
+              "pinned": 128,
+              "sync_ns": 5331251
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 7168,
+              "pinned": 128,
+              "sync_ns": 5884218
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 7168,
+              "pinned": 128,
+              "sync_ns": 4762053
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 7168,
+              "pinned": 128,
+              "sync_ns": 6730425
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 7168,
+              "pinned": 128,
+              "sync_ns": 4662226
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 7168,
+              "pinned": 128,
+              "sync_ns": 6259892
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 7168,
+              "pinned": 128,
+              "sync_ns": 6046572
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 7168,
+              "pinned": 128,
+              "sync_ns": 5840456
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 7168,
+              "pinned": 128,
+              "sync_ns": 5060052
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 7168,
+              "pinned": 128,
+              "sync_ns": 9358975
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 7168,
+              "pinned": 128,
+              "sync_ns": 4802118
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 7168,
+              "pinned": 128,
+              "sync_ns": 7509326
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 7168,
+              "pinned": 128,
+              "sync_ns": 5553918
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 7168,
+              "pinned": 128,
+              "sync_ns": 5969287
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 7168,
+              "pinned": 128,
+              "sync_ns": 4884933
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 7168,
+              "pinned": 128,
+              "sync_ns": 5830086
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 7168,
+              "pinned": 128,
+              "sync_ns": 10646170
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 7168,
+              "pinned": 128,
+              "sync_ns": 11561157
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 7168,
+              "pinned": 128,
+              "sync_ns": 11034108
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 7168,
+              "pinned": 128,
+              "sync_ns": 10167202
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 7168,
+              "pinned": 128,
+              "sync_ns": 10255667
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 7168,
+              "pinned": 128,
+              "sync_ns": 11117344
+            }
+          ]
+        },
+        "current": {
+          "elapsed_ns": 325531480,
+          "sync_ns": 312434157,
+          "publications": [
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 7168,
+              "pinned": 17,
+              "sync_ns": 6925090
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 7168,
+              "pinned": 17,
+              "sync_ns": 9032143
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 7168,
+              "pinned": 17,
+              "sync_ns": 13069105
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 7168,
+              "pinned": 17,
+              "sync_ns": 12663444
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 7168,
+              "pinned": 17,
+              "sync_ns": 10918151
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 7168,
+              "pinned": 17,
+              "sync_ns": 8084845
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 7168,
+              "pinned": 17,
+              "sync_ns": 4877059
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 7168,
+              "pinned": 17,
+              "sync_ns": 6100374
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 7168,
+              "pinned": 17,
+              "sync_ns": 5780734
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 7168,
+              "pinned": 17,
+              "sync_ns": 5732183
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 7168,
+              "pinned": 17,
+              "sync_ns": 6989861
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 7168,
+              "pinned": 17,
+              "sync_ns": 5982512
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 7168,
+              "pinned": 17,
+              "sync_ns": 12904476
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 7168,
+              "pinned": 17,
+              "sync_ns": 11121521
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 7168,
+              "pinned": 17,
+              "sync_ns": 11494100
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 7168,
+              "pinned": 17,
+              "sync_ns": 10729006
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 7168,
+              "pinned": 17,
+              "sync_ns": 12097052
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 7168,
+              "pinned": 17,
+              "sync_ns": 9978578
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 7168,
+              "pinned": 17,
+              "sync_ns": 10632585
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 7168,
+              "pinned": 17,
+              "sync_ns": 8183080
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 7168,
+              "pinned": 17,
+              "sync_ns": 10723325
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 7168,
+              "pinned": 17,
+              "sync_ns": 25500674
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 7168,
+              "pinned": 17,
+              "sync_ns": 5887143
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 7168,
+              "pinned": 16,
+              "sync_ns": 14679305
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 7168,
+              "pinned": 17,
+              "sync_ns": 13182758
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 7168,
+              "pinned": 17,
+              "sync_ns": 12580188
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 7168,
+              "pinned": 17,
+              "sync_ns": 5464741
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 7168,
+              "pinned": 17,
+              "sync_ns": 5948689
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 7168,
+              "pinned": 17,
+              "sync_ns": 7132510
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 7168,
+              "pinned": 17,
+              "sync_ns": 5900888
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 7168,
+              "pinned": 17,
+              "sync_ns": 10232885
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 7168,
+              "pinned": 17,
+              "sync_ns": 11905152
+            }
+          ]
+        }
+      }
+    },
+    {
+      "width": 169,
+      "distinct_pages": [
+        17,
+        17,
+        17,
+        17,
+        17,
+        17,
+        17,
+        17,
+        17,
+        17,
+        17,
+        17,
+        17,
+        17,
+        17,
+        17,
+        17,
+        17,
+        17,
+        17,
+        17,
+        17,
+        17,
+        17,
+        17,
+        17,
+        17,
+        17,
+        17,
+        17,
+        17,
+        17
+      ],
+      "results": {
+        "prior": {
+          "elapsed_ns": 322724565,
+          "sync_ns": 304588027,
+          "publications": [
+            {
+              "change_vectors": 169,
+              "change_bytes": 21632,
+              "record_bytes": 16384,
+              "pinned": 169,
+              "sync_ns": 16237528
+            },
+            {
+              "change_vectors": 169,
+              "change_bytes": 21632,
+              "record_bytes": 16384,
+              "pinned": 169,
+              "sync_ns": 16977897
+            },
+            {
+              "change_vectors": 169,
+              "change_bytes": 21632,
+              "record_bytes": 16384,
+              "pinned": 169,
+              "sync_ns": 10984946
+            },
+            {
+              "change_vectors": 169,
+              "change_bytes": 21632,
+              "record_bytes": 16384,
+              "pinned": 169,
+              "sync_ns": 9770958
+            },
+            {
+              "change_vectors": 169,
+              "change_bytes": 21632,
+              "record_bytes": 16384,
+              "pinned": 169,
+              "sync_ns": 10760545
+            },
+            {
+              "change_vectors": 169,
+              "change_bytes": 21632,
+              "record_bytes": 16384,
+              "pinned": 169,
+              "sync_ns": 11903739
+            },
+            {
+              "change_vectors": 169,
+              "change_bytes": 21632,
+              "record_bytes": 16384,
+              "pinned": 169,
+              "sync_ns": 10799247
+            },
+            {
+              "change_vectors": 169,
+              "change_bytes": 21632,
+              "record_bytes": 16384,
+              "pinned": 169,
+              "sync_ns": 10482613
+            },
+            {
+              "change_vectors": 169,
+              "change_bytes": 21632,
+              "record_bytes": 16384,
+              "pinned": 169,
+              "sync_ns": 4865697
+            },
+            {
+              "change_vectors": 169,
+              "change_bytes": 21632,
+              "record_bytes": 16384,
+              "pinned": 169,
+              "sync_ns": 16486265
+            },
+            {
+              "change_vectors": 169,
+              "change_bytes": 21632,
+              "record_bytes": 16384,
+              "pinned": 169,
+              "sync_ns": 5600886
+            },
+            {
+              "change_vectors": 169,
+              "change_bytes": 21632,
+              "record_bytes": 16384,
+              "pinned": 169,
+              "sync_ns": 8272407
+            },
+            {
+              "change_vectors": 169,
+              "change_bytes": 21632,
+              "record_bytes": 16384,
+              "pinned": 169,
+              "sync_ns": 4659571
+            },
+            {
+              "change_vectors": 169,
+              "change_bytes": 21632,
+              "record_bytes": 16384,
+              "pinned": 169,
+              "sync_ns": 6382122
+            },
+            {
+              "change_vectors": 169,
+              "change_bytes": 21632,
+              "record_bytes": 16384,
+              "pinned": 169,
+              "sync_ns": 5093826
+            },
+            {
+              "change_vectors": 169,
+              "change_bytes": 21632,
+              "record_bytes": 16384,
+              "pinned": 169,
+              "sync_ns": 5902322
+            },
+            {
+              "change_vectors": 169,
+              "change_bytes": 21632,
+              "record_bytes": 16384,
+              "pinned": 169,
+              "sync_ns": 7392547
+            },
+            {
+              "change_vectors": 169,
+              "change_bytes": 21632,
+              "record_bytes": 16384,
+              "pinned": 169,
+              "sync_ns": 6178229
+            },
+            {
+              "change_vectors": 169,
+              "change_bytes": 21632,
+              "record_bytes": 16384,
+              "pinned": 169,
+              "sync_ns": 8085457
+            },
+            {
+              "change_vectors": 169,
+              "change_bytes": 21632,
+              "record_bytes": 16384,
+              "pinned": 169,
+              "sync_ns": 12377959
+            },
+            {
+              "change_vectors": 169,
+              "change_bytes": 21632,
+              "record_bytes": 16384,
+              "pinned": 169,
+              "sync_ns": 4733178
+            },
+            {
+              "change_vectors": 169,
+              "change_bytes": 21632,
+              "record_bytes": 16384,
+              "pinned": 169,
+              "sync_ns": 6185343
+            },
+            {
+              "change_vectors": 169,
+              "change_bytes": 21632,
+              "record_bytes": 16384,
+              "pinned": 169,
+              "sync_ns": 4976976
+            },
+            {
+              "change_vectors": 169,
+              "change_bytes": 21632,
+              "record_bytes": 16384,
+              "pinned": 169,
+              "sync_ns": 13805617
+            },
+            {
+              "change_vectors": 169,
+              "change_bytes": 21632,
+              "record_bytes": 16384,
+              "pinned": 169,
+              "sync_ns": 15334745
+            },
+            {
+              "change_vectors": 169,
+              "change_bytes": 21632,
+              "record_bytes": 16384,
+              "pinned": 169,
+              "sync_ns": 9691620
+            },
+            {
+              "change_vectors": 169,
+              "change_bytes": 21632,
+              "record_bytes": 16384,
+              "pinned": 169,
+              "sync_ns": 10138728
+            },
+            {
+              "change_vectors": 169,
+              "change_bytes": 21632,
+              "record_bytes": 16384,
+              "pinned": 169,
+              "sync_ns": 10917368
+            },
+            {
+              "change_vectors": 169,
+              "change_bytes": 21632,
+              "record_bytes": 16384,
+              "pinned": 169,
+              "sync_ns": 11291801
+            },
+            {
+              "change_vectors": 169,
+              "change_bytes": 21632,
+              "record_bytes": 16384,
+              "pinned": 169,
+              "sync_ns": 11027084
+            },
+            {
+              "change_vectors": 169,
+              "change_bytes": 21632,
+              "record_bytes": 16384,
+              "pinned": 169,
+              "sync_ns": 10615472
+            },
+            {
+              "change_vectors": 169,
+              "change_bytes": 21632,
+              "record_bytes": 16384,
+              "pinned": 169,
+              "sync_ns": 6655334
+            }
+          ]
+        },
+        "inline": {
+          "elapsed_ns": 305113591,
+          "sync_ns": 294570875,
+          "publications": [
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 14336,
+              "pinned": 169,
+              "sync_ns": 10360314
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 14336,
+              "pinned": 169,
+              "sync_ns": 8624188
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 14336,
+              "pinned": 169,
+              "sync_ns": 5425607
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 14336,
+              "pinned": 169,
+              "sync_ns": 8152673
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 14336,
+              "pinned": 169,
+              "sync_ns": 4711017
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 14336,
+              "pinned": 169,
+              "sync_ns": 6694057
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 14336,
+              "pinned": 169,
+              "sync_ns": 9515589
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 14336,
+              "pinned": 169,
+              "sync_ns": 5911169
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 14336,
+              "pinned": 169,
+              "sync_ns": 4715335
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 14336,
+              "pinned": 169,
+              "sync_ns": 7696978
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 14336,
+              "pinned": 169,
+              "sync_ns": 6082599
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 14336,
+              "pinned": 169,
+              "sync_ns": 7347533
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 14336,
+              "pinned": 169,
+              "sync_ns": 4814331
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 14336,
+              "pinned": 169,
+              "sync_ns": 12256881
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 14336,
+              "pinned": 169,
+              "sync_ns": 15513490
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 14336,
+              "pinned": 169,
+              "sync_ns": 14406794
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 14336,
+              "pinned": 169,
+              "sync_ns": 10860492
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 14336,
+              "pinned": 169,
+              "sync_ns": 12618099
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 14336,
+              "pinned": 169,
+              "sync_ns": 15225029
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 14336,
+              "pinned": 169,
+              "sync_ns": 12817172
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 14336,
+              "pinned": 169,
+              "sync_ns": 11493750
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 14336,
+              "pinned": 169,
+              "sync_ns": 11176816
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 14336,
+              "pinned": 169,
+              "sync_ns": 12033503
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 14336,
+              "pinned": 169,
+              "sync_ns": 13242430
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 14336,
+              "pinned": 169,
+              "sync_ns": 10477934
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 14336,
+              "pinned": 169,
+              "sync_ns": 12812203
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 14336,
+              "pinned": 169,
+              "sync_ns": 11342376
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 14336,
+              "pinned": 169,
+              "sync_ns": 6141189
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 14336,
+              "pinned": 169,
+              "sync_ns": 4820302
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 14336,
+              "pinned": 169,
+              "sync_ns": 6042354
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 14336,
+              "pinned": 169,
+              "sync_ns": 5064740
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 14336,
+              "pinned": 169,
+              "sync_ns": 6173931
+            }
+          ]
+        },
+        "current": {
+          "elapsed_ns": 272469648,
+          "sync_ns": 251989955,
+          "publications": [
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 14336,
+              "pinned": 17,
+              "sync_ns": 7024036
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 14336,
+              "pinned": 17,
+              "sync_ns": 6122254
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 14336,
+              "pinned": 17,
+              "sync_ns": 5423373
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 14336,
+              "pinned": 17,
+              "sync_ns": 7330250
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 14336,
+              "pinned": 17,
+              "sync_ns": 5698670
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 14336,
+              "pinned": 17,
+              "sync_ns": 12925707
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 14336,
+              "pinned": 17,
+              "sync_ns": 11459756
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 14336,
+              "pinned": 17,
+              "sync_ns": 5959189
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 14336,
+              "pinned": 17,
+              "sync_ns": 12474730
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 14336,
+              "pinned": 17,
+              "sync_ns": 12385583
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 14336,
+              "pinned": 17,
+              "sync_ns": 11754158
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 14336,
+              "pinned": 17,
+              "sync_ns": 11019040
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 14336,
+              "pinned": 17,
+              "sync_ns": 10130663
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 14336,
+              "pinned": 17,
+              "sync_ns": 10945020
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 14336,
+              "pinned": 17,
+              "sync_ns": 18805566
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 14336,
+              "pinned": 17,
+              "sync_ns": 7590328
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 14336,
+              "pinned": 17,
+              "sync_ns": 4842674
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 14336,
+              "pinned": 17,
+              "sync_ns": 7098074
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 14336,
+              "pinned": 17,
+              "sync_ns": 5953207
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 14336,
+              "pinned": 17,
+              "sync_ns": 4960835
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 14336,
+              "pinned": 17,
+              "sync_ns": 8645357
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 14336,
+              "pinned": 17,
+              "sync_ns": 4907826
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 14336,
+              "pinned": 17,
+              "sync_ns": 5828884
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 14336,
+              "pinned": 17,
+              "sync_ns": 4833497
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 14336,
+              "pinned": 17,
+              "sync_ns": 6054858
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 14336,
+              "pinned": 17,
+              "sync_ns": 4954013
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 14336,
+              "pinned": 17,
+              "sync_ns": 5973265
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 14336,
+              "pinned": 17,
+              "sync_ns": 5500839
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 14336,
+              "pinned": 17,
+              "sync_ns": 8093101
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 14336,
+              "pinned": 17,
+              "sync_ns": 6066148
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 14336,
+              "pinned": 17,
+              "sync_ns": 5913633
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 14336,
+              "pinned": 17,
+              "sync_ns": 5315421
+            }
+          ]
+        }
+      }
+    },
+    {
+      "width": 170,
+      "distinct_pages": [
+        17,
+        17,
+        17,
+        17,
+        17,
+        17,
+        17,
+        17,
+        17,
+        17,
+        17,
+        17,
+        17,
+        17,
+        17,
+        17,
+        17,
+        17,
+        17,
+        17,
+        17,
+        17,
+        17,
+        17,
+        17,
+        17,
+        17,
+        17,
+        17,
+        17,
+        17,
+        17
+      ],
+      "results": {
+        "prior": {
+          "elapsed_ns": 328141457,
+          "sync_ns": 316361752,
+          "publications": [
+            {
+              "change_vectors": 170,
+              "change_bytes": 21760,
+              "record_bytes": 16384,
+              "pinned": 170,
+              "sync_ns": 12854753
+            },
+            {
+              "change_vectors": 170,
+              "change_bytes": 21760,
+              "record_bytes": 16384,
+              "pinned": 170,
+              "sync_ns": 11623584
+            },
+            {
+              "change_vectors": 170,
+              "change_bytes": 21760,
+              "record_bytes": 16384,
+              "pinned": 170,
+              "sync_ns": 11332318
+            },
+            {
+              "change_vectors": 170,
+              "change_bytes": 21760,
+              "record_bytes": 16384,
+              "pinned": 170,
+              "sync_ns": 10651951
+            },
+            {
+              "change_vectors": 170,
+              "change_bytes": 21760,
+              "record_bytes": 16384,
+              "pinned": 170,
+              "sync_ns": 10664033
+            },
+            {
+              "change_vectors": 170,
+              "change_bytes": 21760,
+              "record_bytes": 16384,
+              "pinned": 170,
+              "sync_ns": 16476887
+            },
+            {
+              "change_vectors": 170,
+              "change_bytes": 21760,
+              "record_bytes": 16384,
+              "pinned": 170,
+              "sync_ns": 10944379
+            },
+            {
+              "change_vectors": 170,
+              "change_bytes": 21760,
+              "record_bytes": 16384,
+              "pinned": 170,
+              "sync_ns": 12901811
+            },
+            {
+              "change_vectors": 170,
+              "change_bytes": 21760,
+              "record_bytes": 16384,
+              "pinned": 170,
+              "sync_ns": 10777767
+            },
+            {
+              "change_vectors": 170,
+              "change_bytes": 21760,
+              "record_bytes": 16384,
+              "pinned": 170,
+              "sync_ns": 6068283
+            },
+            {
+              "change_vectors": 170,
+              "change_bytes": 21760,
+              "record_bytes": 16384,
+              "pinned": 170,
+              "sync_ns": 5331631
+            },
+            {
+              "change_vectors": 170,
+              "change_bytes": 21760,
+              "record_bytes": 16384,
+              "pinned": 170,
+              "sync_ns": 6166346
+            },
+            {
+              "change_vectors": 170,
+              "change_bytes": 21760,
+              "record_bytes": 16384,
+              "pinned": 170,
+              "sync_ns": 5320030
+            },
+            {
+              "change_vectors": 170,
+              "change_bytes": 21760,
+              "record_bytes": 16384,
+              "pinned": 170,
+              "sync_ns": 6336707
+            },
+            {
+              "change_vectors": 170,
+              "change_bytes": 21760,
+              "record_bytes": 16384,
+              "pinned": 170,
+              "sync_ns": 6871390
+            },
+            {
+              "change_vectors": 170,
+              "change_bytes": 21760,
+              "record_bytes": 16384,
+              "pinned": 170,
+              "sync_ns": 6109350
+            },
+            {
+              "change_vectors": 170,
+              "change_bytes": 21760,
+              "record_bytes": 16384,
+              "pinned": 170,
+              "sync_ns": 5200705
+            },
+            {
+              "change_vectors": 170,
+              "change_bytes": 21760,
+              "record_bytes": 16384,
+              "pinned": 170,
+              "sync_ns": 6184591
+            },
+            {
+              "change_vectors": 170,
+              "change_bytes": 21760,
+              "record_bytes": 16384,
+              "pinned": 170,
+              "sync_ns": 15847897
+            },
+            {
+              "change_vectors": 170,
+              "change_bytes": 21760,
+              "record_bytes": 16384,
+              "pinned": 170,
+              "sync_ns": 6901786
+            },
+            {
+              "change_vectors": 170,
+              "change_bytes": 21760,
+              "record_bytes": 16384,
+              "pinned": 170,
+              "sync_ns": 11155736
+            },
+            {
+              "change_vectors": 170,
+              "change_bytes": 21760,
+              "record_bytes": 16384,
+              "pinned": 170,
+              "sync_ns": 9577005
+            },
+            {
+              "change_vectors": 170,
+              "change_bytes": 21760,
+              "record_bytes": 16384,
+              "pinned": 170,
+              "sync_ns": 7777259
+            },
+            {
+              "change_vectors": 170,
+              "change_bytes": 21760,
+              "record_bytes": 16384,
+              "pinned": 170,
+              "sync_ns": 15357217
+            },
+            {
+              "change_vectors": 170,
+              "change_bytes": 21760,
+              "record_bytes": 16384,
+              "pinned": 170,
+              "sync_ns": 6672726
+            },
+            {
+              "change_vectors": 170,
+              "change_bytes": 21760,
+              "record_bytes": 16384,
+              "pinned": 170,
+              "sync_ns": 6477721
+            },
+            {
+              "change_vectors": 170,
+              "change_bytes": 21760,
+              "record_bytes": 16384,
+              "pinned": 170,
+              "sync_ns": 15471281
+            },
+            {
+              "change_vectors": 170,
+              "change_bytes": 21760,
+              "record_bytes": 16384,
+              "pinned": 170,
+              "sync_ns": 12320721
+            },
+            {
+              "change_vectors": 170,
+              "change_bytes": 21760,
+              "record_bytes": 16384,
+              "pinned": 170,
+              "sync_ns": 12779252
+            },
+            {
+              "change_vectors": 170,
+              "change_bytes": 21760,
+              "record_bytes": 16384,
+              "pinned": 170,
+              "sync_ns": 10894947
+            },
+            {
+              "change_vectors": 170,
+              "change_bytes": 21760,
+              "record_bytes": 16384,
+              "pinned": 170,
+              "sync_ns": 12507231
+            },
+            {
+              "change_vectors": 170,
+              "change_bytes": 21760,
+              "record_bytes": 16384,
+              "pinned": 170,
+              "sync_ns": 10804457
+            }
+          ]
+        },
+        "inline": {
+          "elapsed_ns": 373545216,
+          "sync_ns": 338802801,
+          "publications": [
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 14336,
+              "pinned": 170,
+              "sync_ns": 6154896
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 14336,
+              "pinned": 170,
+              "sync_ns": 7400622
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 14336,
+              "pinned": 170,
+              "sync_ns": 5093244
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 14336,
+              "pinned": 170,
+              "sync_ns": 14587974
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 14336,
+              "pinned": 170,
+              "sync_ns": 10322633
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 14336,
+              "pinned": 170,
+              "sync_ns": 12997120
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 14336,
+              "pinned": 170,
+              "sync_ns": 13727550
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 14336,
+              "pinned": 170,
+              "sync_ns": 10970027
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 14336,
+              "pinned": 170,
+              "sync_ns": 13849770
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 14336,
+              "pinned": 170,
+              "sync_ns": 12313568
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 14336,
+              "pinned": 170,
+              "sync_ns": 8899945
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 14336,
+              "pinned": 170,
+              "sync_ns": 10645760
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 14336,
+              "pinned": 170,
+              "sync_ns": 12521959
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 14336,
+              "pinned": 170,
+              "sync_ns": 13800437
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 14336,
+              "pinned": 170,
+              "sync_ns": 9431833
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 14336,
+              "pinned": 170,
+              "sync_ns": 5779281
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 14336,
+              "pinned": 170,
+              "sync_ns": 15840964
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 14336,
+              "pinned": 170,
+              "sync_ns": 12712356
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 14336,
+              "pinned": 170,
+              "sync_ns": 11758036
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 14336,
+              "pinned": 170,
+              "sync_ns": 11960476
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 14336,
+              "pinned": 170,
+              "sync_ns": 8077852
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 14336,
+              "pinned": 170,
+              "sync_ns": 7874000
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 14336,
+              "pinned": 170,
+              "sync_ns": 9649561
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 14336,
+              "pinned": 170,
+              "sync_ns": 5319940
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 14336,
+              "pinned": 170,
+              "sync_ns": 6257497
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 14336,
+              "pinned": 170,
+              "sync_ns": 5525976
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 14336,
+              "pinned": 170,
+              "sync_ns": 9426272
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 14336,
+              "pinned": 170,
+              "sync_ns": 5813776
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 14336,
+              "pinned": 170,
+              "sync_ns": 23299275
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 14336,
+              "pinned": 170,
+              "sync_ns": 6875447
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 14336,
+              "pinned": 170,
+              "sync_ns": 16223201
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 14336,
+              "pinned": 170,
+              "sync_ns": 13691553
+            }
+          ]
+        },
+        "current": {
+          "elapsed_ns": 360309418,
+          "sync_ns": 336093695,
+          "publications": [
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 14336,
+              "pinned": 17,
+              "sync_ns": 11436863
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 14336,
+              "pinned": 17,
+              "sync_ns": 12920577
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 14336,
+              "pinned": 17,
+              "sync_ns": 9553952
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 14336,
+              "pinned": 17,
+              "sync_ns": 13040862
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 14336,
+              "pinned": 17,
+              "sync_ns": 10095858
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 14336,
+              "pinned": 17,
+              "sync_ns": 12120345
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 14336,
+              "pinned": 17,
+              "sync_ns": 8934699
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 14336,
+              "pinned": 17,
+              "sync_ns": 5597489
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 14336,
+              "pinned": 17,
+              "sync_ns": 8245116
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 14336,
+              "pinned": 17,
+              "sync_ns": 5359143
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 14336,
+              "pinned": 17,
+              "sync_ns": 8912378
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 14336,
+              "pinned": 17,
+              "sync_ns": 6196353
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 14336,
+              "pinned": 17,
+              "sync_ns": 8302875
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 14336,
+              "pinned": 17,
+              "sync_ns": 5570399
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 14336,
+              "pinned": 17,
+              "sync_ns": 6656246
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 14336,
+              "pinned": 17,
+              "sync_ns": 6262377
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 14336,
+              "pinned": 17,
+              "sync_ns": 6392812
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 14336,
+              "pinned": 17,
+              "sync_ns": 10046505
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 14336,
+              "pinned": 17,
+              "sync_ns": 7390914
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 14336,
+              "pinned": 17,
+              "sync_ns": 12337883
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 14336,
+              "pinned": 17,
+              "sync_ns": 13807400
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 14336,
+              "pinned": 17,
+              "sync_ns": 11994830
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 14336,
+              "pinned": 17,
+              "sync_ns": 12691247
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 14336,
+              "pinned": 17,
+              "sync_ns": 5034774
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 14336,
+              "pinned": 17,
+              "sync_ns": 13371873
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 14336,
+              "pinned": 17,
+              "sync_ns": 11223744
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 14336,
+              "pinned": 17,
+              "sync_ns": 12138008
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 14336,
+              "pinned": 17,
+              "sync_ns": 11244923
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 14336,
+              "pinned": 17,
+              "sync_ns": 22992910
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 14336,
+              "pinned": 17,
+              "sync_ns": 20275523
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 14336,
+              "pinned": 17,
+              "sync_ns": 11008940
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 14336,
+              "pinned": 17,
+              "sync_ns": 14935877
+            }
+          ]
+        }
+      }
+    },
+    {
+      "width": 2048,
+      "distinct_pages": [
+        17,
+        17,
+        17,
+        17,
+        17,
+        17,
+        17,
+        17,
+        17,
+        17,
+        17,
+        17,
+        17,
+        17,
+        17,
+        17,
+        17,
+        17,
+        17,
+        17,
+        17,
+        17,
+        17,
+        17,
+        17,
+        17,
+        17,
+        17,
+        17,
+        17,
+        17,
+        17
+      ],
+      "results": {
+        "prior": {
+          "elapsed_ns": 392051892,
+          "sync_ns": 334754094,
+          "publications": [
+            {
+              "change_vectors": 2048,
+              "change_bytes": 262144,
+              "record_bytes": 131072,
+              "pinned": 2048,
+              "sync_ns": 10086119
+            },
+            {
+              "change_vectors": 2048,
+              "change_bytes": 262144,
+              "record_bytes": 131072,
+              "pinned": 2048,
+              "sync_ns": 10391823
+            },
+            {
+              "change_vectors": 2048,
+              "change_bytes": 262144,
+              "record_bytes": 131072,
+              "pinned": 2048,
+              "sync_ns": 8328954
+            },
+            {
+              "change_vectors": 2048,
+              "change_bytes": 262144,
+              "record_bytes": 131072,
+              "pinned": 2048,
+              "sync_ns": 9887918
+            },
+            {
+              "change_vectors": 2048,
+              "change_bytes": 262144,
+              "record_bytes": 131072,
+              "pinned": 2048,
+              "sync_ns": 10304459
+            },
+            {
+              "change_vectors": 2048,
+              "change_bytes": 262144,
+              "record_bytes": 131072,
+              "pinned": 2048,
+              "sync_ns": 10793056
+            },
+            {
+              "change_vectors": 2048,
+              "change_bytes": 262144,
+              "record_bytes": 131072,
+              "pinned": 2048,
+              "sync_ns": 11980263
+            },
+            {
+              "change_vectors": 2048,
+              "change_bytes": 262144,
+              "record_bytes": 131072,
+              "pinned": 2048,
+              "sync_ns": 16799773
+            },
+            {
+              "change_vectors": 2048,
+              "change_bytes": 262144,
+              "record_bytes": 131072,
+              "pinned": 2048,
+              "sync_ns": 9893739
+            },
+            {
+              "change_vectors": 2048,
+              "change_bytes": 262144,
+              "record_bytes": 131072,
+              "pinned": 2048,
+              "sync_ns": 11532813
+            },
+            {
+              "change_vectors": 2048,
+              "change_bytes": 262144,
+              "record_bytes": 131072,
+              "pinned": 2048,
+              "sync_ns": 12321213
+            },
+            {
+              "change_vectors": 2048,
+              "change_bytes": 262144,
+              "record_bytes": 131072,
+              "pinned": 2048,
+              "sync_ns": 11330373
+            },
+            {
+              "change_vectors": 2048,
+              "change_bytes": 262144,
+              "record_bytes": 131072,
+              "pinned": 2048,
+              "sync_ns": 10311322
+            },
+            {
+              "change_vectors": 2048,
+              "change_bytes": 262144,
+              "record_bytes": 131072,
+              "pinned": 2048,
+              "sync_ns": 8078354
+            },
+            {
+              "change_vectors": 2048,
+              "change_bytes": 262144,
+              "record_bytes": 131072,
+              "pinned": 2048,
+              "sync_ns": 6266354
+            },
+            {
+              "change_vectors": 2048,
+              "change_bytes": 262144,
+              "record_bytes": 131072,
+              "pinned": 2048,
+              "sync_ns": 6506214
+            },
+            {
+              "change_vectors": 2048,
+              "change_bytes": 262144,
+              "record_bytes": 131072,
+              "pinned": 2048,
+              "sync_ns": 9977886
+            },
+            {
+              "change_vectors": 2048,
+              "change_bytes": 262144,
+              "record_bytes": 131072,
+              "pinned": 2048,
+              "sync_ns": 6419742
+            },
+            {
+              "change_vectors": 2048,
+              "change_bytes": 262144,
+              "record_bytes": 131072,
+              "pinned": 2048,
+              "sync_ns": 6439009
+            },
+            {
+              "change_vectors": 2048,
+              "change_bytes": 262144,
+              "record_bytes": 131072,
+              "pinned": 2048,
+              "sync_ns": 5671800
+            },
+            {
+              "change_vectors": 2048,
+              "change_bytes": 262144,
+              "record_bytes": 131072,
+              "pinned": 2048,
+              "sync_ns": 6860228
+            },
+            {
+              "change_vectors": 2048,
+              "change_bytes": 262144,
+              "record_bytes": 131072,
+              "pinned": 2048,
+              "sync_ns": 12900959
+            },
+            {
+              "change_vectors": 2048,
+              "change_bytes": 262144,
+              "record_bytes": 131072,
+              "pinned": 2048,
+              "sync_ns": 7777870
+            },
+            {
+              "change_vectors": 2048,
+              "change_bytes": 262144,
+              "record_bytes": 131072,
+              "pinned": 2048,
+              "sync_ns": 13600361
+            },
+            {
+              "change_vectors": 2048,
+              "change_bytes": 262144,
+              "record_bytes": 131072,
+              "pinned": 2048,
+              "sync_ns": 11952721
+            },
+            {
+              "change_vectors": 2048,
+              "change_bytes": 262144,
+              "record_bytes": 131072,
+              "pinned": 2048,
+              "sync_ns": 14640733
+            },
+            {
+              "change_vectors": 2048,
+              "change_bytes": 262144,
+              "record_bytes": 131072,
+              "pinned": 2048,
+              "sync_ns": 12719299
+            },
+            {
+              "change_vectors": 2048,
+              "change_bytes": 262144,
+              "record_bytes": 131072,
+              "pinned": 2048,
+              "sync_ns": 10576861
+            },
+            {
+              "change_vectors": 2048,
+              "change_bytes": 262144,
+              "record_bytes": 131072,
+              "pinned": 2048,
+              "sync_ns": 10505686
+            },
+            {
+              "change_vectors": 2048,
+              "change_bytes": 262144,
+              "record_bytes": 131072,
+              "pinned": 2048,
+              "sync_ns": 12409909
+            },
+            {
+              "change_vectors": 2048,
+              "change_bytes": 262144,
+              "record_bytes": 131072,
+              "pinned": 2048,
+              "sync_ns": 11597775
+            },
+            {
+              "change_vectors": 2048,
+              "change_bytes": 262144,
+              "record_bytes": 131072,
+              "pinned": 2048,
+              "sync_ns": 15890508
+            }
+          ]
+        },
+        "inline": {
+          "elapsed_ns": 344763809,
+          "sync_ns": 305220504,
+          "publications": [
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 114688,
+              "pinned": 2048,
+              "sync_ns": 6479774
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 114688,
+              "pinned": 2048,
+              "sync_ns": 6582187
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 114688,
+              "pinned": 2048,
+              "sync_ns": 9091153
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 114688,
+              "pinned": 2048,
+              "sync_ns": 14988445
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 114688,
+              "pinned": 2048,
+              "sync_ns": 11168379
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 114688,
+              "pinned": 2048,
+              "sync_ns": 11803130
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 114688,
+              "pinned": 2048,
+              "sync_ns": 14281238
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 114688,
+              "pinned": 2048,
+              "sync_ns": 10214000
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 114688,
+              "pinned": 2048,
+              "sync_ns": 9215276
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 114688,
+              "pinned": 2048,
+              "sync_ns": 9810603
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 114688,
+              "pinned": 2048,
+              "sync_ns": 9004020
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 114688,
+              "pinned": 2048,
+              "sync_ns": 10272530
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 114688,
+              "pinned": 2048,
+              "sync_ns": 10091460
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 114688,
+              "pinned": 2048,
+              "sync_ns": 10606756
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 114688,
+              "pinned": 2048,
+              "sync_ns": 11936330
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 114688,
+              "pinned": 2048,
+              "sync_ns": 11709044
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 114688,
+              "pinned": 2048,
+              "sync_ns": 5376235
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 114688,
+              "pinned": 2048,
+              "sync_ns": 7103835
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 114688,
+              "pinned": 2048,
+              "sync_ns": 5292428
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 114688,
+              "pinned": 2048,
+              "sync_ns": 7911771
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 114688,
+              "pinned": 2048,
+              "sync_ns": 5564568
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 114688,
+              "pinned": 2048,
+              "sync_ns": 10642232
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 114688,
+              "pinned": 2048,
+              "sync_ns": 5383679
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 114688,
+              "pinned": 2048,
+              "sync_ns": 6560776
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 114688,
+              "pinned": 2048,
+              "sync_ns": 5392205
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 114688,
+              "pinned": 2048,
+              "sync_ns": 6545629
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 114688,
+              "pinned": 2048,
+              "sync_ns": 12240100
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 114688,
+              "pinned": 2048,
+              "sync_ns": 14237768
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 114688,
+              "pinned": 2048,
+              "sync_ns": 12404869
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 114688,
+              "pinned": 2048,
+              "sync_ns": 10035886
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 114688,
+              "pinned": 2048,
+              "sync_ns": 12948269
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 114688,
+              "pinned": 2048,
+              "sync_ns": 10325929
+            }
+          ]
+        },
+        "current": {
+          "elapsed_ns": 355306846,
+          "sync_ns": 304972236,
+          "publications": [
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 114688,
+              "pinned": 17,
+              "sync_ns": 7179157
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 114688,
+              "pinned": 17,
+              "sync_ns": 8858377
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 114688,
+              "pinned": 17,
+              "sync_ns": 5347731
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 114688,
+              "pinned": 17,
+              "sync_ns": 12889438
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 114688,
+              "pinned": 17,
+              "sync_ns": 10455332
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 114688,
+              "pinned": 17,
+              "sync_ns": 11296540
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 114688,
+              "pinned": 17,
+              "sync_ns": 12439754
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 114688,
+              "pinned": 17,
+              "sync_ns": 11175142
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 114688,
+              "pinned": 17,
+              "sync_ns": 12902473
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 114688,
+              "pinned": 17,
+              "sync_ns": 11202103
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 114688,
+              "pinned": 17,
+              "sync_ns": 7585880
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 114688,
+              "pinned": 17,
+              "sync_ns": 11090864
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 114688,
+              "pinned": 17,
+              "sync_ns": 11249832
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 114688,
+              "pinned": 17,
+              "sync_ns": 13958363
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 114688,
+              "pinned": 17,
+              "sync_ns": 9025149
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 114688,
+              "pinned": 17,
+              "sync_ns": 11481557
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 114688,
+              "pinned": 17,
+              "sync_ns": 5660047
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 114688,
+              "pinned": 17,
+              "sync_ns": 6985403
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 114688,
+              "pinned": 17,
+              "sync_ns": 8033519
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 114688,
+              "pinned": 17,
+              "sync_ns": 7399210
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 114688,
+              "pinned": 17,
+              "sync_ns": 5265687
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 114688,
+              "pinned": 17,
+              "sync_ns": 6510813
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 114688,
+              "pinned": 17,
+              "sync_ns": 6738530
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 114688,
+              "pinned": 17,
+              "sync_ns": 9664999
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 114688,
+              "pinned": 17,
+              "sync_ns": 6495434
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 114688,
+              "pinned": 17,
+              "sync_ns": 6524909
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 114688,
+              "pinned": 17,
+              "sync_ns": 8851284
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 114688,
+              "pinned": 17,
+              "sync_ns": 13989983
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 114688,
+              "pinned": 17,
+              "sync_ns": 11785727
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 114688,
+              "pinned": 17,
+              "sync_ns": 12572814
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 114688,
+              "pinned": 17,
+              "sync_ns": 9028656
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 114688,
+              "pinned": 17,
+              "sync_ns": 11327529
+            }
+          ]
+        }
+      }
+    },
+    {
+      "width": 5409,
+      "distinct_pages": [
+        17,
+        17,
+        17,
+        17,
+        17,
+        17,
+        17,
+        17,
+        17,
+        17,
+        17,
+        17,
+        17,
+        17,
+        17,
+        17,
+        17,
+        17,
+        17,
+        17,
+        17,
+        17,
+        17,
+        17,
+        17,
+        17,
+        17,
+        17,
+        17,
+        17,
+        17,
+        17
+      ],
+      "results": {
+        "prior": {
+          "elapsed_ns": 403236023,
+          "sync_ns": 317230307,
+          "publications": [
+            {
+              "change_vectors": 5409,
+              "change_bytes": 692352,
+              "record_bytes": 524288,
+              "pinned": 5409,
+              "sync_ns": 16509488
+            },
+            {
+              "change_vectors": 5409,
+              "change_bytes": 692352,
+              "record_bytes": 524288,
+              "pinned": 5409,
+              "sync_ns": 10934020
+            },
+            {
+              "change_vectors": 5409,
+              "change_bytes": 692352,
+              "record_bytes": 524288,
+              "pinned": 5409,
+              "sync_ns": 8540761
+            },
+            {
+              "change_vectors": 5409,
+              "change_bytes": 692352,
+              "record_bytes": 524288,
+              "pinned": 5409,
+              "sync_ns": 13162580
+            },
+            {
+              "change_vectors": 5409,
+              "change_bytes": 692352,
+              "record_bytes": 524288,
+              "pinned": 5409,
+              "sync_ns": 6083000
+            },
+            {
+              "change_vectors": 5409,
+              "change_bytes": 692352,
+              "record_bytes": 524288,
+              "pinned": 5409,
+              "sync_ns": 9105981
+            },
+            {
+              "change_vectors": 5409,
+              "change_bytes": 692352,
+              "record_bytes": 524288,
+              "pinned": 5409,
+              "sync_ns": 10742592
+            },
+            {
+              "change_vectors": 5409,
+              "change_bytes": 692352,
+              "record_bytes": 524288,
+              "pinned": 5409,
+              "sync_ns": 11956078
+            },
+            {
+              "change_vectors": 5409,
+              "change_bytes": 692352,
+              "record_bytes": 524288,
+              "pinned": 5409,
+              "sync_ns": 8568112
+            },
+            {
+              "change_vectors": 5409,
+              "change_bytes": 692352,
+              "record_bytes": 524288,
+              "pinned": 5409,
+              "sync_ns": 11779015
+            },
+            {
+              "change_vectors": 5409,
+              "change_bytes": 692352,
+              "record_bytes": 524288,
+              "pinned": 5409,
+              "sync_ns": 7084029
+            },
+            {
+              "change_vectors": 5409,
+              "change_bytes": 692352,
+              "record_bytes": 524288,
+              "pinned": 5409,
+              "sync_ns": 11197144
+            },
+            {
+              "change_vectors": 5409,
+              "change_bytes": 692352,
+              "record_bytes": 524288,
+              "pinned": 5409,
+              "sync_ns": 9212541
+            },
+            {
+              "change_vectors": 5409,
+              "change_bytes": 692352,
+              "record_bytes": 524288,
+              "pinned": 5409,
+              "sync_ns": 10772778
+            },
+            {
+              "change_vectors": 5409,
+              "change_bytes": 692352,
+              "record_bytes": 524288,
+              "pinned": 5409,
+              "sync_ns": 9596882
+            },
+            {
+              "change_vectors": 5409,
+              "change_bytes": 692352,
+              "record_bytes": 524288,
+              "pinned": 5409,
+              "sync_ns": 11731776
+            },
+            {
+              "change_vectors": 5409,
+              "change_bytes": 692352,
+              "record_bytes": 524288,
+              "pinned": 5409,
+              "sync_ns": 8423781
+            },
+            {
+              "change_vectors": 5409,
+              "change_bytes": 692352,
+              "record_bytes": 524288,
+              "pinned": 5409,
+              "sync_ns": 17452658
+            },
+            {
+              "change_vectors": 5409,
+              "change_bytes": 692352,
+              "record_bytes": 524288,
+              "pinned": 5409,
+              "sync_ns": 6530470
+            },
+            {
+              "change_vectors": 5409,
+              "change_bytes": 692352,
+              "record_bytes": 524288,
+              "pinned": 5409,
+              "sync_ns": 6643161
+            },
+            {
+              "change_vectors": 5409,
+              "change_bytes": 692352,
+              "record_bytes": 524288,
+              "pinned": 5409,
+              "sync_ns": 5872897
+            },
+            {
+              "change_vectors": 5409,
+              "change_bytes": 692352,
+              "record_bytes": 524288,
+              "pinned": 5409,
+              "sync_ns": 7812355
+            },
+            {
+              "change_vectors": 5409,
+              "change_bytes": 692352,
+              "record_bytes": 524288,
+              "pinned": 5409,
+              "sync_ns": 9064804
+            },
+            {
+              "change_vectors": 5409,
+              "change_bytes": 692352,
+              "record_bytes": 524288,
+              "pinned": 5409,
+              "sync_ns": 7969069
+            },
+            {
+              "change_vectors": 5409,
+              "change_bytes": 692352,
+              "record_bytes": 524288,
+              "pinned": 5409,
+              "sync_ns": 8785650
+            },
+            {
+              "change_vectors": 5409,
+              "change_bytes": 692352,
+              "record_bytes": 524288,
+              "pinned": 5409,
+              "sync_ns": 9071687
+            },
+            {
+              "change_vectors": 5409,
+              "change_bytes": 692352,
+              "record_bytes": 524288,
+              "pinned": 5409,
+              "sync_ns": 8429613
+            },
+            {
+              "change_vectors": 5409,
+              "change_bytes": 692352,
+              "record_bytes": 524288,
+              "pinned": 5409,
+              "sync_ns": 9253488
+            },
+            {
+              "change_vectors": 5409,
+              "change_bytes": 692352,
+              "record_bytes": 524288,
+              "pinned": 5409,
+              "sync_ns": 8894545
+            },
+            {
+              "change_vectors": 5409,
+              "change_bytes": 692352,
+              "record_bytes": 524288,
+              "pinned": 5409,
+              "sync_ns": 9990320
+            },
+            {
+              "change_vectors": 5409,
+              "change_bytes": 692352,
+              "record_bytes": 524288,
+              "pinned": 5409,
+              "sync_ns": 9339199
+            },
+            {
+              "change_vectors": 5409,
+              "change_bytes": 692352,
+              "record_bytes": 524288,
+              "pinned": 5409,
+              "sync_ns": 16719833
+            }
+          ]
+        },
+        "inline": {
+          "elapsed_ns": 356560028,
+          "sync_ns": 294180896,
+          "publications": [
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 458752,
+              "pinned": 5409,
+              "sync_ns": 7073108
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 458752,
+              "pinned": 5409,
+              "sync_ns": 7218030
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 458752,
+              "pinned": 5409,
+              "sync_ns": 5781285
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 458752,
+              "pinned": 5409,
+              "sync_ns": 6961518
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 458752,
+              "pinned": 5409,
+              "sync_ns": 5745838
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 458752,
+              "pinned": 5409,
+              "sync_ns": 8287847
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 458752,
+              "pinned": 5409,
+              "sync_ns": 8585896
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 458752,
+              "pinned": 5409,
+              "sync_ns": 26579057
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 458752,
+              "pinned": 5409,
+              "sync_ns": 14612410
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 458752,
+              "pinned": 5409,
+              "sync_ns": 11581805
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 458752,
+              "pinned": 5409,
+              "sync_ns": 11201272
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 458752,
+              "pinned": 5409,
+              "sync_ns": 10610233
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 458752,
+              "pinned": 5409,
+              "sync_ns": 11228132
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 458752,
+              "pinned": 5409,
+              "sync_ns": 7932459
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 458752,
+              "pinned": 5409,
+              "sync_ns": 7925367
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 458752,
+              "pinned": 5409,
+              "sync_ns": 6872061
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 458752,
+              "pinned": 5409,
+              "sync_ns": 10568094
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 458752,
+              "pinned": 5409,
+              "sync_ns": 10209010
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 458752,
+              "pinned": 5409,
+              "sync_ns": 11686692
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 458752,
+              "pinned": 5409,
+              "sync_ns": 9807817
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 458752,
+              "pinned": 5409,
+              "sync_ns": 12738505
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 458752,
+              "pinned": 5409,
+              "sync_ns": 11846912
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 458752,
+              "pinned": 5409,
+              "sync_ns": 7323157
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 458752,
+              "pinned": 5409,
+              "sync_ns": 6791960
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 458752,
+              "pinned": 5409,
+              "sync_ns": 5740448
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 458752,
+              "pinned": 5409,
+              "sync_ns": 7084840
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 458752,
+              "pinned": 5409,
+              "sync_ns": 5757490
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 458752,
+              "pinned": 5409,
+              "sync_ns": 8806529
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 458752,
+              "pinned": 5409,
+              "sync_ns": 6663319
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 458752,
+              "pinned": 5409,
+              "sync_ns": 7575179
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 458752,
+              "pinned": 5409,
+              "sync_ns": 6567489
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 458752,
+              "pinned": 5409,
+              "sync_ns": 6817137
+            }
+          ]
+        },
+        "current": {
+          "elapsed_ns": 365719550,
+          "sync_ns": 300297802,
+          "publications": [
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 458752,
+              "pinned": 17,
+              "sync_ns": 15747810
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 458752,
+              "pinned": 17,
+              "sync_ns": 15265004
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 458752,
+              "pinned": 17,
+              "sync_ns": 8857134
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 458752,
+              "pinned": 17,
+              "sync_ns": 12233288
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 458752,
+              "pinned": 17,
+              "sync_ns": 6715557
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 458752,
+              "pinned": 17,
+              "sync_ns": 6191955
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 458752,
+              "pinned": 17,
+              "sync_ns": 6740173
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 458752,
+              "pinned": 17,
+              "sync_ns": 8186296
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 458752,
+              "pinned": 17,
+              "sync_ns": 8322922
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 458752,
+              "pinned": 17,
+              "sync_ns": 5612608
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 458752,
+              "pinned": 17,
+              "sync_ns": 6798663
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 458752,
+              "pinned": 17,
+              "sync_ns": 10306643
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 458752,
+              "pinned": 17,
+              "sync_ns": 7952378
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 458752,
+              "pinned": 17,
+              "sync_ns": 5942146
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 458752,
+              "pinned": 17,
+              "sync_ns": 9002888
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 458752,
+              "pinned": 17,
+              "sync_ns": 7680898
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 458752,
+              "pinned": 17,
+              "sync_ns": 7987413
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 458752,
+              "pinned": 17,
+              "sync_ns": 5911369
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 458752,
+              "pinned": 17,
+              "sync_ns": 10292677
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 458752,
+              "pinned": 17,
+              "sync_ns": 6835713
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 458752,
+              "pinned": 17,
+              "sync_ns": 11179040
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 458752,
+              "pinned": 17,
+              "sync_ns": 13459357
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 458752,
+              "pinned": 17,
+              "sync_ns": 10553997
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 458752,
+              "pinned": 17,
+              "sync_ns": 12444975
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 458752,
+              "pinned": 17,
+              "sync_ns": 8055530
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 458752,
+              "pinned": 17,
+              "sync_ns": 10039071
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 458752,
+              "pinned": 17,
+              "sync_ns": 9728419
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 458752,
+              "pinned": 17,
+              "sync_ns": 10488224
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 458752,
+              "pinned": 17,
+              "sync_ns": 13664061
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 458752,
+              "pinned": 17,
+              "sync_ns": 10342811
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 458752,
+              "pinned": 17,
+              "sync_ns": 9284105
+            },
+            {
+              "change_vectors": 0,
+              "change_bytes": 0,
+              "record_bytes": 458752,
+              "pinned": 17,
+              "sync_ns": 8474677
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

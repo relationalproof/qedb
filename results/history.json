@@ -102,5 +102,17 @@
   ["adapt-confirm-prior.json", "Baseline bursts confirmation", "6c97485"],
   ["adapt-confirm.json", "Final bursts confirmation", "6471a5f"],
   ["adapt-continuous.json", "Final continuous vs SQL", "6471a5f"],
-  ["adapt-waves.json", "Final bursts vs SQL", "6471a5f"]
+  ["adapt-waves.json", "Final bursts vs SQL", "6471a5f"],
+  ["stage-cpu.json", "Staging tmpfs", "b76ae8c"],
+  ["stage-cpu-repeat.json", "Staging tmpfs repeat", "b76ae8c"],
+  ["stage-large.json", "Staging 64K", "b76ae8c"],
+  ["stage-large-repeat.json", "Staging 64K repeat", "b76ae8c"],
+  ["stage-disk.json", "Staging disk", "b76ae8c"],
+  ["stage-disk-repeat.json", "Staging disk repeat", "b76ae8c"],
+  ["stage-disk-separate.json", "Staging 16 rounds", "b76ae8c"],
+  ["stage-prior.json", "Prior staging", "7118da0"],
+  ["stage-paired.json", "Reduced staging", "b76ae8c"],
+  ["stage-prior-repeat.json", "Prior staging repeat", "7118da0"],
+  ["stage-paired-repeat.json", "Reduced staging repeat", "b76ae8c"],
+  ["stage-controls.json", "Reduced staging vs SQL", "b76ae8c"]
 ]

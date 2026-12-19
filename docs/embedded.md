@@ -311,6 +311,42 @@ lookup throughput, sync time and publication lock waits.
 See the [mixed workload study](../results/embedded-mixed.md) for
 throughput, write latency and the number of requests per publication.
 
+### Preparing a group during sync
+
+Use `writer.into_pipelined(limit)?` when a second transaction can run
+while the first waits for storage. The returned `GroupedWriter` has the
+same methods, request limit and queue capacity. A limit of one gives each
+nonempty change its own publication. Submit both transactions before
+waiting to keep work available for the preparation thread.
+
+```rust
+let shared = writer.into_pipelined(1)?;
+let first = shared.submit(vec![Edit::Increment(7, 1)])?;
+let second = shared.submit(vec![Edit::Increment(7, 2)])?;
+let a = first.wait();
+let b = second.wait();
+a?;
+b?;
+```
+
+One thread applies transactions in queue order to a private tree. It can
+work one group ahead of the publisher. When the queue empties, it waits
+for the publisher to become available and checks for late arrivals up to
+the same limit. There is no timed collection window. With one caller
+waiting after every submission, the extra thread has no work to overlap.
+
+Only the publisher writes the file. It holds references to the completed
+group's page versions while the next group changes the tree. After sync
+it installs those pages and refreshes the reader view before completing
+receipts. Failure closes the handoff, so a prepared successor cannot
+reach disk. Reopen to check the uncertain group's outcome. Dropping the
+last handle joins both threads.
+
+Budget memory for the syncing group, one group in preparation and the
+bounded queue. Each request may contain many edits. Staged records can
+retain page images until publication, especially for structural edits.
+The file format and sync policy stay the same.
+
 ### Adaptive collection
 
 To allow a brief wait during bursts, replace `writer.into_grouped(64)?`

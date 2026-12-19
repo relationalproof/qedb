@@ -168,6 +168,16 @@ also exercise group limits of one and three and eight writers incrementing
 the same key. These are execution tests. The arithmetic proofs do not
 establish thread safety or power-loss durability.
 
+For `into_pipelined`, a test build signals after applying the first
+transaction of each group. While the first sync is paused, the test
+requires a second signal for a transaction that grows the tree, with
+unchanged file size. A third group starts during the second sync. Each
+of the first two syncs is failed in turn in separate runs. The test
+checks receipts and reopens the file to exclude every later edit.
+It runs on all three formats with indexed and compact tree readers.
+At a group limit of one, the writer suite also compares whole files
+against direct writes at 169 and 170 edits per transaction.
+
 The [grouped reader tests](../embedded/src/group_check.rt) also hold
 publication at file sync during a tree split. A second request deletes
 the new rows before hitting a duplicate and rolling back. Readers must

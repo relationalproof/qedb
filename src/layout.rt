@@ -1,0 +1,80 @@
+#![dialect(Rattle)]
+
+// Partition a level into groups of 2..200 children. At 201, taking the
+// usual 200 would strand one child on the next page, so leave two.
+#[total]
+pub fn fanout(remaining: usize) -> usize
+    ensures available { result ≤ remaining }
+    ensures capacity { result ≤ 200 }
+    ensures progress { 2 ≤ remaining → 2 ≤ result }
+    ensures balanced { 2 ≤ remaining → remaining ≢ result + 1 }
+    ensures fits { remaining ≤ 200 → result ≡ remaining }
+    ensures bytes { 12 + (result - 1) * 15 ≤ 4096 }
+{
+    if remaining <= 200 {
+        return remaining;
+    }
+    if remaining == 201 {
+        return 199;
+    }
+    200
+}
+
+// Native nodes have 32 header bytes and 16 bytes per entry. The same
+// split handles a full node plus one entry and a pair being redistributed.
+pub const CAPACITY: usize = 254;
+pub const MINIMUM: usize = 127;
+
+#[total]
+pub fn split_point(n: usize) -> usize
+    ensures within { result ≤ n }
+    ensures order { result ≤ n - result }
+    ensures even { n - result ≤ result + 1 }
+    ensures left { 255 ≤ n → n ≤ 508 → 127 ≤ result × result ≤ 254 }
+    ensures right { 255 ≤ n → n ≤ 508 → 127 ≤ n - result × n - result ≤ 254 }
+{
+    n / 2
+}
+
+#[total]
+pub fn fits(n: usize) -> bool
+    ensures { result ≡ leb (32 + n * 16) 4096 }
+{
+    n <= CAPACITY
+}
+
+// Preserve every entry in order when splitting or merging siblings.
+pub fn split(entries: &mut Vec<(i64, i64)>) -> Vec<(i64, i64)>
+    ensures contents { entries.new ++ result ≡ entries.old }
+    ensures left { 255 ≤ length entries.old → length entries.old ≤ 508 → 127 ≤ length entries.new × length entries.new ≤ 254 }
+    ensures right { 255 ≤ length entries.old → length entries.old ≤ 508 → 127 ≤ length result × length result ≤ 254 }
+    ensures halves { length entries.new ≤ length result × length result ≤ length entries.new + 1 }
+{
+    let pivot = split_point(entries.len());
+    entries.split_off(pivot)
+}
+
+pub fn join(left: &mut Vec<(i64, i64)>, right: &mut Vec<(i64, i64)>)
+    ensures contents { left.new ≡ left.old ++ right.old }
+    ensures empty { right.new ≡ [] }
+{
+    left.append(right);
+}
+
+// For both leaf rows and child links, preserve the prefix and the suffix.
+// A successful removal must report the exact entry taken out.
+pub fn insert(entries: &mut Vec<(i64, i64)>, index: usize, entry: (i64, i64))
+    ensures contents { entries.new ≡ take index entries.old ++ entry ∷ drop index entries.old }
+{
+    entries.insert(index, entry);
+}
+
+ghost { from native.List use get_elem? };
+
+pub fn remove(entries: &mut Vec<(i64, i64)>, index: usize) -> (i64, i64)
+    ensures removed { get_elem? entries.old index ≡ Some result }
+    ensures contents { entries.new ≡ take index entries.old ++ drop (index + 1) entries.old }
+    ensures size { length entries.old ≡ length entries.new + 1 }
+{
+    entries.remove(index)
+}

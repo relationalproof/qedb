@@ -1,0 +1,323 @@
+// SQLite file format 3, UTF-8, 4096-byte pages, one rowid table.
+// https://www.sqlite.org/fileformat2.html
+use crate::{DbResult, Rows, sql};
+
+const SIZE: usize = 4096;
+const MAGIC: &[u8] = b"SQLite format 3\0";
+const BAD: &str = "invalid or unsupported SQLite snapshot";
+
+fn put16(page: &mut [u8], pos: usize, n: usize) {
+    page[pos..pos + 2].copy_from_slice(&(n as u16).to_be_bytes());
+}
+
+fn put32(page: &mut [u8], pos: usize, n: usize) {
+    page[pos..pos + 4].copy_from_slice(&(n as u32).to_be_bytes());
+}
+
+fn varint(out: &mut Vec<u8>, mut n: u64) {
+    // The ninth byte contributes all eight bits, including for negative rowids.
+    let mut bytes = [0u8; 9];
+    let mut i = 8;
+    let wide = n >= 1u64 << 56;
+    if wide {
+        bytes[i] = n as u8;
+        n >>= 8;
+    } else {
+        bytes[i] = (n & 127) as u8;
+        n >>= 7;
+    }
+    while n > 0 || (wide && i > 0) {
+        i -= 1;
+        bytes[i] = (n & 127) as u8 | 128;
+        n >>= 7;
+    }
+    out.extend_from_slice(&bytes[i..]);
+}
+
+struct Page {
+    bytes: Vec<u8>,
+    header: usize,
+    count: usize,
+    end: usize,
+}
+
+impl Page {
+    fn new(header: usize, kind: u8) -> Self {
+        let mut bytes = vec![0; SIZE];
+        bytes[header] = kind;
+        put16(&mut bytes, header + 5, SIZE);
+        Page {
+            bytes,
+            header,
+            count: 0,
+            end: SIZE,
+        }
+    }
+
+    fn push(&mut self, cell: &[u8]) -> DbResult<()> {
+        let width = if self.bytes[self.header] == 5 { 12 } else { 8 };
+        let slot = self.header + width + 2 * self.count;
+        if slot + 2 + cell.len() > self.end {
+            return Err("SQLite page full");
+        }
+        self.end -= cell.len();
+        self.bytes[self.end..self.end + cell.len()].copy_from_slice(cell);
+        put16(&mut self.bytes, slot, self.end);
+        self.count += 1;
+        put16(&mut self.bytes, self.header + 3, self.count);
+        put16(&mut self.bytes, self.header + 5, self.end);
+        Ok(())
+    }
+}
+
+fn catalog(pages: usize) -> DbResult<Vec<u8>> {
+    let mut page = Page::new(100, 13);
+    page.bytes[..16].copy_from_slice(MAGIC);
+    put16(&mut page.bytes, 16, SIZE);
+    page.bytes[18..24].copy_from_slice(&[1, 1, 0, 64, 32, 32]);
+    for (pos, n) in [(24, 1), (28, pages), (40, 1), (44, 4), (56, 1), (92, 1)] {
+        put32(&mut page.bytes, pos, n);
+    }
+    // sqlite_schema(type, name, tbl_name, rootpage, sql).
+    let mut record = vec![0, 23, 17, 17, 1];
+    varint(&mut record, 13 + 2 * sql::SCHEMA.len() as u64);
+    record[0] = record.len() as u8;
+    record.extend_from_slice(b"tablekvkv\x02");
+    record.extend_from_slice(sql::SCHEMA.as_bytes());
+    let mut cell = vec![record.len() as u8, 1];
+    cell.extend_from_slice(&record);
+    page.push(&cell)?;
+    Ok(page.bytes)
+}
+
+fn append_page(file: &mut Vec<u8>, page: Page) -> DbResult<usize> {
+    // Stay below SQLite's reserved lock-byte page.
+    if file.len() >= 1 << 30 {
+        return Err("snapshot too large");
+    }
+    file.extend_from_slice(&page.bytes);
+    Ok(file.len() / SIZE)
+}
+
+pub fn encode(rows: &Rows) -> DbResult<Vec<u8>> {
+    // Reserve page 1 for the catalog and page 2 for the table root.
+    let mut file = vec![0; 2 * SIZE];
+    let mut leaf = Page::new(0, 13);
+    let mut level = Vec::new();
+    let mut last = 0;
+    let mut cell = Vec::new();
+    let mut cursor = rows.scan(i64::MIN, i64::MAX);
+    while let Some((id, value)) = cursor.next() {
+        // A cell occupies at most 21 bytes + a 2-byte slot.
+        if leaf.count == 160 {
+            level.push((append_page(&mut file, leaf)?, last));
+            leaf = Page::new(0, 13);
+        }
+        cell.clear();
+        cell.push(11);
+        varint(&mut cell, id as u64);
+        // INTEGER PRIMARY KEY is stored as the rowid, with a NULL placeholder.
+        cell.extend_from_slice(&[3, 0, 6]);
+        cell.extend_from_slice(&value.to_be_bytes());
+        leaf.push(&cell)?;
+        last = id;
+    }
+
+    if level.is_empty() {
+        file[SIZE..2 * SIZE].copy_from_slice(&leaf.bytes);
+    } else {
+        level.push((append_page(&mut file, leaf)?, last));
+        loop {
+            let mut parents = Vec::new();
+            let mut start = 0;
+            while start < level.len() {
+                let width = crate::layout::fanout(level.len() - start);
+                let end = start + width - 1;
+                let mut branch = Page::new(0, 5);
+                for &(child, max_id) in &level[start..end] {
+                    cell.clear();
+                    cell.extend_from_slice(&(child as u32).to_be_bytes());
+                    varint(&mut cell, max_id as u64);
+                    branch.push(&cell)?;
+                }
+                put32(&mut branch.bytes, 8, level[end].0);
+                if width == level.len() {
+                    file[SIZE..2 * SIZE].copy_from_slice(&branch.bytes);
+                } else {
+                    parents.push((append_page(&mut file, branch)?, level[end].1));
+                }
+                start = end + 1;
+            }
+            if parents.is_empty() {
+                break;
+            }
+            level = parents;
+        }
+    }
+    let header = catalog(file.len() / SIZE)?;
+    file[..SIZE].copy_from_slice(&header);
+    Ok(file)
+}
+
+fn read16(page: &[u8], pos: usize) -> usize {
+    u16::from_be_bytes([page[pos], page[pos + 1]]) as usize
+}
+
+fn read32(page: &[u8], pos: usize) -> usize {
+    (read16(page, pos) << 16) | read16(page, pos + 2)
+}
+
+struct Reader<'a> {
+    data: &'a [u8],
+    pos: usize,
+}
+
+impl<'a> Reader<'a> {
+    fn take(&mut self, n: usize) -> DbResult<&'a [u8]> {
+        if n > self.data.len() - self.pos {
+            return Err(BAD);
+        }
+        let at = self.pos;
+        self.pos += n;
+        Ok(&self.data[at..self.pos])
+    }
+
+    fn number(&mut self) -> DbResult<u64> {
+        let mut n = 0;
+        for _ in 0..8 {
+            let b = self.take(1)?[0];
+            n = (n << 7) | (b & 127) as u64;
+            if b < 128 {
+                return Ok(n);
+            }
+        }
+        Ok((n << 8) | self.take(1)?[0] as u64)
+    }
+
+    fn integer(&mut self, kind: u64) -> DbResult<i64> {
+        let width = match kind {
+            1..=4 => kind as usize,
+            5 => 6,
+            6 => 8,
+            8 => return Ok(0),
+            9 => return Ok(1),
+            _ => return Err(BAD),
+        };
+        let raw = self.take(width)?;
+        let mut value = if raw[0] >= 128 { -1i64 } else { 0 };
+        for &b in raw {
+            value = (value << 8) | b as i64;
+        }
+        Ok(value)
+    }
+}
+
+fn record<'a>(cell: &mut Reader<'a>) -> DbResult<(i64, Reader<'a>, Reader<'a>)> {
+    let size = cell.number()? as usize;
+    let id = cell.number()? as i64;
+    let data = cell.take(size)?;
+    let mut header = Reader { data, pos: 0 };
+    let n = header.number()? as usize;
+    if n < header.pos || n > size {
+        return Err(BAD);
+    }
+    header.data = &data[..n];
+    Ok((id, header, Reader { data, pos: n }))
+}
+
+fn root_page(file: &[u8]) -> DbResult<usize> {
+    if file.len() < 2 * SIZE
+        || file.len() % SIZE != 0
+        || &file[..16] != MAGIC
+        || read16(file, 16) != SIZE
+        || file[18..21] != [1, 1, 0]
+        || read32(file, 28) != file.len() / SIZE
+        || read32(file, 56) != 1
+        || file[100] != 13
+        || read16(file, 103) != 1
+    {
+        return Err(BAD);
+    }
+    let start = read16(file, 108);
+    if start < 110 || start >= SIZE {
+        return Err(BAD);
+    }
+    let mut schema = Reader {
+        data: &file[start..SIZE],
+        pos: 0,
+    };
+    let (_, mut types, mut body) = record(&mut schema)?;
+    if types.number()? != 23
+        || types.number()? != 17
+        || types.number()? != 17
+        || body.take(9)? != b"tablekvkv"
+    {
+        return Err(BAD);
+    }
+    let root = body.integer(types.number()?)?;
+    let sql_type = types.number()?;
+    if root < 2 || sql_type < 13 || sql_type % 2 != 1 || types.pos != types.data.len() {
+        return Err(BAD);
+    }
+    let sql_bytes = body.take(((sql_type - 13) / 2) as usize)?;
+    let text = std::str::from_utf8(sql_bytes).map_err(|_| BAD)?;
+    if body.pos != body.data.len() || !matches!(sql::parse(text)?, sql::Statement::Create) {
+        return Err(BAD);
+    }
+    Ok(root as usize)
+}
+
+pub fn decode(file: &[u8]) -> DbResult<Rows> {
+    let root = root_page(file)?;
+    let mut rows = Rows::empty();
+    rows.create()?;
+    let mut seen = vec![false; file.len() / SIZE];
+    let mut pending = vec![root];
+    while let Some(number) = pending.pop() {
+        if number < 2 || number > seen.len() || seen[number - 1] {
+            return Err(BAD);
+        }
+        seen[number - 1] = true;
+        let page = &file[(number - 1) * SIZE..number * SIZE];
+        let header = match page[0] {
+            5 => 12,
+            13 => 8,
+            _ => return Err(BAD),
+        };
+        let slots = read16(page, 3);
+        let content = read16(page, 5);
+        if content < header + 2 * slots || content > SIZE {
+            return Err(BAD);
+        }
+        if page[0] == 5 {
+            pending.push(read32(page, 8));
+        }
+        for i in 0..slots {
+            let at = read16(page, header + i * 2);
+            if at < content || at >= SIZE {
+                return Err(BAD);
+            }
+            let mut cell = Reader {
+                data: page,
+                pos: at,
+            };
+            if page[0] == 5 {
+                pending.push(read32(cell.take(4)?, 0));
+                cell.number()?;
+            } else {
+                let (id, mut types, mut body) = record(&mut cell)?;
+                if types.number()? != 0 {
+                    return Err(BAD);
+                }
+                let value = body.integer(types.number()?)?;
+                if types.pos != types.data.len()
+                    || body.pos != body.data.len()
+                    || rows.insert(id, value, false).is_err()
+                {
+                    return Err(BAD);
+                }
+            }
+        }
+    }
+    Ok(rows)
+}

@@ -1,0 +1,147 @@
+#![dialect(Rust)]
+
+mod disk;
+mod layout;
+mod pager;
+mod snapshot;
+mod sql;
+mod tree;
+
+use disk::Store;
+use sql::{Projection, Statement};
+use std::io::{self, Read, Write};
+use tree::Rows;
+
+type DbResult<T> = Result<T, &'static str>;
+
+struct Database {
+    rows: Rows,
+    store: Option<Store>,
+}
+
+impl Database {
+    fn execute(
+        &mut self,
+        statement: Statement,
+        out: &mut io::BufWriter<io::Stdout>,
+    ) -> DbResult<()> {
+        let rows = &mut self.rows;
+        match statement {
+            Statement::Begin => return rows.pager.begin(),
+            Statement::Commit => {
+                if !rows.pager.active {
+                    return Err("no transaction");
+                }
+                return rows.pager.commit(&mut self.store);
+            }
+            Statement::Rollback => return rows.pager.rollback(),
+            Statement::Create => rows.create()?,
+            _ if rows.pager.root == 0 => return Err("no table"),
+            Statement::Insert(id, value, replace) => rows.insert(id, value, replace)?,
+            Statement::Update(id, value) => rows.update(id, value),
+            Statement::Delete(id) => rows.remove(id),
+            Statement::Select(projection, low, high) => {
+                let mut count = 0usize;
+                let mut sum = 0i64;
+                if low <= high {
+                    let mut cursor = rows.scan(low, high);
+                    while let Some((id, value)) = cursor.next() {
+                        count += 1;
+                        match projection {
+                            Projection::Both => {
+                                writeln!(out, "{}|{}", id, value).map_err(|_| "stdout")?
+                            }
+                            Projection::Id => writeln!(out, "{}", id).map_err(|_| "stdout")?,
+                            Projection::Value => {
+                                writeln!(out, "{}", value).map_err(|_| "stdout")?
+                            }
+                            Projection::Count => {}
+                            Projection::Sum => {
+                                sum = sum.checked_add(value).ok_or("integer overflow")?;
+                            }
+                        }
+                    }
+                }
+                match projection {
+                    Projection::Count => writeln!(out, "{}", count).map_err(|_| "stdout")?,
+                    Projection::Sum if count == 0 => writeln!(out).map_err(|_| "stdout")?,
+                    Projection::Sum => writeln!(out, "{}", sum).map_err(|_| "stdout")?,
+                    _ => {}
+                }
+            }
+        }
+        if !rows.pager.active {
+            rows.pager.commit(&mut self.store)?;
+        }
+        Ok(())
+    }
+}
+
+fn run() -> DbResult<()> {
+    let mut db = Database {
+        rows: Rows::empty(),
+        store: None,
+    };
+    let mut export = None;
+    let mut check = false;
+    let mut args = std::env::args().skip(1);
+    while let Some(flag) = args.next() {
+        if flag == "--check" {
+            check = true;
+            continue;
+        }
+        let path = args.next().ok_or("missing file path")?;
+        let unopened = db.store.is_none() && db.rows.pager.root == 0;
+        match flag.as_str() {
+            "--db" if unopened => {
+                let (store, pager) = Store::open(&path)?;
+                db.store = Some(store);
+                db.rows = Rows { pager };
+            }
+            "--import" if unopened => {
+                let bytes = std::fs::read(path).map_err(|_| "cannot read snapshot")?;
+                db.rows = snapshot::decode(&bytes)?;
+                db.rows.pager.commit(&mut db.store)?;
+            }
+            "--export" if export.is_none() => export = Some(path),
+            _ => {
+                return Err("usage: qedb [--db FILE | --import FILE] [--export NEW_FILE] [--check]");
+            }
+        }
+    }
+    db.rows.validate()?;
+    let mut text = String::new();
+    io::stdin().read_to_string(&mut text).map_err(|_| "stdin")?;
+    let mut out = io::BufWriter::new(io::stdout());
+    for part in text.split(';') {
+        if !part.trim().is_empty() {
+            db.execute(sql::parse(part)?, &mut out)?;
+            if check {
+                db.rows.validate()?;
+            }
+        }
+    }
+    out.flush().map_err(|_| "stdout")?;
+    // As with closing SQLite, discard any uncommitted changes.
+    if db.rows.pager.active {
+        db.rows.pager.rollback()?;
+    }
+    db.rows.validate()?;
+    if let Some(path) = export {
+        if db.rows.pager.root == 0 {
+            return Err("no table");
+        }
+        let bytes = snapshot::encode(&db.rows)?;
+        let mut file = std::fs::File::create_new(path).map_err(|_| "cannot create snapshot")?;
+        file.write_all(&bytes)
+            .map_err(|_| "snapshot write failed")?;
+    }
+    Ok(())
+}
+
+fn main() {
+    if let Err(message) = run() {
+        eprintln!("qedb: {}", message);
+        std::process::exit(1);
+    }
+}

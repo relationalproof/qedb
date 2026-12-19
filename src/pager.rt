@@ -1,0 +1,143 @@
+// Logical page 0 is the null link. A free page is an empty non-leaf.
+// A transaction saves a before-image on the first write to an existing page.
+use crate::{DbResult, disk::Store};
+
+#[derive(Clone)]
+pub struct Page {
+    pub leaf: bool,
+    pub next: usize,
+    pub entries: Vec<(i64, i64)>,
+}
+
+impl Page {
+    pub fn empty(leaf: bool) -> Self {
+        Page {
+            leaf,
+            next: 0,
+            entries: Vec::new(),
+        }
+    }
+
+    pub fn unused(&self) -> bool {
+        !self.leaf && self.entries.is_empty()
+    }
+}
+
+pub struct Pager {
+    pub root: usize,
+    pages: Vec<Page>,
+    free: Vec<usize>,
+    dirty: Vec<usize>,
+    marked: Vec<bool>,
+    before: Vec<(usize, Page)>,
+    saved_len: usize,
+    saved_root: usize,
+    pub active: bool,
+}
+
+impl Pager {
+    pub fn from_pages(root: usize, pages: Vec<Page>) -> Self {
+        let mut pager = Pager {
+            root,
+            marked: vec![false; pages.len()],
+            pages,
+            free: Vec::new(),
+            dirty: Vec::new(),
+            before: Vec::new(),
+            saved_len: 0,
+            saved_root: 0,
+            active: false,
+        };
+        pager.rebuild_free();
+        pager
+    }
+
+    fn rebuild_free(&mut self) {
+        self.free.clear();
+        for id in 1..self.pages.len() {
+            if self.pages[id].unused() {
+                self.free.push(id);
+            }
+        }
+    }
+
+    pub fn len(&self) -> usize {
+        self.pages.len()
+    }
+
+    pub fn read(&self, id: usize) -> &Page {
+        &self.pages[id]
+    }
+
+    pub fn edit(&mut self, id: usize) -> &mut Page {
+        if !self.marked[id] {
+            if self.active && id < self.saved_len {
+                self.before.push((id, self.pages[id].clone()));
+            }
+            self.dirty.push(id);
+            self.marked[id] = true;
+        }
+        &mut self.pages[id]
+    }
+
+    pub fn allocate(&mut self, page: Page) -> usize {
+        if let Some(id) = self.free.pop() {
+            *self.edit(id) = page;
+            return id;
+        }
+        let id = self.pages.len();
+        self.pages.push(page);
+        self.marked.push(true);
+        self.dirty.push(id);
+        id
+    }
+
+    pub fn release(&mut self, id: usize) {
+        *self.edit(id) = Page::empty(false);
+        self.free.push(id);
+    }
+
+    pub fn begin(&mut self) -> DbResult<()> {
+        if self.active {
+            return Err("transaction already active");
+        }
+        self.saved_root = self.root;
+        self.saved_len = self.pages.len();
+        self.active = true;
+        Ok(())
+    }
+
+    fn reset(&mut self) {
+        for &id in &self.dirty {
+            self.marked[id] = false;
+        }
+        self.before.clear();
+        self.dirty.clear();
+        self.active = false;
+    }
+
+    pub fn rollback(&mut self) -> DbResult<()> {
+        if !self.active {
+            return Err("no transaction");
+        }
+        while let Some((id, page)) = self.before.pop() {
+            self.pages[id] = page;
+        }
+        self.reset();
+        self.root = self.saved_root;
+        self.pages.truncate(self.saved_len);
+        self.marked.truncate(self.saved_len);
+        self.rebuild_free();
+        Ok(())
+    }
+
+    pub fn commit(&mut self, store: &mut Option<Store>) -> DbResult<()> {
+        if !self.dirty.is_empty() {
+            if let Some(file) = store {
+                file.append(self.root, &self.pages, &self.dirty)?;
+            }
+        }
+        self.reset();
+        Ok(())
+    }
+}

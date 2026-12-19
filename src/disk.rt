@@ -1,0 +1,166 @@
+// Append dirty page images, then a commit block. The reader fails closed
+// on an incomplete transaction. Full crash recovery is a separate concern.
+use crate::{
+    DbResult, layout,
+    pager::{Page, Pager},
+};
+use std::fs::{File, OpenOptions};
+use std::io::{Read, Write};
+
+const BLOCK: usize = 4096;
+const BAD: &str = "corrupt, incomplete or unsupported QEDB file";
+const IO: &str = "QEDB I/O error";
+const FREE: usize = 0;
+const LEAF: usize = 1;
+const BRANCH: usize = 2;
+const COMMIT: usize = 3;
+
+pub struct Store {
+    file: File,
+    blocks: usize,
+}
+
+fn put(bytes: &mut [u8], at: usize, n: usize) {
+    bytes[at..at + 4].copy_from_slice(&(n as u32).to_le_bytes());
+}
+
+fn get(bytes: &[u8], at: usize) -> usize {
+    u32::from_le_bytes([bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]]) as usize
+}
+
+fn integer(bytes: &[u8], at: usize) -> i64 {
+    let mut raw = [0; 8];
+    raw.copy_from_slice(&bytes[at..at + 8]);
+    i64::from_le_bytes(raw)
+}
+
+// Non-cryptographic checksum for accidental damage. Bytes 24..32 are zero
+// while computing it, and the physical block number is part of the input.
+fn checksum(bytes: &[u8]) -> i64 {
+    let mut hash = 14695981039346656037u64;
+    for &b in bytes {
+        hash = (hash ^ b as u64).wrapping_mul(1099511628211);
+    }
+    hash as i64
+}
+
+impl Store {
+    pub fn open(path: &str) -> DbResult<(Self, Pager)> {
+        let mut file = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .open(path)
+            .map_err(|_| IO)?;
+        file.try_lock()
+            .map_err(|_| "database is locked or cannot be locked")?;
+        let length = file.metadata().map_err(|_| IO)?.len();
+        if length % 4096 != 0 || length / 4096 > u32::MAX as u64 {
+            return Err(BAD);
+        }
+        let blocks = (length / 4096) as usize;
+        let mut pages = vec![Page::empty(false)];
+        let mut root = 0;
+        let mut pending = 0;
+        let mut data = vec![0; BLOCK];
+        for block in 0..blocks {
+            file.read_exact(&mut data).map_err(|_| IO)?;
+            let sum = integer(&data, 24);
+            data[24..32].fill(0);
+            if &data[..4] != b"QED1" || get(&data, 20) != block || checksum(&data) != sum {
+                return Err(BAD);
+            }
+            let kind = get(&data, 4);
+            let id = get(&data, 8);
+            let next = get(&data, 12);
+            let count = get(&data, 16);
+            if id == 0 || id > pages.len() {
+                return Err(BAD);
+            }
+            if kind == COMMIT {
+                if id >= pages.len() || next != pages.len() || count != pending || count == 0 {
+                    return Err(BAD);
+                }
+                root = id;
+                pending = 0;
+                continue;
+            }
+            if !layout::fits(count)
+                || kind > BRANCH
+                || (kind != LEAF && next != 0)
+                || (kind == FREE && count != 0)
+                || (kind == BRANCH && count < 2)
+            {
+                return Err(BAD);
+            }
+            let mut page = Page::empty(kind == LEAF);
+            page.next = next;
+            for i in 0..count {
+                let at = 32 + i * 16;
+                page.entries
+                    .push((integer(&data, at), integer(&data, at + 8)));
+            }
+            if id == pages.len() {
+                pages.push(page);
+            } else {
+                pages[id] = page;
+            }
+            pending += 1;
+        }
+        if pending != 0 {
+            return Err(BAD);
+        }
+        Ok((Store { file, blocks }, Pager::from_pages(root, pages)))
+    }
+
+    fn write(
+        &mut self,
+        bytes: &mut [u8],
+        kind: usize,
+        id: usize,
+        next: usize,
+        count: usize,
+    ) -> DbResult<()> {
+        bytes[..4].copy_from_slice(b"QED1");
+        put(bytes, 4, kind);
+        put(bytes, 8, id);
+        put(bytes, 12, next);
+        put(bytes, 16, count);
+        put(bytes, 20, self.blocks);
+        let sum = checksum(bytes);
+        bytes[24..32].copy_from_slice(&sum.to_le_bytes());
+        self.file.write_all(bytes).map_err(|_| IO)?;
+        self.blocks += 1;
+        Ok(())
+    }
+
+    pub fn append(&mut self, root: usize, pages: &[Page], dirty: &[usize]) -> DbResult<()> {
+        if self.blocks + dirty.len() + 1 > u32::MAX as usize {
+            return Err("database block limit reached");
+        }
+        let mut buf = vec![0; BLOCK];
+        for &id in dirty {
+            let page = &pages[id];
+            let kind = if page.unused() {
+                FREE
+            } else if page.leaf {
+                LEAF
+            } else {
+                BRANCH
+            };
+            buf.fill(0);
+            if !layout::fits(page.entries.len()) {
+                return Err("page overflow");
+            }
+            for (i, &(k, v)) in page.entries.iter().enumerate() {
+                let at = 32 + i * 16;
+                buf[at..at + 8].copy_from_slice(&k.to_le_bytes());
+                buf[at + 8..at + 16].copy_from_slice(&v.to_le_bytes());
+            }
+            self.write(&mut buf, kind, id, page.next, page.entries.len())?;
+        }
+        buf.fill(0);
+        self.write(&mut buf, COMMIT, root, pages.len(), dirty.len())?;
+        self.file.sync_all().map_err(|_| IO)
+    }
+}

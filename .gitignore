@@ -1,0 +1,6 @@
+/bazel-*
+/build/
+/turso/target/
+__pycache__/
+*.db
+*.qedb

@@ -1,0 +1,4 @@
+from Rattle.core.specs.Lemmas.Auto use auto
+from native.List use take-append-drop
+
+pub ruleset default_tactic = (auto, take-append-drop)

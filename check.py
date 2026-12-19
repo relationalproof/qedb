@@ -1,0 +1,188 @@
+#!/usr/bin/env python3
+"""Compare QEDB with SQLite, including files in both directions."""
+import fcntl
+import random
+import sqlite3
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+if not __debug__:
+    raise RuntimeError("check.py requires assertions")
+
+ENGINE = Path(sys.argv[1]).resolve()
+CREATE = "CREATE TABLE kv(id INTEGER PRIMARY KEY, value INTEGER NOT NULL);"
+SCAN = "SELECT * FROM kv ORDER BY id;"
+LIMITS = [-(1 << 63), -1, 0, 1, 127, 128, 16383, 16384, 1 << 56, (1 << 63) - 1]
+
+
+def run(sql, *args, fail=False):
+    result = subprocess.run([ENGINE, *args], input=sql, text=True, capture_output=True, timeout=30)
+    if result.returncode != (1 if fail else 0):
+        raise AssertionError((sql[:180], result.returncode, result.stderr[:400]))
+    return result.stdout
+
+
+def display(rows):
+    return "".join("|".join("" if v is None else str(v) for v in row) + "\n" for row in rows)
+
+
+def compare(statements):
+    con = sqlite3.connect(":memory:", isolation_level=None)
+    expected = "".join(display(con.execute(s)) for s in statements)
+    con.close()
+    assert run("\n".join(statements), "--check") == expected
+
+
+def test_sql():
+    compare([CREATE, "BEGIN TRANSACTION;", "INSERT INTO kv VALUES(-8,7);",
+             "COMMIT;", "UPDATE kv SET value=4 WHERE id=-8;",
+             "BEGIN;", "DELETE FROM kv WHERE id=-8;", "SELECT SUM(value) FROM kv;",
+             "ROLLBACK;", "sElECt id,VALUE from KV where id between -9 and 9 ORDER BY id ASC;",
+             "SELECT count(*) FROM kv WHERE id BETWEEN 4 AND 3;", SCAN])
+    compare(["BEGIN;", CREATE, "ROLLBACK;", CREATE, "SELECT COUNT(*) FROM kv;"])
+    rng = random.Random(4711)
+    commands = [CREATE]
+    for _ in range(80):
+        commands.append("BEGIN;")
+        for _ in range(50):
+            k = rng.randrange(-200, 200)
+            v = rng.randrange(-100000, 100000)
+            commands.append(rng.choice([
+                f"INSERT OR REPLACE INTO kv VALUES({k},{v});",
+                f"UPDATE kv SET value={v} WHERE id={k};",
+                f"DELETE FROM kv WHERE id={k};",
+                f"SELECT value FROM kv WHERE id={k};",
+                f"SELECT id FROM kv WHERE id BETWEEN {k} AND {k+4} ORDER BY id;",
+                f"SELECT SUM(value) FROM kv WHERE id BETWEEN {k} AND {k+50};",
+                "SELECT count(*) FROM kv;",
+            ]))
+        commands.append(rng.choice(["ROLLBACK;", "COMMIT;"]))
+        commands.append(SCAN)
+    compare(commands)
+    for case in ["BEGIN;BEGIN;", "ROLLBACK;", "COMMIT;", CREATE, "SELECT * FROM kv junk;",
+                 "SELECT * FROM kv WHERE id=1 OR 1=1;", "SELECT 👋;", "DROP TABLE kv;",
+                 "INSERT INTO kv VALUES(1,2);INSERT INTO kv VALUES(1,3);",
+                 "INSERT INTO kv VALUES(1,9223372036854775808);",
+                 "INSERT INTO kv VALUES(1,9223372036854775807);INSERT INTO kv VALUES(2,1);SELECT SUM(value) FROM kv;"]:
+        run(CREATE + case, fail=True)
+    run(SCAN, fail=True)
+    print("PASS SQL, errors, rollback and 4,000 seeded operations")
+
+
+def test_files(folder):
+    for n in [0, 1, 160, 161, 32000, 32001]:
+        dest = folder / f"{n}.db"
+        keys = (LIMITS + list(range(20000, 20000 + n)))[:n]
+        pairs = sorted((k, LIMITS[i % len(LIMITS)]) for i, k in enumerate(keys))
+        script = CREATE + "".join(f"INSERT INTO kv VALUES({k},{v});" for k, v in pairs)
+        run(script + "BEGIN;INSERT INTO kv VALUES(999999,3);", "--export", dest)
+        assert run(SCAN, "--import", dest) == display(pairs)
+        con = sqlite3.connect(dest)
+        assert con.execute("PRAGMA integrity_check").fetchall() == [("ok",)]
+        assert con.execute(SCAN).fetchall() == pairs
+        con.close()
+        before = dest.read_bytes()
+        run(CREATE, "--export", dest, fail=True)
+        assert dest.read_bytes() == before
+
+    foreign = folder / "sqlite.db"
+    con = sqlite3.connect(foreign)
+    con.execute("PRAGMA page_size=4096")
+    con.execute(CREATE)
+    values = LIMITS + [-(1 << i) for i in range(63)] + [1 << i for i in range(63)]
+    con.executemany("INSERT INTO kv VALUES(?,?)", [(k, values[k % len(values)]) for k in range(-4000, 4000)])
+    con.commit()
+    expected = display(con.execute(SCAN))
+    con.close()
+    assert run(SCAN, "--import", foreign) == expected
+    data = bytearray(foreign.read_bytes())
+    for prefix in [b"", b"corrupt", data[:4096], data[:-1]]:
+        foreign.write_bytes(prefix)
+        run(SCAN, "--import", foreign, fail=True)
+    data[4104:4108] = (2).to_bytes(4, "big")  # right child points to its parent
+    foreign.write_bytes(data)
+    run(SCAN, "--import", foreign, fail=True)
+    print("PASS SQLite snapshots, depth transitions, signed integers, corrupt files and no overwrite")
+
+
+def test_pager(folder):
+    db = folder / "tree.qedb"
+    args = ("--db", db)
+    # At most 254 leaf rows and 254 children per branch. This requires a
+    # root, an interior level and leaves, irrespective of insertion order.
+    n = 66000
+    create = "BEGIN;" + CREATE
+    inserts = "".join(f"INSERT INTO kv VALUES({k},{-k});" for k in range(n))
+    run(create + inserts + "COMMIT;", *args)
+    baseline = db.read_bytes()
+    assert len(baseline) % 4096 == 0
+    expected = display((k, -k) for k in range(n))
+    assert run(SCAN, *args) == expected
+    # Shuffled deletions force merging, redistribution and root collapse.
+    order = list(range(n))
+    random.Random(77).shuffle(order)
+    deletes = "".join(f"DELETE FROM kv WHERE id={k};" for k in order)
+    assert run("BEGIN;" + deletes + "SELECT count(*) FROM kv;ROLLBACK;" + SCAN, *args) == "0\n" + expected
+    assert db.read_bytes() == baseline
+    run("BEGIN;UPDATE kv SET value=-9 WHERE id=1;INSERT INTO kv VALUES(0,1);", *args, fail=True)
+    assert db.read_bytes() == baseline
+    run("BEGIN;" + deletes + "COMMIT;", *args)
+    assert run(SCAN, *args) == ""
+    # Reuse freed logical page IDs, including in a transaction that rolls back.
+    empty = db.read_bytes()
+    run("BEGIN;" + inserts + "ROLLBACK;", *args)
+    assert db.read_bytes() == empty
+    run("BEGIN;" + inserts + "COMMIT;", *args)
+    assert run(SCAN, *args) == expected
+    # The commit block records the logical slot count, including slot zero.
+    restored = db.read_bytes()
+    assert restored[-4084:-4080] == baseline[-4084:-4080]
+    # Repeated updates to one page produce one image and one commit marker.
+    run("BEGIN;UPDATE kv SET value=7 WHERE id=4;UPDATE kv SET value=8 WHERE id=4;COMMIT;", *args)
+    assert db.stat().st_size == len(restored) + 8192
+    assert run("SELECT value FROM kv WHERE id=4;", *args) == "8\n"
+    run("UPDATE kv SET value=-4 WHERE id=4; BEGIN;DELETE FROM kv WHERE id=3;", *args)
+    assert run(SCAN, *args) == expected
+    with db.open("rb") as locked:
+        fcntl.flock(locked, fcntl.LOCK_EX)
+        run(SCAN, *args, fail=True)
+    for broken in [baseline[:-1], baseline[:-4096], b"\0" * 4096, baseline[:-1] + b"\xff"]:
+        db.write_bytes(broken)
+        run(SCAN, *args, fail=True)
+        assert db.read_bytes() == broken
+    print("PASS 66,000-row tree, transactions, page reuse, reopen, lock and damaged files")
+
+
+def test_churn(folder):
+    db = folder / "churn.qedb"
+    rng = random.Random(8842)
+    sqlite = sqlite3.connect(":memory:", isolation_level=None)
+    sqlite.execute(CREATE)
+    run(CREATE, "--db", db)
+    for batch in range(24):
+        commands = ["BEGIN;"]
+        for _ in range(500):
+            k = rng.randrange(-1700, 1700)
+            val = rng.randrange(-100000, 100000)
+            if rng.random() < (0.2 if batch % 8 < 4 else 0.85):
+                commands.append(f"DELETE FROM kv WHERE id={k};")
+            else:
+                commands.append(f"INSERT OR REPLACE INTO kv VALUES({k},{val});")
+        commands += ["SELECT sum(value) FROM kv WHERE id BETWEEN -128 AND 555;",
+                     "ROLLBACK;" if batch % 5 == 3 else "COMMIT;", SCAN]
+        expected = "".join(display(sqlite.execute(cmd)) for cmd in commands)
+        assert run("".join(commands), "--db", db, "--check") == expected
+    assert run(SCAN, "--db", db) == display(sqlite.execute(SCAN))
+    sqlite.close()
+    print("PASS 12,000 mixed writes with structural checks and 24 reopen cycles")
+
+
+if __name__ == "__main__":
+    test_sql()
+    with tempfile.TemporaryDirectory() as tmp:
+        folder = Path(tmp)
+        test_files(folder)
+        test_pager(folder)
+        test_churn(folder)

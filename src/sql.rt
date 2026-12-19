@@ -1,0 +1,189 @@
+// A parser for one schema. Parse the entire statement before mutating the table.
+use crate::DbResult;
+
+pub const SCHEMA: &str = "CREATE TABLE kv(id INTEGER PRIMARY KEY, value INTEGER NOT NULL)";
+
+pub enum Projection {
+    Both,
+    Id,
+    Value,
+    Sum,
+    Count,
+}
+
+pub enum Statement {
+    Create,
+    Begin,
+    Commit,
+    Rollback,
+    Insert(i64, i64, bool),
+    Update(i64, i64),
+    Delete(i64),
+    Select(Projection, i64, i64),
+}
+
+struct Parser<'a> {
+    rest: &'a str,
+}
+
+impl<'a> Parser<'a> {
+    // Punctuation is a token by itself. Never match a keyword inside an identifier.
+    fn take(&mut self, token: &str) -> bool {
+        let s = self.rest.trim_ascii_start();
+        let n = token.len();
+        if s.len() < n || !s[..n].eq_ignore_ascii_case(token) {
+            return false;
+        }
+        if token.as_bytes()[0].is_ascii_alphabetic() && n < s.len() {
+            let next = s.as_bytes()[n];
+            if next.is_ascii_alphanumeric() || next == b'_' {
+                return false;
+            }
+        }
+        self.rest = &s[n..];
+        true
+    }
+
+    fn need(&mut self, token: &'static str) -> DbResult<()> {
+        if self.take(token) {
+            Ok(())
+        } else {
+            Err("unexpected SQL token")
+        }
+    }
+
+    fn number(&mut self) -> DbResult<i64> {
+        let s = self.rest.trim_ascii_start();
+        let bytes = s.as_bytes();
+        let mut n = 0;
+        if !bytes.is_empty() && (bytes[0] == b'-' || bytes[0] == b'+') {
+            n += 1;
+        }
+        while n < bytes.len() && bytes[n].is_ascii_digit() {
+            n += 1;
+        }
+        if n < bytes.len() && (bytes[n].is_ascii_alphabetic() || bytes[n] == b'_') {
+            return Err("invalid integer");
+        }
+        let value = s[..n]
+            .parse::<i64>()
+            .map_err(|_| "expected signed integer")?;
+        self.rest = &s[n..];
+        Ok(value)
+    }
+
+    fn key(&mut self) -> DbResult<i64> {
+        self.need("where")?;
+        self.need("id")?;
+        self.need("=")?;
+        self.number()
+    }
+
+    fn select(&mut self) -> DbResult<Statement> {
+        let projection = if self.take("*") {
+            Projection::Both
+        } else if self.take("id") {
+            if self.take(",") {
+                self.need("value")?;
+                Projection::Both
+            } else {
+                Projection::Id
+            }
+        } else if self.take("value") {
+            Projection::Value
+        } else if self.take("count") {
+            self.need("(")?;
+            self.need("*")?;
+            self.need(")")?;
+            Projection::Count
+        } else {
+            self.need("sum")?;
+            self.need("(")?;
+            self.need("value")?;
+            self.need(")")?;
+            Projection::Sum
+        };
+        self.need("from")?;
+        self.need("kv")?;
+        let mut low = i64::MIN;
+        let mut high = i64::MAX;
+        if self.take("where") {
+            self.need("id")?;
+            if self.take("=") {
+                low = self.number()?;
+                high = low;
+            } else {
+                self.need("between")?;
+                low = self.number()?;
+                self.need("and")?;
+                high = self.number()?;
+            }
+        }
+        if self.take("order") {
+            self.need("by")?;
+            self.need("id")?;
+            self.take("asc");
+        }
+        Ok(Statement::Select(projection, low, high))
+    }
+
+    fn statement(&mut self) -> DbResult<Statement> {
+        if self.take("select") {
+            self.select()
+        } else if self.take("insert") {
+            let replace = self.take("or");
+            if replace {
+                self.need("replace")?;
+            }
+            self.need("into")?;
+            self.need("kv")?;
+            self.need("values")?;
+            self.need("(")?;
+            let id = self.number()?;
+            self.need(",")?;
+            let value = self.number()?;
+            self.need(")")?;
+            Ok(Statement::Insert(id, value, replace))
+        } else if self.take("update") {
+            self.need("kv")?;
+            self.need("set")?;
+            self.need("value")?;
+            self.need("=")?;
+            let value = self.number()?;
+            Ok(Statement::Update(self.key()?, value))
+        } else if self.take("delete") {
+            self.need("from")?;
+            self.need("kv")?;
+            Ok(Statement::Delete(self.key()?))
+        } else if self.take("create") {
+            for word in [
+                "table", "kv", "(", "id", "integer", "primary", "key", ",", "value", "integer",
+                "not", "null", ")",
+            ] {
+                self.need(word)?;
+            }
+            Ok(Statement::Create)
+        } else if self.take("begin") {
+            self.take("transaction");
+            Ok(Statement::Begin)
+        } else if self.take("commit") {
+            Ok(Statement::Commit)
+        } else if self.take("rollback") {
+            Ok(Statement::Rollback)
+        } else {
+            Err("unsupported statement")
+        }
+    }
+}
+
+pub fn parse(text: &str) -> DbResult<Statement> {
+    if !text.is_ascii() {
+        return Err("only ASCII SQL is supported");
+    }
+    let mut parser = Parser { rest: text };
+    let statement = parser.statement()?;
+    if !parser.rest.trim_ascii().is_empty() {
+        return Err("trailing SQL tokens");
+    }
+    Ok(statement)
+}

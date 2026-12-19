@@ -1,0 +1,292 @@
+// An interior entry stores the exact minimum key and page id of its child.
+// Leaves store user rows. Only leaves participate in the forward scan chain.
+use crate::DbResult;
+use crate::layout::{MINIMUM, fits, insert, join, remove, split};
+use crate::pager::{Page, Pager};
+
+pub struct Rows {
+    pub pager: Pager,
+}
+
+fn route(page: &Page, key: i64) -> usize {
+    match page.entries.binary_search_by_key(&key, |pair| pair.0) {
+        Ok(i) => i,
+        Err(0) => 0,
+        Err(i) => i - 1,
+    }
+}
+
+pub struct Cursor<'a> {
+    pager: &'a Pager,
+    id: usize,
+    offset: usize,
+    high: i64,
+}
+
+impl<'a> Cursor<'a> {
+    pub fn next(&mut self) -> Option<(i64, i64)> {
+        while self.id != 0 {
+            let leaf = self.pager.read(self.id);
+            if self.offset == leaf.entries.len() {
+                self.id = leaf.next;
+                self.offset = 0;
+            } else {
+                let pair = leaf.entries[self.offset];
+                if pair.0 > self.high {
+                    self.id = 0;
+                    return None;
+                }
+                self.offset += 1;
+                return Some(pair);
+            }
+        }
+        None
+    }
+}
+
+impl Rows {
+    pub fn empty() -> Self {
+        Rows {
+            pager: Pager::from_pages(0, vec![Page::empty(false)]),
+        }
+    }
+
+    pub fn create(&mut self) -> DbResult<()> {
+        if self.pager.root != 0 {
+            return Err("table already exists");
+        }
+        self.pager.root = self.pager.allocate(Page::empty(true));
+        Ok(())
+    }
+
+    fn leaf(&self, key: i64) -> usize {
+        let mut id = self.pager.root;
+        while !self.pager.read(id).leaf {
+            let branch = self.pager.read(id);
+            id = branch.entries[route(branch, key)].1 as usize;
+        }
+        id
+    }
+
+    pub fn scan(&self, low: i64, high: i64) -> Cursor<'_> {
+        let id = self.leaf(low);
+        let offset = match self
+            .pager
+            .read(id)
+            .entries
+            .binary_search_by_key(&low, |pair| pair.0)
+        {
+            Ok(i) | Err(i) => i,
+        };
+        Cursor {
+            pager: &self.pager,
+            id,
+            offset,
+            high,
+        }
+    }
+
+    pub fn update(&mut self, key: i64, value: i64) {
+        let id = self.leaf(key);
+        if let Ok(i) = self
+            .pager
+            .read(id)
+            .entries
+            .binary_search_by_key(&key, |pair| pair.0)
+        {
+            self.pager.edit(id).entries[i].1 = value;
+        }
+    }
+
+    fn descriptor(&self, id: usize) -> (i64, i64) {
+        (self.pager.read(id).entries[0].0, id as i64)
+    }
+
+    pub fn insert(&mut self, key: i64, value: i64, replace: bool) -> DbResult<()> {
+        let root = self.pager.root;
+        if let Some(right) = self.put(root, key, value, replace)? {
+            let mut branch = Page::empty(false);
+            branch.entries.push(self.descriptor(root));
+            branch.entries.push(self.descriptor(right));
+            self.pager.root = self.pager.allocate(branch);
+        }
+        Ok(())
+    }
+
+    // Return the new right sibling when the current page splits.
+    fn put(&mut self, id: usize, key: i64, value: i64, replace: bool) -> DbResult<Option<usize>> {
+        let page = self.pager.read(id);
+        if page.leaf {
+            match page.entries.binary_search_by_key(&key, |pair| pair.0) {
+                Ok(i) => {
+                    if !replace {
+                        return Err("duplicate primary key");
+                    }
+                    self.pager.edit(id).entries[i].1 = value;
+                    return Ok(None);
+                }
+                Err(i) => insert(&mut self.pager.edit(id).entries, i, (key, value)),
+            }
+        } else {
+            let i = route(page, key);
+            let (minimum, child) = page.entries[i];
+            let right = self.put(child as usize, key, value, replace)?;
+            if key < minimum {
+                self.pager.edit(id).entries[i].0 = key;
+            }
+            if let Some(sibling) = right {
+                let link = self.descriptor(sibling);
+                insert(&mut self.pager.edit(id).entries, i + 1, link);
+            }
+        }
+        let size = self.pager.read(id).entries.len();
+        if fits(size) {
+            return Ok(None);
+        }
+        let left = self.pager.edit(id);
+        let leaf = left.leaf;
+        let right = Page {
+            leaf,
+            next: left.next,
+            entries: split(&mut left.entries),
+        };
+        let sibling = self.pager.allocate(right);
+        if leaf {
+            self.pager.edit(id).next = sibling;
+        }
+        Ok(Some(sibling))
+    }
+
+    pub fn remove(&mut self, key: i64) {
+        let root = self.pager.root;
+        self.erase(root, key);
+        let page = self.pager.read(root);
+        if !page.leaf && page.entries.len() == 1 {
+            self.pager.root = page.entries[0].1 as usize;
+            self.pager.release(root);
+        }
+    }
+
+    fn erase(&mut self, id: usize, key: i64) -> bool {
+        let page = self.pager.read(id);
+        if page.leaf {
+            if let Ok(i) = page.entries.binary_search_by_key(&key, |pair| pair.0) {
+                remove(&mut self.pager.edit(id).entries, i);
+                return true;
+            }
+            return false;
+        }
+        let index = route(page, key);
+        let (minimum, child) = page.entries[index];
+        if !self.erase(child as usize, key) {
+            return false;
+        }
+        if key == minimum {
+            let link = self.descriptor(child as usize);
+            self.pager.edit(id).entries[index] = link;
+        }
+        if self.pager.read(child as usize).entries.len() < MINIMUM {
+            self.rebalance(id, if index == 0 { 0 } else { index - 1 });
+        }
+        true
+    }
+
+    fn rebalance(&mut self, parent: usize, index: usize) {
+        let page = self.pager.read(parent);
+        let left_id = page.entries[index].1 as usize;
+        let right_id = page.entries[index + 1].1 as usize;
+        let right = self.pager.edit(right_id);
+        let next = right.next;
+        let mut moved = std::mem::take(&mut right.entries);
+        let left = self.pager.edit(left_id);
+        join(&mut left.entries, &mut moved);
+        let size = left.entries.len();
+        if fits(size) {
+            left.next = next;
+            self.pager.release(right_id);
+            remove(&mut self.pager.edit(parent).entries, index + 1);
+        } else {
+            let upper = split(&mut left.entries);
+            self.pager.edit(right_id).entries = upper;
+            let link = self.descriptor(right_id);
+            self.pager.edit(parent).entries[index + 1] = link;
+        }
+    }
+}
+
+// Check persisted links before using them for routing. In-order traversal
+// simultaneously checks disjoint keys, child minima and the leaf chain.
+const INVALID: &str = "inconsistent B+ tree";
+
+struct Audit {
+    visited: Vec<bool>,
+    depth: Option<usize>,
+    expected: usize,
+    last: Option<i64>,
+}
+
+impl Rows {
+    pub fn validate(&self) -> DbResult<()> {
+        if self.pager.root == 0 {
+            return if self.pager.len() == 1 {
+                Ok(())
+            } else {
+                Err(INVALID)
+            };
+        }
+        let mut audit = Audit {
+            visited: vec![false; self.pager.len()],
+            depth: None,
+            expected: 0,
+            last: None,
+        };
+        self.visit(self.pager.root, 0, &mut audit)?;
+        if audit.expected != 0 {
+            return Err(INVALID);
+        }
+        for id in 1..self.pager.len() {
+            if audit.visited[id] == self.pager.read(id).unused() {
+                return Err(INVALID);
+            }
+        }
+        Ok(())
+    }
+
+    fn visit(&self, id: usize, depth: usize, audit: &mut Audit) -> DbResult<()> {
+        if id == 0 || id >= self.pager.len() || audit.visited[id] || depth > 16 {
+            return Err(INVALID);
+        }
+        audit.visited[id] = true;
+        let page = self.pager.read(id);
+        let len = page.entries.len();
+        if !fits(len) || (depth != 0 && len < MINIMUM) || (!page.leaf && len < 2) {
+            return Err(INVALID);
+        }
+        if page.leaf {
+            if let Some(d) = audit.depth {
+                if d != depth || audit.expected != id {
+                    return Err(INVALID);
+                }
+            }
+            audit.depth = Some(depth);
+            audit.expected = page.next;
+            for &(key, _) in &page.entries {
+                if let Some(last) = audit.last {
+                    if key <= last {
+                        return Err(INVALID);
+                    }
+                }
+                audit.last = Some(key);
+            }
+        } else {
+            for &(minimum, child) in &page.entries {
+                let child_id = child as usize;
+                self.visit(child_id, depth + 1, audit)?;
+                if self.pager.read(child_id).entries[0].0 != minimum {
+                    return Err(INVALID);
+                }
+            }
+        }
+        Ok(())
+    }
+}

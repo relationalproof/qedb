@@ -1,5 +1,9 @@
 # QEDB benchmarks
 
+The [embedded read study](embedded.md) compares prepared point lookups
+in QEDB, SQLite and Turso across 1 to 32 threads. It reports the extra
+memory and setup time for an optional dense index.
+
 The [WAL overlap study](overlap.md) measures how publication timing affects
 group sizes, latency and throughput. The [snapshot study](session-reads.md)
 compares point reads at 10,000, one million and ten million rows.

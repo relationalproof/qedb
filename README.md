@@ -4,7 +4,7 @@ An experimental SQL database written in [Rattle](https://github.com/anthropics/r
 QEDB combines a B+ tree, snapshot isolation and a native write-ahead log
 with machine-checked contracts for selected parts of the engine.
 
-[Website](https://qedb.dev) · [SQL support](GOAL.md) · [Storage guide](docs/cli.md) · [Concurrent sessions](docs/sessions.md) · [Proofs](docs/verification.md) · [Benchmarks](results/README.md)
+[Website](https://qedb.dev) · [SQL support](GOAL.md) · [Storage guide](docs/cli.md) · [Embedded reads](docs/embedded.md) · [Concurrent sessions](docs/sessions.md) · [Proofs](docs/verification.md) · [Benchmarks](results/README.md)
 
 **Alpha · x86-64 Linux · Use disposable data.** QEDB currently supports
 one table with two signed 64-bit integer columns. It keeps the live tree
@@ -48,6 +48,7 @@ The query prints `42`. Rollback restored the deleted row.
 
 | Goal | Command or option |
 |---|---|
+| Read a fixed snapshot from a Rattle application | [`//:qedb_embed`](docs/embedded.md) |
 | Run a SQL batch from stdin | `./bazel-bin/qedb` |
 | Reuse SQL templates with integer parameters | [`--prepared`](docs/cli.md#prepared-statements) |
 | Persist pages with the default two-sync protocol | [`--db FILE`](docs/cli.md#storage) |
@@ -84,8 +85,8 @@ flag on reopen. Use a private directory for the local Unix socket.
 Run `./test.sh` on Linux with Python 3.11+ and its SQLite module. The build
 checks [Rattle contracts](src/layout.rt) for page operations, signed sum
 bounds, delta record layout, recovery decisions, key versions,
-read interval merging and signed counter arithmetic.
-Eight deliberately broken variants must fail verification. The proofs cover
+read interval merging, signed counter arithmetic and point index offsets.
+Nine deliberately broken variants must fail verification. The proofs cover
 specific properties. They do not establish correctness of the entire engine.
 
 The [compatibility goal](GOAL.md) requires every declared case to match
@@ -95,6 +96,13 @@ suite. The [session tests](sessions.py) also cover concurrent conflicts,
 rollback, forced short writes and reopening after process death.
 
 ## Performance
+
+For [in-process reads](results/embedded.md) over ten million rows,
+a single reader using a prepared integer lookup handled **2.51 million
+queries/s** on QEDB's resident tree, 1.13 million on SQLite and 0.68
+million on Turso. An optional dense index reached 40.94 million queries/s
+after setup. It added 162.5 MB and took 46.48 ms to build. These numbers
+cover an open, read-only snapshot with about half the keys missing.
 
 For [point reads across ten million rows](results/session-reads.md),
 sharing the page directory raised single-connection throughput from

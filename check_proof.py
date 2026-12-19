@@ -46,6 +46,9 @@ def main():
         print("PASS Rattle rejects a writer that ignores post-snapshot key changes")
         reject(layout, package, "(a.1 as i128) + 1", "(a.1 as i128) + 2", "clause-exact")
         print("PASS Rattle rejects merging read intervals across an unread key")
+        reject(layout, package, "current.checked_add(delta)", "current.checked_add(current)",
+               "clause-exact_sum")
+        print("PASS Rattle rejects doubling a counter instead of applying its delta")
 
 
 if __name__ == "__main__":

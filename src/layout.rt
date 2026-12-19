@@ -207,3 +207,20 @@ pub fn merge_reads(a: (i64, i64), b: (i64, i64)) -> Option<(i64, i64)>
     let high = if a.1 > b.1 { a.1 } else { b.1 };
     Some((low, high))
 }
+
+// Counter edits stay in the integer domain. A rejected addition leaves
+// no value for the caller to install in a leaf or WAL record.
+#[total]
+pub fn increment(current: i64, delta: i64) -> Option<i64>
+    ensures exact_sum { (v : ℤ) → result ≡ Some v → v ≡ current +ℤ delta }
+    ensures representable {
+        pos 0 ≤ℤ current +ℤ delta +ℤ pos (2 ^ 63) → current +ℤ delta <ℤ pos (2 ^ 63) →
+        result ≡ Some (current +ℤ delta)
+    }
+    ensures overflow {
+        (current +ℤ delta +ℤ pos (2 ^ 63) <ℤ pos 0) ⊎ (pos (2 ^ 63) ≤ℤ current +ℤ delta) →
+        result ≡ None
+    }
+{
+    current.checked_add(delta)
+}

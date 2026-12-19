@@ -79,8 +79,9 @@ flag on reopen. Use a private directory for the local Unix socket.
 
 Run `./test.sh` on Linux with Python 3.11+ and its SQLite module. The build
 checks [Rattle contracts](src/layout.rt) for page operations, signed sum
-bounds, delta record layout, recovery decisions, key versions and read interval merging.
-Seven deliberately broken variants must fail verification. The proofs cover
+bounds, delta record layout, recovery decisions, key versions,
+read interval merging and signed counter arithmetic.
+Eight deliberately broken variants must fail verification. The proofs cover
 specific properties. They do not establish correctness of the entire engine.
 
 The [compatibility goal](GOAL.md) requires every declared case to match

@@ -105,6 +105,13 @@ file in a browser to compare throughput, write latency and group sizes
 across runs. The [benchmark index](results/README.md) includes the
 commands for adding local measurements.
 
+With [ten million rows](results/publication.md), the embedded writer
+now publishes only changed page handles after sync. At 32 clients with
+equal reads and writes, QEDB rose from 6,963 to **9,553 operations/s**
+with immediate grouping. SQLite handled 4,824 and Turso 4,866 in this
+short run on disjoint keys. Small tables showed no clear benefit in
+the separate reader refresh probe.
+
 With eight clients and equal reads and writes, [adaptive group commit](results/embedded-mixed-adaptive.md)
 raised median throughput from 1,829 to **2,272 operations/s**. Write
 p99 fell from 17.00 ms to 12.54 ms. This study used a 250 µs collection

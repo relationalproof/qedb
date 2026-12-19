@@ -170,8 +170,18 @@ applies requests in queue order. An invalid transaction rolls back
 independently. Later requests can commit in the same publication.
 A single update or increment computes its new value before changing the
 leaf. This lets QEDB skip its undo image. Existing readers still require
-copy-on-write protection and each published view copies the directory
-of page references.
+copy-on-write protection. Conversion to a grouped writer creates the
+initial directory of reader page references once.
+
+Each successful transaction contributes its modified page IDs to the
+group. The worker waits for WAL sync before updating the reader directory,
+root and optional index under one lock. Repeated IDs use the final page
+version. Ordinary value updates touch only the changed page handles.
+New pages extend the directory, which can require reallocation. Reusing
+or releasing pages also refreshes the free list. See the [ten-million-row
+study](../results/publication.md) for the measured cost and limitations.
+This optimization applies to the grouped embedded API. Socket sessions
+have a separate snapshot publication path.
 
 `submit(Vec<Edit>)` returns a receipt once the queue accepts a request.
 Call `receipt.wait()` to learn the outcome. Dropping a receipt leaves

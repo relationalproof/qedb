@@ -1,5 +1,9 @@
 # QEDB benchmarks
 
+The [packed WAL update study](delta.md) measures growth, write cost,
+replay and automatic checkpointing. It includes separate SQLite and
+Turso comparisons with matching SQL transactions.
+
 The [WAL replay and point read study](recovery.md) compares write and
 reopen costs with the previous engine, measures manual checkpointing
 and tests prepared lookups with dense and sparse keys.

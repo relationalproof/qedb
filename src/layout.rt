@@ -169,3 +169,13 @@ pub fn delta_offset(index: usize) -> Option<usize>
     }
     None
 }
+
+// A writer may install a key only if its snapshot is current or older,
+// and the key has not been rewritten since that snapshot (including ABA).
+#[total]
+pub fn write_allowed(snapshot: usize, latest: usize, current: usize) -> bool
+    ensures safe { result ≡ true → (latest ≤ snapshot) × (snapshot ≤ current) }
+    ensures complete { latest ≤ snapshot → snapshot ≤ current → result ≡ true }
+{
+    latest <= snapshot && snapshot <= current
+}

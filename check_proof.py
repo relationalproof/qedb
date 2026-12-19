@@ -41,6 +41,9 @@ def main():
         print("PASS Rattle rejects fallback to an unvalidated WAL group")
         reject(layout, package, "index < 169", "index < 170", "clause-bounds")
         print("PASS Rattle rejects a 170th change that crosses the page boundary")
+        reject(layout, package, "latest <= snapshot && snapshot <= current",
+               "latest <= current && snapshot <= current", "clause-safe")
+        print("PASS Rattle rejects a writer that ignores post-snapshot key changes")
 
 
 if __name__ == "__main__":

@@ -9,3 +9,4 @@ python3 sessions.py ./bazel-bin/qedb
 # Exercise real concurrent retries, ticket uniqueness and reopen checks.
 # Throughput and latency vary by host and are never pass criteria.
 python3 sustained.py --clients 8 --seconds 0.25 --warmup 0.1 --repeats 1
+python3 sustained.py --modes Atomic Pipeline SQLiteAtomic --clients 8 --group-limit 64 --depth 8 --seconds 0.25 --warmup 0.1 --repeats 1

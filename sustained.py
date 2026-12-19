@@ -20,18 +20,19 @@ from sessions import SqlError, server
 
 BASE = Path(__file__).resolve().parent
 EXE = BASE / "bazel-bin/qedb"
-ATOMIC = ("Atomic", "Adaptive", "SQLiteAtomic", "TursoAtomic")
+ATOMIC = ("Pipeline", "Atomic", "Adaptive", "SQLiteAtomic", "TursoAtomic")
 DEFAULT = ("SQLite", "Single", "Grouped", "SQLiteBatch", "Pairs", "Hot", "Atomic", "SQLiteAtomic")
-MODES = (*DEFAULT, "TursoAtomic", "Adaptive")
+MODES = (*DEFAULT, "TursoAtomic", "Adaptive", "Pipeline")
 BATCHED = ("SQLiteBatch", "SQLiteAtomic", "TursoAtomic")
 
 
 class BatchWriter:
     """One transaction per group of independent application requests."""
 
-    def __init__(self, commit, limit, wait_us):
+    def __init__(self, commit, limit, wait_us, depth):
         self.commit = commit
-        self.limit = limit
+        self.depth = depth
+        self.limit = limit // depth
         self.wait_ns = wait_us * 1000
         self.requests = Queue()
         self.writes = self.groups = 0
@@ -62,12 +63,12 @@ class BatchWriter:
                     break
                 batch.append(req)
             try:
-                self.commit([sql for sql, _ in batch])
+                self.commit([sql for sql, _ in batch for _ in range(self.depth)])
             except Exception as err:
                 for _, response in batch:
                     response.set_exception(err)
             else:
-                self.writes += len(batch)
+                self.writes += len(batch) * self.depth
                 self.groups += 1
                 for _, response in batch:
                     response.set_result(None)
@@ -107,7 +108,7 @@ def stats(mode, client):
     return tuple(map(int, client.execute("STATS").split("|")))
 
 
-def measure(connections, mode, seconds, counts, tickets):
+def measure(connections, mode, seconds, counts, tickets, depth):
     lock = threading.Lock()
     ready = threading.Barrier(len(connections)+1, timeout=30)
     start = threading.Event()
@@ -133,7 +134,11 @@ def measure(connections, mode, seconds, counts, tickets):
                         c.execute("BEGIN")
                         value = int(c.execute(f"SELECT value FROM kv WHERE id={key}")) + 1
                     update = f"UPDATE kv SET value={value} WHERE id={key}"
-                    if mode == "SQLite":
+                    if depth > 1 and mode not in BATCHED:
+                        c.send("\n".join([update] * depth))
+                        for _ in range(depth):
+                            c.receive()
+                    elif mode == "SQLite":
                         with lock:
                             c.execute(update)
                     else:
@@ -146,7 +151,7 @@ def measure(connections, mode, seconds, counts, tickets):
                         raise
                     conflicts += 1
             durations.append(perf_counter_ns() - begin)
-            counts[i] += 1
+            counts[i] += depth
             if mode == "Pairs":
                 tickets[i].append(ticket)
         return perf_counter_ns(), conflicts, durations
@@ -162,14 +167,17 @@ def measure(connections, mode, seconds, counts, tickets):
     latencies = sorted(t for _, _, times in samples for t in times)
     if not latencies:
         raise ValueError("measurement too short")
-    result = dict(seconds=elapsed, commits=len(latencies), tps=len(latencies)/elapsed,
-                  retries=sum(x[1] for x in samples), by_client=[len(x[2]) for x in samples])
+    # A sample ends at the final reply of the burst, including all waits.
+    # Count every acknowledged update, without dividing latency by depth.
+    commits = len(latencies) * depth
+    result = dict(seconds=elapsed, commits=commits, tps=commits/elapsed,
+                  retries=sum(x[1] for x in samples), by_client=[len(x[2])*depth for x in samples])
     for p in (50, 95, 99, 100):
         result[f"p{p}_ms"] = latencies[(len(latencies)*p-1)//100] / 1e6
     return result
 
 
-def trial(mode, n, seconds, warmup, wait_us, db, turso=None, group_limit=None):
+def trial(mode, n, seconds, warmup, wait_us, db, turso=None, group_limit=None, depth=1):
     limit = group_limit or n
     size = n // 8 if mode == "Hot" or mode in ATOMIC else n
     seed = "BEGIN;" + CREATE + ";" + "".join(f"INSERT INTO kv VALUES({i},0);" for i in range(size)) + "COMMIT;"
@@ -196,19 +204,21 @@ def trial(mode, n, seconds, warmup, wait_us, db, turso=None, group_limit=None):
         else:
             subprocess.run(cmd, input=seed, text=True, check=True)
             flags = [] if mode == "Single" else ["--group-commit", str(limit), "--group-wait-us", str(wait_us)]
+            if mode == "Pipeline":
+                flags.append("--pipeline")
             if mode == "Adaptive":
                 flags.append("--adaptive-group")
-            if mode in ("Hot", "Pairs", "Atomic", "Adaptive"):
+            if mode in ("Hot", "Pairs") or mode in ATOMIC:
                 flags.append("--serializable")
             clients, _, _ = stack.enter_context(server(EXE, db, "--wal-delta", *flags, clients=n))
         if mode in BATCHED:
-            writer = stack.enter_context(closing(BatchWriter(commit, limit, wait_us)))
+            writer = stack.enter_context(closing(BatchWriter(commit, limit, wait_us, depth)))
             clients = [writer] * n
         if warmup:
-            measure(clients, mode, warmup, counts, tickets)
+            measure(clients, mode, warmup, counts, tickets, depth)
         if mode != "SQLite":
             prev = stats(mode, clients[0])
-        result = measure(clients, mode, seconds, counts, tickets)
+        result = measure(clients, mode, seconds, counts, tickets, depth)
         if mode != "SQLite":
             writes, groups = stats(mode, clients[0])
             result["groups"] = groups - prev[1]
@@ -241,6 +251,7 @@ def main():
     parser.add_argument("--warmup", type=float, default=1)
     parser.add_argument("--repeats", type=int, default=3)
     parser.add_argument("--wait-us", type=int, default=1000)
+    parser.add_argument("--depth", type=int, default=1, help="increments per client burst for atomic modes")
     parser.add_argument("--group-limit", type=int, help="max requests per group, defaults to client count")
     parser.add_argument("--modes", nargs="+", choices=MODES, default=DEFAULT)
     parser.add_argument("--json", type=Path)
@@ -249,12 +260,16 @@ def main():
         parser.error("need a positive multiple of eight clients, positive duration and repeats, nonnegative warmup and wait")
     if args.group_limit is not None and args.group_limit < 2:
         parser.error("group limit must be at least two")
+    if args.depth < 1 or (args.group_limit or args.clients) % args.depth:
+        parser.error("depth must be positive and divide the group limit")
+    if args.depth > 1 and any(mode not in ATOMIC for mode in args.modes):
+        parser.error("multiple outstanding increments require atomic modes")
     if "Adaptive" in args.modes and not args.wait_us:
         parser.error("adaptive mode needs a positive wait")
     samples = {k: [] for k in args.modes}
     data = dict(platform=platform.platform(), sqlite=sqlite3.sqlite_version, clients=args.clients,
                 seconds=args.seconds, warmup=args.warmup, repeats=args.repeats, wait_us=args.wait_us,
-                group_limit=args.group_limit or args.clients, samples=samples)
+                group_limit=args.group_limit or args.clients, depth=args.depth, samples=samples)
     (BASE / "build").mkdir(exist_ok=True)
     turso = None
     if "TursoAtomic" in args.modes:
@@ -264,7 +279,7 @@ def main():
         for mode in args.modes[shift:] + args.modes[:shift]:
             with tempfile.TemporaryDirectory(dir=BASE / "build") as tmp:
                 record = trial(mode, args.clients, args.seconds, args.warmup, args.wait_us,
-                               Path(tmp)/"data", turso, args.group_limit)
+                               Path(tmp)/"data", turso, args.group_limit, args.depth)
             samples[mode].append(record)
             print(i, mode, *(round(record[k], 2) for k in ("tps", "p50_ms", "p99_ms", "retries")), flush=True)
     for mode, records in samples.items():

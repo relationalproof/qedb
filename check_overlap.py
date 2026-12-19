@@ -349,7 +349,11 @@ def bursts(exe, test, tmp, pipeline=False, reservations=False):
                         expected.append(f"{i} {size} {target} {history}")
                     else:
                         expected.append(f"{i} {size} {target}")
-                        if size < target and busy and i != 0:
+                        # A wide reservation after an idle gap gets
+                        # one probe after a mixed group (round 7). The
+                        # next solo reservation clears it (round 8).
+                        probe = i > 0 and size > 1 and demand[i-1] > 1
+                        if size < target and (busy or probe) and i != 0:
                             expected.append("wait")
                     with closing(listener.accept()[0]) as sync:
                         if i + 1 < len(sizes):

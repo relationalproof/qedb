@@ -636,22 +636,31 @@ cannot start a wait by itself. Two calls with 64 transactions each
 can start a wait and train the threshold at 128.
 
 The worker first drains ready requests. If there is still space, it can
-wait when two or more submissions are ready or when a group with multiple
-submissions and a successful nonempty request just finished within the
-configured window. It uses the smaller of the cap and one sixteenth of
-the preceding group's measured service time. Service includes applying edits, publishing
-and refreshing the reader view. A single deadline starts when the worker
-takes the first request. Further arrivals never restart it. The first
-group and isolated requests after idle have no deliberate delay.
+wait when two or more submissions are ready or when a group with
+multiple submissions and a successful nonempty request just finished
+within the configured window. It uses the smaller of the cap and one
+sixteenth of the preceding group's measured service time. Service
+includes applying edits, publishing and refreshing the reader view. A
+single deadline starts when the worker takes the first request. Further
+arrivals never restart it. The first group and a single transaction
+after idle have no deliberate delay.
+
+There is one additional case for a wide submission after idle. If the
+preceding successful publication combined multiple submissions, a
+reservation with at least two ready transactions can use the usual
+budget once, even after a gap. This helps the first arrival collect
+peers in periodic bursts. A publication with only one submission clears
+that signal. The gap still clears the learned size. The pipeline always
+uses its original deadline measured from the previous publication.
 
 If two consecutive groups each contained multiple submissions and the
-same number of transactions, the next group stops waiting for more
-work once it reaches that size. It still takes ready requests up to the configured limit while
-time remains. For example, two groups of eight can end a wait at
-eight even when the queue has 256 slots. A ninth ready request can
-still join. A gap at least as long as the cap, a size change or a
-group without a successful nonempty request breaks the pattern.
-A late arrival after an early stop may need another sync.
+same number of transactions, the next group stops waiting for more work
+once it reaches that size. It still takes ready requests up to the
+configured limit while time remains. For example, two groups of eight
+can end a wait at eight even when the queue has 256 slots. A ninth ready
+request can still join. A gap at least as long as the cap, a size change
+or a group without a successful nonempty request breaks the pattern. A
+late arrival after an early stop may need another sync.
 
 With a nonzero cap `into_adaptive` closes the group before execution. Requests that
 arrive during execution wait for the next group. The budget bounds the
@@ -675,14 +684,16 @@ requests first. When the previous publication succeeds, it can fill
 remaining slots with arrivals during the unused part of the window.
 Waiting requires multiple submissions in the current or preceding
 published group, using the same receipt check as the adaptive worker.
-Rejected requests count toward the group limit. A group with no WAL records grants no window.
+Rejected requests count toward the group limit. A group with no WAL
+records grants no window.
 
 When two consecutive publications each contained multiple submissions
 and the same number of transactions, the preparer can stop waiting at
 that size. For example, after two groups of eight separate submissions,
-it stops sleeping at eight and still takes a ninth ready request. A ninth client arriving after
-the queue check may need another sync. Reaching this threshold cannot
-truncate a ready burst. The group limit still applies.
+it stops sleeping at eight and still takes a ninth ready request. A
+ninth client arriving after the queue check may need another sync.
+Reaching this threshold cannot truncate a ready burst. The group limit
+still applies.
 
 The preparer checks the age of each publication when it receives
 permission to send the next group. An age at least as long as the

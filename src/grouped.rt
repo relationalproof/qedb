@@ -350,10 +350,19 @@ impl Writer {
                 // gap as its clients wake up and enqueue the next round.
                 let recent = last_burst
                     .is_some_and(|end| start.duration_since(end).as_micros() < cap as u128);
+                // After an idle gap the first wide reservation may be
+                // leading the next wave. Give it one chance to collect
+                // peers if the last publication had multiple submissions.
+                // A solo publication clears this hint, even at full size.
+                let ready = if last_burst.is_some() {
+                    batch.len()
+                } else {
+                    collection_size(&batch)
+                };
                 if !recent {
                     last_size = 0;
                 }
-                let us = crate::layout::collection_budget(previous, cap, collection_size(&batch), recent);
+                let us = crate::layout::collection_budget(previous, cap, ready, recent);
                 let budget = Duration::from_micros(us as u64);
                 let target = crate::layout::collection_target(limit, older_size, last_size, recent);
                 while batch.len() < limit {

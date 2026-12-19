@@ -49,6 +49,14 @@ transaction boundary is a complete edit slice. It also checks overflow
 rejection, exclusive locks, failed writes and recovery. These tests cover
 the embedding API separately from the declared SQL case count.
 
+For [ready transaction groups](docs/embedded.md#publishing-ready-transactions-together)
+the writer checks compare individual results with SQLite transactions
+and scan the final state. They also check the 65,536-request limit,
+interrupted appends and retry. The [sync gate](check_overlap.py) holds
+publication, verifies that results cannot escape early, and tests the
+writer after a failed sync. These API checks leave the SQL case count
+unchanged.
+
 The [grouped API](docs/embedded.md#sharing-a-writer-across-threads)
 keeps each request atomic. Mixed workloads check every point result
 and the final state after reopen. The [sync gate](check_overlap.py)

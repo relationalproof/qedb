@@ -51,6 +51,7 @@ The query prints `42`. Rollback restored the deleted row.
 | Read a fixed snapshot from a Rattle application | [`//:qedb_embed`](docs/embedded.md) |
 | Run a SQL batch from stdin | `./bazel-bin/qedb` |
 | Commit a typed batch from Rattle | [`Writer::write`](docs/embedded.md#writing-atomic-batches) |
+| Publish ready transactions together | [`Writer::write_group`](docs/embedded.md#publishing-ready-transactions-together) |
 | Reuse SQL templates with integer parameters | [`--prepared`](docs/cli.md#prepared-statements) |
 | Persist pages with the default two-sync protocol | [`--db FILE`](docs/cli.md#storage) |
 | Share a writer across Rattle threads | [`Writer::into_grouped`](docs/embedded.md#sharing-a-writer-across-threads) |

@@ -221,6 +221,53 @@ EOF_WRITER
 See [the write benchmark](../results/embedded-writes.md) for WAL growth,
 throughput and the cost of maintaining a dense index.
 
+## Publishing ready transactions together
+
+Use `Writer::write_group(&[&[Edit]])` when one caller already has
+several requests. It runs on the caller without starting a worker,
+waiting for new requests or allocating a receipt per request. Each
+inner slice is one atomic transaction. For an all-or-nothing set of
+edits, put them in a single slice and call `write`.
+
+```rust
+use qedb_embed::{DbResult, Edit, Writer};
+
+fn apply_ready(db: &mut Writer) -> DbResult<()> {
+    let outcomes = db.write_group(&[
+        &[Edit::Replace(7, 40)],
+        &[Edit::Increment(7, 100), Edit::Insert(7, 0)],
+        &[Edit::Increment(7, 2)],
+    ])?;
+    assert_eq!(outcomes, vec![Ok(()), Err("duplicate primary key"), Ok(())]);
+    assert_eq!(db.view()?.get(7), Some(42));
+    Ok(())
+}
+```
+
+The return type is `DbResult<Vec<DbResult<()>>>`. Inspect every
+inner result, in input order. The duplicate insert rolls back the
+increment by 100. Later requests see the successful prefix, including
+the value 40. A validation error in the last request still allows
+earlier changes to commit. Indexed reads reflect the final state.
+
+- An empty group returns an empty vector. More than 65,536 requests
+  fail before any edits run. Empty slices and rejected transactions
+  count toward that limit. The caller controls the number of edits
+  in each slice.
+- The writer publishes changes together before returning outcomes.
+  QH02 retains two syncs per publication and the WAL formats retain
+  one. Initialization and header reuse after reopen can add syncs.
+  A group with no dirty pages requires no publication. Ordinary
+  `write` calls continue to publish independently afterward.
+- A WAL append or sync error returns an outer error without individual
+  outcomes and disables the writer. Drop the handle and inspect the
+  recovered state before retrying. A complete publication may survive
+  even when its sync reported an error.
+
+In the writer example, `group replace 7 40|add 7 100;insert 7 0|add 7 2`
+runs the example above. Each pipe starts the next transaction. The
+example prints one result per request and a final status for the call.
+
 ## Sharing a writer across threads
 
 Convert an exclusive writer with `Writer::into_grouped(limit)`. This

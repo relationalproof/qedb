@@ -1,0 +1,8 @@
+[package]
+name = "qedb-turso-runner"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+turso_core = "=0.8.4"

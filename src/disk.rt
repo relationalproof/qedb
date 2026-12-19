@@ -61,7 +61,16 @@ impl Log {
         };
         // A transaction containing only value updates preserves every
         // leaf slot. Repeated keys may safely log their final value twice.
-        let slots = if format == Format::Delta { slots } else { &[] };
+        // A page image per dirty page plus a commit marker can be
+        // smaller for repeated updates on a few leaves. A preceding
+        // partial frame can only make packed changes cheaper to append.
+        let slots = if format == Format::Delta
+            && layout::delta_frames(0, slots.len()).is_some_and(|n| n <= dirty.len() + 1)
+        {
+            slots
+        } else {
+            &[]
+        };
         let changes = slots.iter().map(|&(page, index)| {
             let (key, value) = pages[page].at(index);
             Change {
@@ -467,7 +476,7 @@ impl Store {
             let count = get(&data, 16);
             if kind == DELTA {
                 // Only a whole publication may be recovered. One transaction
-                // can span two frames inside the same checksummed group.
+                // can span multiple frames inside the same checksummed group.
                 if format != Format::Delta
                     || root == 0
                     || pending != 0

@@ -51,7 +51,7 @@ def main():
         print("PASS Rattle rejects doubling a counter instead of applying its delta")
         reject(layout, package, "delta >= len as i128", "delta > len as i128", "clause-slot")
         print("PASS Rattle rejects a point index offset one past the end")
-        reject(layout, package, "buffered + added <= 169", "buffered + added <= 170",
+        reject(layout, package, "(buffered + added - 1) / 169", "(buffered + added - 1) / 170",
                "clause-capacity")
         print("PASS Rattle rejects reserving one WAL frame for 170 updates")
         reject(layout, package, "previous / 16", "previous / 8", "clause-bounded")

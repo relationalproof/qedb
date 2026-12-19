@@ -264,18 +264,15 @@ pub fn point_slot(first: i64, key: i64, len: usize) -> Option<usize>
 pub fn delta_frames(buffered: usize, added: usize) -> Option<usize>
     ensures capacity {
         (n : ℕ) → result ≡ Some n →
-        (buffered + added ≤ n * 169) × ((n - 1) * 169 < buffered + added) × (n ≤ 2)
+        (buffered + added ≤ n * 169) × ((n - 1) * 169 < buffered + added) × (n ≤ 26)
     }
-    ensures valid { (n : ℕ) → result ≡ Some n → (buffered < 169) × (0 < added) × (added ≤ 169) }
-    ensures complete { buffered < 169 → 0 < added → added ≤ 169 → result ≢ None }
+    ensures valid { (n : ℕ) → result ≡ Some n → (buffered < 169) × (0 < added) × (added ≤ 4096) }
+    ensures complete { buffered < 169 → 0 < added → added ≤ 4096 → result ≢ None }
 {
-    if buffered >= 169 || added == 0 || added > 169 {
+    if buffered >= 169 || added == 0 || added > 4096 {
         return None;
     }
-    if buffered + added <= 169 {
-        return Some(1);
-    }
-    Some(2)
+    Some((buffered + added - 1) / 169 + 1)
 }
 
 // Budget in microseconds. An isolated request never starts a timer.

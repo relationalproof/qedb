@@ -249,14 +249,14 @@ def compact_transactions(tmp):
     verify("Compact", db, expected, None)
     # Exercise both sides of the delta limit with two receipts in flight.
     # One publication per transaction must reproduce the direct file.
-    for count in (169, 170):
-        trace.write_bytes(b"".join(struct.pack("<q", 2*k) for k in keys[:count]) * 4)
+    for count in (169, 170, 339):
+        trace.write_bytes(b"".join(struct.pack("<q", 2*((k*17) % 512)) for k in range(count)) * 4)
         for mode in ("direct", "grouped", "pipeline"):
             db.write_bytes(original)
             flags = [] if mode == "direct" else [mode]
             ns, growth = subprocess.check_output(
                 [QEDB, db, trace, str(count), *flags], text=True, timeout=10).split()
-            assert int(ns) > 0 and int(growth) >= 4*4096
+            assert int(ns) > 0 and int(growth) == 4*4096*((count+168)//169)
             if not flags:
                 direct = db.read_bytes()
             else:

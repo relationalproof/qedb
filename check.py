@@ -492,8 +492,12 @@ def test_update_batches(folder):
 
     for n in (2, 32, 168, 169):
         check(batch(n), 1)
-    check(batch(170))
-    assert db.stat().st_size > len(original) + 4096
+    for n in (170, 337, 338, 339, 507):
+        check(batch(n), (n + 168) // 169)
+    # Many edits to one leaf should choose its image and commit marker.
+    hot = "BEGIN;" + "UPDATE kv SET value=value+1 WHERE id=0;" * 339 + "COMMIT;"
+    check(hot, 2)
+    assert int.from_bytes(db.read_bytes()[len(original)+4:len(original)+8], "little") == 1
     check(batch(169).replace("COMMIT;", "ROLLBACK;"), 0)
     check(batch(100) + batch(69), 1, 2)
     check(batch(168) + batch(169), 2, 2)
@@ -507,21 +511,46 @@ def test_update_batches(folder):
         db.write_bytes(damaged)
         assert run(SCAN, *args) == previous
 
+    # One transaction crosses two frame boundaries. Neither a truncated
+    # suffix nor a corrupt middle frame may expose a partial transaction.
+    check(batch(339), 3)
+    published = db.read_bytes()
+    for frame in range(3):
+        start = len(original) + frame*4096
+        damaged = bytearray(published)
+        damaged[start+48] ^= 1
+        for data in (damaged, published[:start+2048]):
+            db.write_bytes(data)
+            assert run(SCAN, *args) == previous
+    check(batch(339).replace("COMMIT;", "ROLLBACK;"), 0)
+
     # A structural edit invalidates earlier slots and all later updates
     # must stay on the full-image path until this transaction ends.
-    check(batch(80).replace("COMMIT;", "DELETE FROM kv WHERE id=0;"
+    check(batch(339).replace("COMMIT;", "DELETE FROM kv WHERE id=0;"
                             "INSERT INTO kv VALUES(-1,9);UPDATE kv SET value=77 WHERE id=6;COMMIT;"))
     assert db.stat().st_size > len(original) + 4096
-    # Force a short write while filling the first frame inside batch two.
-    for limit in (len(original)+512, len(original)+4096+512):
+    # The second transaction starts in a partial frame. Fail each of
+    # the four frames, including the final flush, and exclude both edits.
+    for frame in range(4):
+        limit = len(original) + frame*4096 + 512
         def fail():
             signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
             resource.setrlimit(resource.RLIMIT_FSIZE, (limit, limit))
         db.write_bytes(original)
-        proc = subprocess.run([ENGINE, *args, "--group-commit", "2"], input=batch(168)+batch(169),
+        proc = subprocess.run([ENGINE, *args, "--group-commit", "2"], input=batch(168)+batch(340),
                               capture_output=True, text=True, timeout=10, preexec_fn=fail)
         assert proc.returncode == 1 and "I/O error" in proc.stderr
         assert run(SCAN, *args) == previous
+    # Spread edits over enough leaves to exercise the reservation limit.
+    seed = "BEGIN;" + CREATE + "".join(f"INSERT INTO kv VALUES({k},0);" for k in range(8192)) + "COMMIT;"
+    db.unlink()
+    run(seed, *args)
+    original = db.read_bytes()
+    wide = "BEGIN;" + "".join(f"UPDATE kv SET value=value+1 WHERE id={2*k};" for k in range(4096))
+    check(wide + "COMMIT;", 25)
+    check(batch(168) + wide + "COMMIT;", 26, 2)
+    check(wide + "UPDATE kv SET value=3 WHERE id=1;COMMIT;")
+    assert db.stat().st_size > len(original) + 26*4096
     ref.close()
     print("PASS multi-update WAL frames, group boundaries, rollback, corruption and partial writes")
 

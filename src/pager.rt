@@ -540,10 +540,11 @@ impl Pager {
     }
 
     // A nonempty slot list covers every physical edit. Any structural
-    // change or a transaction larger than one frame forces page images.
+    // change invalidates it. Cap scratch space at 4,096 slot pairs, even
+    // for a transaction repeatedly updating the same leaf.
     pub fn set_value(&mut self, id: usize, index: usize, value: i64) {
         if self.dirty.is_empty() || !self.update_slots.is_empty() {
-            if crate::layout::delta_offset(self.update_slots.len()).is_some() {
+            if self.update_slots.len() < 4096 {
                 self.update_slots.push((id, index));
             } else {
                 self.update_slots.clear();

@@ -69,6 +69,12 @@ def embedded_test(package):
     reserve = "let slot = self.slot(ticket);"
     wait = "if state.ticket != ticket {"
     assert source.count(start) == source.count(reserve) == source.count(wait) == 1
+    accepted = "state.request = Some(request);"
+    assert source.count(accepted) == 1
+    source = source.replace(accepted, accepted + """
+        if std::env::var("QEDB_HANDOFF").is_ok() {
+            eprintln!("accepted");
+        }""")
     source = source.replace(start, "let start = last - (width - 1);")
     source = source.replace(reserve, reserve + """
         if ticket == self.last - (self.slots.len() as u64 - 1) {
@@ -104,7 +110,7 @@ def embedded_test(package):
     return Path("bazel-bin") / folder / "group_check"
 
 
-def handoff(exe, test, tmp, mode, flag, limit, fail):
+def handoff(exe, test, tmp, mode, flag, limit, fail, policy):
     db, gate = tmp / "data", str(tmp / "handoff")
     cli = [exe, "--db", db, *flag, "--check"]
     subprocess.run(cli, input=CREATE + ";INSERT INTO kv VALUES(0,0);", text=True, check=True)
@@ -113,7 +119,7 @@ def handoff(exe, test, tmp, mode, flag, limit, fail):
         listener.settimeout(10)
         listener.bind(gate)
         listener.listen()
-        with subprocess.Popen([test, db, mode, "fail" if fail else "ok", "handoff", str(limit)],
+        with subprocess.Popen([test, db, mode, "fail" if fail else "ok", policy, str(limit)],
                               env=env, stderr=subprocess.PIPE, stdin=subprocess.PIPE,
                               stdout=subprocess.PIPE, bufsize=0) as child:
             def expect(msg, stream=child.stdout):
@@ -125,7 +131,13 @@ def handoff(exe, test, tmp, mode, flag, limit, fail):
                 with closing(listener.accept()[0]) as first:
                     child.stdin.write(b"go\n")
                     expect(b"full")
-                    expect(b"blocked", child.stderr)
+                    # A later lap can block before an earlier producer has
+                    # filled its slot. Hold the sync until all are accounted for.
+                    seen = []
+                    for _ in range(limit + 1):
+                        assert select.select([child.stderr], [], [], 10)[0]
+                        seen.append(child.stderr.readline().strip())
+                    assert sorted(seen) == [b"accepted"] * limit + [b"blocked"], seen
                     assert not select.select([listener], [], [], .03)[0]
                     child.stdin.write(b"go\n")
                     first.sendall(b"N" if fail else b"Y")
@@ -403,8 +415,10 @@ if __name__ == "__main__":
                             ("packed", ["--wal-packed"]), ("inline", ["--wal-inline"])]:
             for limit in (1, 2):
                 for fail in (False, True):
-                    with tempfile.TemporaryDirectory() as tmp:
-                        handoff(Path(sys.argv[1]).resolve(), grouped, Path(tmp), mode, flags, limit, fail)
+                    for policy in ("handoff", "race"):
+                        with tempfile.TemporaryDirectory() as tmp:
+                            handoff(Path(sys.argv[1]).resolve(), grouped, Path(tmp), mode,
+                                    flags, limit, fail, policy)
         print("PASS caller sync, queued handoff, blocked write, failure and reopen across all formats")
         for fail in (False, True):
             with tempfile.TemporaryDirectory() as tmp:

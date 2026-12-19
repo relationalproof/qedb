@@ -225,15 +225,21 @@ fn queue_order(writer: Writer, fail: bool) {
 
 // The parent holds the caller inside its first WAL sync. Later requests
 // fill the queue before the worker can take ownership of the writer.
-fn handoff(mut writer: Writer, limit: usize, fail: bool) {
+fn handoff(mut writer: Writer, limit: usize, fail: bool, race: bool) {
     writer.build_point_index(4096).unwrap();
     let db = std::sync::Arc::new(writer.into_grouped(limit).unwrap());
     let owner = db.clone();
     let first = std::thread::spawn(move || owner.write(vec![Edit::Increment(0, 1)]));
     rendezvous("started");
     let mut pending = Vec::new();
+    let mut competitors = Vec::new();
     for _ in 0..limit {
-        pending.push(db.submit(vec![Edit::Increment(0, 10)]).unwrap());
+        if race {
+            let next = db.clone();
+            competitors.push(std::thread::spawn(move || next.write(vec![Edit::Increment(0, 10)])));
+        } else {
+            pending.push(db.submit(vec![Edit::Increment(0, 10)]).unwrap());
+        }
     }
     let last = db.clone();
     let blocked = std::thread::spawn(move || last.write(vec![Edit::Increment(0, 100)]));
@@ -251,6 +257,9 @@ fn handoff(mut writer: Writer, limit: usize, fail: bool) {
     }
     for receipt in pending {
         assert_eq!(receipt.wait().is_err(), fail);
+    }
+    for competitor in competitors {
+        assert_eq!(competitor.join().unwrap().is_err(), fail);
     }
     assert_eq!(blocked.join().unwrap().is_err(), fail);
     if !fail {
@@ -281,8 +290,8 @@ fn main() {
         Writer::open(&path, format)
     }
     .unwrap();
-    if policy == "handoff" {
-        return handoff(writer, option.unwrap().parse().unwrap(), fail);
+    if policy == "handoff" || policy == "race" {
+        return handoff(writer, option.unwrap().parse().unwrap(), fail, policy == "race");
     }
     if policy == "queue" {
         queue_order(writer, fail);

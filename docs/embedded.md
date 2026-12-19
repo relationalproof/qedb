@@ -224,17 +224,31 @@ throughput and the cost of maintaining a dense index.
 ## Sharing a writer across threads
 
 Convert an exclusive writer with `Writer::into_grouped(limit)`. This
-consumes the writer and starts one publication thread. A limit from
-1 through 65,536 bounds both the queue length and the number of requests
-taken in one group. A full queue blocks submission. The worker takes the
-first request and drains available work up to the limit without waiting
+consumes the writer and starts a worker thread. A limit from 1 through
+65,536 bounds both the queue length and the number of requests in a
+group. A full queue blocks submission.
+
+Initially, an uncontended `write(Vec<Edit>)` runs on the calling thread.
+It applies the edits, synchronizes any changes and updates the reader view
+before returning. Each such write publishes alone. The first `submit` or
+a competing `write` starts a one-way transfer to the worker. A caller
+already holding the writer finishes its transaction first. The worker
+leaves the first queued ticket in its slot until the transfer completes.
+Later calls stay on the queue even after contention subsides. If the
+caller's append or sync fails, the writer closes and the queued requests
+fail without applying their edits. The same behavior applies to
+`into_adaptive(limit, 0)`. A positive adaptive wait or any pipeline
+uses the worker from the start.
+
+Once active, the worker takes the first request and drains available
+work up to the limit without waiting
 for a timer. In immediate mode it checks the queue again after applying
 these requests and before sync. It takes additional queued requests
 in order until the queue is empty or the group is full. Rejected
 requests count toward the limit. This step never waits for an arrival.
 Requests that arrive during sync can share the next sync.
 
-The [submission queue](../src/grouped/queue.rt) assigns each request a
+The [submission queue](../src/grouped/queue.rt) assigns each queued request a
 ticket before placing it in one of `limit` slots. Each slot has its own
 mutex. Concurrent producers can fill different slots independently.
 The consumer visits slots in ticket order. If a producer pauses after
@@ -299,7 +313,7 @@ copy-on-write protection. Conversion to a grouped writer creates the
 initial directory of reader page references once.
 
 Each successful transaction contributes its modified page IDs to the
-group. The worker waits for WAL sync before updating the reader directory,
+group. The publisher waits for WAL sync before updating the reader directory,
 root and optional index under one lock. Repeated IDs use the final page
 version. Ordinary value updates touch only the changed page handles.
 New pages extend the directory, which can require reallocation. Reusing
@@ -328,7 +342,7 @@ bounded submission queue limits admitted requests awaiting execution.
 sync is running. Each call can see a different publication. Successful
 writes are acknowledged after the whole group has synced and the reader
 view has been updated. Build the optional point index before conversion.
-The worker refreshes that index from the final committed state.
+The publisher refreshes that index from the final committed state.
 
 Use `get_many` for related keys that must come from one publication.
 

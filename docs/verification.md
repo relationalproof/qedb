@@ -253,6 +253,18 @@ scan at group limits of 1, 3 and 64 without any file growth.
 At a group limit of one, the writer suite also compares whole files
 against direct writes at 169, 170 and 339 edits per transaction.
 
+The caller-to-worker tests hold the first synchronous write at its
+publication sync. One schedule fills the queue with explicit submissions.
+A second uses only competing synchronous writers. In both schedules an
+extra write blocks behind a full queue. The gate checks the old indexed
+value and publication count, then releases or fails the sync. Success
+must expose the first change before the queued group publishes. Failure
+must close the handle, complete all waiting calls with errors and exclude
+later edits on reopen. The test covers all five file formats and limits
+one and two, exercising sync inside append and explicit publication.
+These checks cover selected schedules. The arithmetic contracts do
+not prove thread safety.
+
 The instrumented queue starts on the last complete lap of its
 64-bit counter, so the gated runs cross the wrap boundary at capacities
 including three, four and five. One QI06 test pauses the first producer

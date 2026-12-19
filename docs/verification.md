@@ -265,6 +265,11 @@ one and two, exercising sync inside append and explicit publication.
 These checks cover selected schedules. The arithmetic contracts do
 not prove thread safety.
 
+For each format the compact routing tests run the same multi-page
+updates, structural edits, duplicate-key rollback and page reuse through
+the caller and the worker. They compare the two files byte for byte
+and check the reopened rows against SQLite.
+
 The instrumented queue starts on the last complete lap of its
 64-bit counter, so the gated runs cross the wrap boundary at capacities
 including three, four and five. One QI06 test pauses the first producer

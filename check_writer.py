@@ -187,6 +187,10 @@ def grouped_routes(tmp, mode, flags):
         db = tmp / f"routes-{mode}-{change}"
         subprocess.run([ROOT / "bazel-bin/embedded/group_check", db, mode, "routes", change, "--compact"],
                        timeout=30, check=True)
+        foreground = tmp / f"foreground-{mode}-{change}"
+        subprocess.run([ROOT / "bazel-bin/embedded/group_check", foreground, mode,
+                        "foreground", change, "--compact"], timeout=30, check=True)
+        assert foreground.read_bytes() == db.read_bytes()
         with closing(sqlite3.connect(":memory:")) as ref:
             ref.execute(CREATE)
             ref.executemany(SQL["insert"], ((i-2000, i) for i in range(762)))
@@ -194,7 +198,7 @@ def grouped_routes(tmp, mode, flags):
                 ref.execute(SQL["insert"], (-1, -2) if change == "insert" else (MAX, -3))
             cmd = [ENGINE, "--db", db, *flags, "--check", "--read-only"]
             assert subprocess.check_output(cmd, input=SCAN + ";", text=True) == rows(ref.execute(SCAN))
-    print("PASS grouped compact routing, rollback, publication and page reuse", mode)
+    print("PASS byte-identical caller and worker compact routing, rollback and page reuse", mode)
 
 
 def compact_recovery(tmp):

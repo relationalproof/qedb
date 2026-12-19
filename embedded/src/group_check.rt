@@ -90,7 +90,7 @@ fn churn(mut writer: Writer, indexed: bool, pipeline: bool) {
 
 // Start with several ranked leaves. Reads must see one whole version,
 // including while the worker detaches and changes two value columns.
-fn routes(mut writer: Writer, change: &str) {
+fn routes(mut writer: Writer, change: &str, foreground: bool) {
     let key = |i: i64| i * 5 + i % 3;
     let seed: Vec<_> = (0..762).map(|i| Edit::Insert(key(i), i % 254)).collect();
     writer.write(&seed).unwrap();
@@ -99,14 +99,22 @@ fn routes(mut writer: Writer, change: &str) {
     let keys = [key(0), key(508), 1, key(0)];
     let mut result = [None; 4];
     for v in 1..=8 {
-        let ticket = db
-            .submit(vec![Edit::Update(keys[0], v), Edit::Update(keys[1], v)])
-            .unwrap();
+        let edits = vec![Edit::Update(keys[0], v), Edit::Update(keys[1], v)];
+        let ticket = if foreground {
+            db.write(edits).unwrap();
+            None
+        } else {
+            Some(db.submit(edits).unwrap())
+        };
         db.get_many(&keys, &mut result).unwrap();
         let seen = result[0].unwrap();
         assert!(seen == v - 1 || seen == v);
         assert_eq!(result, [Some(seen), Some(seen), None, Some(seen)]);
-        ticket.wait().unwrap();
+        if let Some(ticket) = ticket {
+            ticket.wait().unwrap();
+        } else {
+            assert_eq!(seen, v);
+        }
         assert_eq!(db.get(keys[1]), Ok(Some(v)));
     }
     assert_eq!(
@@ -343,8 +351,8 @@ fn main() {
         assert_eq!(db.get(7), Ok(Some(12)));
         return;
     }
-    if action == "routes" {
-        return routes(writer, &policy);
+    if action == "routes" || action == "foreground" {
+        return routes(writer, &policy, action == "foreground");
     }
     if policy.starts_with("refill") {
         return refill(writer, fail, policy == "refill-adaptive");

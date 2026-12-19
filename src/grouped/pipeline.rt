@@ -48,7 +48,18 @@ pub(super) fn start(
     let (ready, permit) = mpsc::sync_channel(1);
     let (send, groups) = mpsc::sync_channel(0);
     let publisher = thread::Builder::new()
-        .spawn(move || publish(store, view, ready, groups, cap))
+        .spawn(move || {
+            let (wake, pending) = mpsc::sync_channel::<Signals>(0);
+            let helper = thread::Builder::new().spawn(move || {
+                while let Ok(signals) = pending.recv() {
+                    drop(signals);
+                }
+            });
+            publish(store, view, ready, groups, cap, wake);
+            if let Ok(handle) = helper {
+                let _ = handle.join();
+            }
+        })
         .map_err(|_| "cannot start WAL publisher")?;
     let worker =
         thread::Builder::new().spawn(move || prepare(writer, requests, limit, permit, send));
@@ -107,12 +118,47 @@ fn prepare(
     }
 }
 
+// Only the publisher stores results, in ticket order. A helper can
+// notify already waiting clients while the publisher handles the rest.
+struct Signals(Vec<super::Arc<super::Completion>>);
+
+impl Drop for Signals {
+    fn drop(&mut self) {
+        for completion in &self.0 {
+            completion.ready.notify_one();
+        }
+    }
+}
+
+fn complete(replies: Vec<(Request, DbResult<()>)>, wake: &SyncSender<Signals>) {
+    let mut replies = replies.into_iter();
+    if replies.len() >= 4 {
+        let count = replies.len() / 2;
+        let mut signals = Signals(Vec::new());
+        for (mut req, result) in replies.by_ref().take(count) {
+            let completion = req.reply.0.take().unwrap();
+            if completion.store(result) {
+                signals.0.push(completion);
+            }
+        }
+        // A zero-capacity channel never queues a batch. A busy or
+        // unavailable helper leaves the notifications on this thread.
+        if !signals.0.is_empty() {
+            drop(wake.try_send(signals));
+        }
+    }
+    for (req, result) in replies {
+        req.reply.send(result);
+    }
+}
+
 fn publish(
     mut store: Store,
     view: Published,
     ready: SyncSender<Option<Window>>,
     groups: Receiver<Group>,
     cap: usize,
+    wake: SyncSender<Signals>,
 ) {
     let mut window = None;
     while ready.send(window.take()).is_ok() {
@@ -155,8 +201,6 @@ fn publish(
                 });
             }
         }
-        for (req, result) in replies {
-            req.reply.send(result);
-        }
+        complete(replies, &wake);
     }
 }

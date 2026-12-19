@@ -50,12 +50,15 @@ struct Completion {
 }
 
 impl Completion {
-    fn finish(&self, result: DbResult<()>) {
+    fn store(&self, result: DbResult<()>) -> bool {
         let mut status = self.status.lock().unwrap();
         let waiting = matches!(*status, Status::Waiting);
         *status = Status::Done(result);
-        drop(status);
-        if waiting {
+        waiting
+    }
+
+    fn finish(&self, result: DbResult<()>) {
+        if self.store(result) {
             self.ready.notify_one();
         }
     }

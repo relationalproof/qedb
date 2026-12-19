@@ -60,5 +60,9 @@
   ["shared-tmpfs.json", "Producer groups", "76dbe4e"],
   ["shared-disk.json", "Producer groups", "76dbe4e"],
   ["header-load.json", "QI06 under load", "df84dfe"],
-  ["header-writes.json", "QI06 short headers", "df84dfe"]
+  ["header-writes.json", "QI06 short headers", "df84dfe"],
+  ["split-5.json", "Split batches limit 5", "dbc54d9"],
+  ["split-48.json", "Split batches limit 48", "dbc54d9"],
+  ["split-64.json", "Split batches limit 64", "dbc54d9"],
+  ["split-tmpfs.json", "Split batches tmpfs", "dbc54d9"]
 ]

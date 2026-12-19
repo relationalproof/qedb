@@ -1,0 +1,192 @@
+{
+  "platform": "Linux-7.2.15-1-omarchy-x86_64-with-glibc2.44",
+  "rows": 4096,
+  "rounds": 8,
+  "samples": [
+    {
+      "workers": 4,
+      "width": 3,
+      "limit": 5,
+      "results": {
+        "Separate": {
+          "groups": 20,
+          "fsync": 22,
+          "growth_including_warmup": 86016
+        },
+        "Shared": {
+          "groups": 32,
+          "fsync": 34,
+          "growth_including_warmup": 135168
+        },
+        "Separate pipeline": {
+          "groups": 20,
+          "fsync": 22,
+          "growth_including_warmup": 86016
+        },
+        "Shared pipeline": {
+          "groups": 32,
+          "fsync": 34,
+          "growth_including_warmup": 135168
+        },
+        "Batch": {
+          "groups": 24,
+          "fsync": 26,
+          "growth_including_warmup": 102400
+        },
+        "Batch pipeline": {
+          "groups": 20,
+          "fsync": 22,
+          "growth_including_warmup": 86016
+        }
+      }
+    },
+    {
+      "workers": 4,
+      "width": 3,
+      "limit": 6,
+      "results": {
+        "Separate": {
+          "groups": 16,
+          "fsync": 18,
+          "growth_including_warmup": 69632
+        },
+        "Shared": {
+          "groups": 16,
+          "fsync": 18,
+          "growth_including_warmup": 69632
+        },
+        "Separate pipeline": {
+          "groups": 16,
+          "fsync": 18,
+          "growth_including_warmup": 69632
+        },
+        "Shared pipeline": {
+          "groups": 16,
+          "fsync": 18,
+          "growth_including_warmup": 69632
+        },
+        "Batch": {
+          "groups": 16,
+          "fsync": 18,
+          "growth_including_warmup": 69632
+        },
+        "Batch pipeline": {
+          "groups": 16,
+          "fsync": 18,
+          "growth_including_warmup": 69632
+        }
+      }
+    },
+    {
+      "workers": 8,
+      "width": 32,
+      "limit": 128,
+      "results": {
+        "Separate": {
+          "groups": 16,
+          "fsync": 18,
+          "growth_including_warmup": 69632
+        },
+        "Shared": {
+          "groups": 16,
+          "fsync": 18,
+          "growth_including_warmup": 69632
+        },
+        "Separate pipeline": {
+          "groups": 16,
+          "fsync": 18,
+          "growth_including_warmup": 69632
+        },
+        "Shared pipeline": {
+          "groups": 16,
+          "fsync": 18,
+          "growth_including_warmup": 69632
+        },
+        "Batch": {
+          "groups": 16,
+          "fsync": 18,
+          "growth_including_warmup": 69632
+        },
+        "Batch pipeline": {
+          "groups": 16,
+          "fsync": 18,
+          "growth_including_warmup": 69632
+        }
+      }
+    },
+    {
+      "workers": 8,
+      "width": 32,
+      "limit": 48,
+      "results": {
+        "Separate": {
+          "groups": 43,
+          "fsync": 45,
+          "growth_including_warmup": 180224
+        },
+        "Shared": {
+          "groups": 64,
+          "fsync": 66,
+          "growth_including_warmup": 266240
+        },
+        "Separate pipeline": {
+          "groups": 43,
+          "fsync": 45,
+          "growth_including_warmup": 180224
+        },
+        "Shared pipeline": {
+          "groups": 64,
+          "fsync": 66,
+          "growth_including_warmup": 266240
+        },
+        "Batch": {
+          "groups": 48,
+          "fsync": 50,
+          "growth_including_warmup": 200704
+        },
+        "Batch pipeline": {
+          "groups": 43,
+          "fsync": 45,
+          "growth_including_warmup": 180224
+        }
+      }
+    },
+    {
+      "workers": 8,
+      "width": 32,
+      "limit": 64,
+      "results": {
+        "Separate": {
+          "groups": 33,
+          "fsync": 35,
+          "growth_including_warmup": 139264
+        },
+        "Shared": {
+          "groups": 32,
+          "fsync": 34,
+          "growth_including_warmup": 135168
+        },
+        "Separate pipeline": {
+          "groups": 32,
+          "fsync": 34,
+          "growth_including_warmup": 135168
+        },
+        "Shared pipeline": {
+          "groups": 32,
+          "fsync": 34,
+          "growth_including_warmup": 135168
+        },
+        "Batch": {
+          "groups": 32,
+          "fsync": 34,
+          "growth_including_warmup": 135168
+        },
+        "Batch pipeline": {
+          "groups": 32,
+          "fsync": 34,
+          "growth_including_warmup": 135168
+        }
+      }
+    }
+  ]
+}

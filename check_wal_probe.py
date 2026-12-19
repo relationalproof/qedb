@@ -1,12 +1,14 @@
 """Regression checks for instrumented group and request counters."""
 import io
+import json
 import tempfile
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from subprocess import CompletedProcess
 from unittest.mock import patch
 
 import inline_probe
+import pipeline_order
 import pipeline_probe
 from burst_probe import observations
 from wal_probe import counters
@@ -77,7 +79,43 @@ def pipeline_phases():
     print("PASS pipeline sync and reply intervals, timestamps and totals")
 
 
+def pipeline_variants():
+    with tempfile.TemporaryDirectory() as tmp:
+        folder = Path(tmp)
+        out = folder / "runs.json"
+        for name in ("base", "a", "b"):
+            (folder / name).touch()
+        args = ["--prior", str(folder / "base"), "--directory", tmp, "--json", str(out),
+                "--workers", "1", "--writes", "1"]
+        a, b = str(folder / "a"), str(folder / "b")
+        for options, names in [
+            (["--continuous", a, "--limited", b], ["prior", "continuous", "limited"]),
+            (["--variant", "first", a, "--variant", "second", b], ["prior", "first", "second"]),
+        ]:
+            with patch.object(pipeline_order, "seed_native"), redirect_stdout(io.StringIO()), \
+                    patch.object(pipeline_order, "trial", side_effect=lambda _, exe, *v, **kw: exe.name):
+                pipeline_order.main(args + options)
+            data = json.loads(out.read_text())
+            assert list(data["runners"]) == names
+            assert len({tuple(order) for order in data["orders"]}) == 6
+            for key, exe in data["runners"].items():
+                assert data["samples"][0]["results"][key] == [exe] * 6
+        for invalid in (["--continuous", a], ["--variant", "a", a, "--variant", "a", b],
+                        ["--variant", "a", a, "--variant", "prior", b],
+                        ["--variant", "a", a, "--variant", "b", a],
+                        ["--variant", "a", a, "--limited", b]):
+            try:
+                with redirect_stderr(io.StringIO()):
+                    pipeline_order.main(args + invalid)
+            except SystemExit as error:
+                assert error.code == 2
+            else:
+                raise AssertionError("invalid pipeline builds accepted")
+    print("PASS named and legacy pipeline comparisons in six orders")
+
+
 def main():
+    pipeline_variants()
     pipeline_phases()
     check_bursts()
     compare_barriers()

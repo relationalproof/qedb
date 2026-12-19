@@ -123,7 +123,7 @@ def churn(tmp):
         oracle.execute("INSERT INTO kv VALUES(-1,99)")
         oracle.execute("UPDATE kv SET value=8 WHERE id=34000")
         expected = rows(oracle.execute(SCAN))
-    for mode, flags in [("default", []), ("wal", ["--wal"]), ("delta", ["--wal-delta"])]:
+    for mode, flags in [("default", []), ("wal", ["--wal"]), ("delta", ["--wal-delta"]), ("packed", ["--wal-packed"])]:
         for action, index in product(("churn", "pipe-churn"), ("tree", "index")):
             for option in ([], ["--compact"]):
                 db = tmp / f"{action}-{mode}-{index}-{len(option)}"
@@ -317,7 +317,7 @@ if __name__ == "__main__":
     if not __debug__:
         raise RuntimeError("writer tests require assertions")
     with tempfile.TemporaryDirectory() as tmp:
-        for mode, flags in [("default", []), ("wal", ["--wal"]), ("delta", ["--wal-delta"])]:
+        for mode, flags in [("default", []), ("wal", ["--wal"]), ("delta", ["--wal-delta"]), ("packed", ["--wal-packed"])]:
             plain = Path(tmp) / mode
             compact = Path(tmp) / (mode + "-compact")
             check(plain, mode, flags)

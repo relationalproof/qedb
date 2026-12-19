@@ -75,7 +75,7 @@ def embedded_test(package):
 
 def grouped_writer(exe, test, tmp, flags, fail, policy, options):
     db, gate = tmp / "data", str(tmp / "gate")
-    mode = {"--wal": "wal", "--wal-delta": "delta"}.get(next(iter(flags), None), "default")
+    mode = {"--wal": "wal", "--wal-delta": "delta", "--wal-packed": "packed"}.get(next(iter(flags), None), "default")
     cli = [exe, "--db", db, *flags, "--check"]
     seed = CREATE + ";INSERT INTO kv VALUES(0,0);INSERT INTO kv VALUES(1,9223372036854775807);"
     subprocess.run(cli, input=seed, text=True, check=True)
@@ -128,7 +128,7 @@ def grouped_writer(exe, test, tmp, flags, fail, policy, options):
                         child.stdin.write(b"go\n")
                         expect(b"isolated")
                     assert not select.select([child.stdout, listener], [], [], .03)[0]
-                    if mode == "delta" and not split:
+                    if mode in ("delta", "packed") and not split:
                         assert db.stat().st_size == size + (1 if refill else 2)*4096
                     second.sendall(b"N" if fail else b"Y")
                 if not fail:
@@ -282,7 +282,7 @@ if __name__ == "__main__":
         grouped = embedded_test(package)
         with tempfile.TemporaryDirectory() as tmp:
             collect_during_sync(Path(sys.argv[1]).resolve(), test, Path(tmp))
-        for flags in [(), ("--wal",), ("--wal-delta",)]:
+        for flags in [(), ("--wal",), ("--wal-delta",), ("--wal-packed",)]:
             for policy, options in (("eager", []), ("adaptive", []), ("split", []), ("split", ["--compact"]),
                                     ("refill", []), ("refill-adaptive", []),
                                     ("pipeline", []), ("pipeline-tree", ["--compact"])):

@@ -185,6 +185,7 @@ fn main() {
         "default" => Format::Default,
         "wal" => Format::Wal,
         "delta" => Format::Delta,
+        "packed" => Format::Packed,
         _ => panic!(),
     };
     let action = args.next().unwrap();

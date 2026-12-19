@@ -270,7 +270,7 @@ if __name__ == "__main__":
     if not __debug__:
         raise RuntimeError("embedded tests require assertions")
     with tempfile.TemporaryDirectory() as tmp:
-        for label, flags in [("default", []), ("wal", ["--wal"]), ("delta", ["--wal-delta"])]:
+        for label, flags in [("default", []), ("wal", ["--wal"]), ("delta", ["--wal-delta"]), ("packed", ["--wal-packed"])]:
             check(Path(tmp), label, flags)
             check_index(Path(tmp), label, flags)
             check_columns(Path(tmp), label, flags)

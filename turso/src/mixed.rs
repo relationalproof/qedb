@@ -9,17 +9,40 @@ use std::sync::{
 use std::thread;
 use turso_core::{Database, OpenOptions, PlatformIO, SqliteDialect, Value};
 
-type Request = (i64, Sender<()>);
+enum Keys {
+    One(i64),
+    Round(Vec<i64>),
+}
+
+impl Keys {
+    fn slice(&self) -> &[i64] {
+        match self {
+            Self::One(key) => std::slice::from_ref(key),
+            Self::Round(keys) => keys,
+        }
+    }
+}
+
+type Request = (Keys, Sender<()>);
 type Queue = SyncSender<Request>;
 const GET: &str = "SELECT value FROM kv WHERE id=?";
 const ADD: &str = "UPDATE kv SET value=value+1 WHERE id=?";
 const WARM: &str = "UPDATE kv SET value=value+1 WHERE id=0";
 
-fn submit(queue: &Queue, key: i64) -> i64 {
+fn submit(queue: &Queue, keys: Keys) -> i64 {
     let (reply, result) = mpsc::channel();
-    queue.send((key, reply)).unwrap();
+    queue.send((keys, reply)).unwrap();
     result.recv().unwrap();
     0
+}
+
+fn producer(worker: Worker, tx: Queue, width: usize) -> thread::JoinHandle<Vec<u64>> {
+    thread::spawn(move || {
+        worker.run_rounds(width, |updates| {
+            let keys = updates.iter().map(|&(key, _)| key).collect();
+            submit(&tx, Keys::Round(keys));
+        })
+    })
 }
 
 // Both controls may merge queued increments in a single SQL transaction.
@@ -47,7 +70,7 @@ fn sqlite_reader(path: &str, worker: Worker, tx: Queue) -> thread::JoinHandle<Ve
         let mut read = conn.prepare(GET).unwrap();
         worker.run(|key, write| {
             if write {
-                submit(&tx, key)
+                submit(&tx, Keys::One(key))
             } else {
                 read.query_row([key], |r| r.get(0)).unwrap()
             }
@@ -94,6 +117,15 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     }
     let workers = action.parse::<usize>()?;
     let limit = args.next().unwrap().parse::<usize>()?;
+    // A producer round is indivisible. Bound the queue and the SQL
+    // transaction in whole rounds, just as QEDB does for submit_group.
+    let width = args.next().map(|n| n.parse::<usize>()).transpose()?;
+    let limit = if let Some(n) = width {
+        assert!(n > 0 && n <= limit);
+        limit / n
+    } else {
+        limit
+    };
     let (tx, rx) = mpsc::sync_channel(limit);
     if mode == "sqlite" {
         let conn = rusqlite::Connection::open(&path)?;
@@ -109,13 +141,16 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             let mut end = conn.prepare("COMMIT").unwrap();
             publish(rx, limit, |group| {
                 begin.execute([]).unwrap();
-                for (key, _) in group {
+                for key in group.iter().flat_map(|(keys, _)| keys.slice()) {
                     add.execute([key]).unwrap();
                 }
                 end.execute([]).unwrap();
             });
         });
-        driver::measure(&trace, workers, |w| sqlite_reader(&path, w, tx.clone()));
+        driver::measure(&trace, workers, |w| match width {
+            Some(n) => producer(w, tx.clone(), n),
+            None => sqlite_reader(&path, w, tx.clone()),
+        });
         drop(tx);
         writer.join().unwrap();
     } else {
@@ -143,7 +178,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             publish(rx, limit, |group| {
                 begin.run_ignore_rows().unwrap();
                 begin.reset().unwrap();
-                for (key, _) in group {
+                for key in group.iter().flat_map(|(keys, _)| keys.slice()) {
                     add.bind_at(1.try_into().unwrap(), Value::from_i64(*key))
                         .unwrap();
                     add.run_ignore_rows().unwrap();
@@ -156,12 +191,15 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             conn.close().unwrap();
         });
         driver::measure(&trace, workers, |w| {
+            if let Some(n) = width {
+                return producer(w, tx.clone(), n);
+            }
             let mut read = db.connect().unwrap().prepare(GET).unwrap();
             let queue = tx.clone();
             thread::spawn(move || {
                 w.run(|key, write| {
                     if write {
-                        return submit(&queue, key);
+                        return submit(&queue, Keys::One(key));
                     }
                     read.bind_at(1.try_into().unwrap(), Value::from_i64(key))
                         .unwrap();

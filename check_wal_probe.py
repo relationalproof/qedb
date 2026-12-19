@@ -1,6 +1,7 @@
 """Regression checks for instrumented group and request counters."""
 import io
 import json
+import struct
 import tempfile
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
@@ -16,6 +17,7 @@ import shared_bench
 from burst_probe import observations
 from direct_io import sync_count
 from frame_io import barriers, parse_trace
+from producer_frames import BLOCK, frame_counts
 from wal_probe import counters
 
 
@@ -307,6 +309,47 @@ def paired_producers():
     print("PASS paired producer order, prior labels, distinct outputs and complete rotations")
 
 
+def producer_frames():
+    with tempfile.TemporaryDirectory() as tmp:
+        folder = Path(tmp)
+        path = folder / "db"
+
+        def read(counts, groups=1, limit=170, operations=170):
+            with path.open("wb") as out:
+                out.write(bytes(2 * BLOCK))
+                for i, count in enumerate(counts):
+                    head = struct.pack("<4s5I", b"QED1", 4, 0, 0, count, i)
+                    out.write(head.ljust(BLOCK, b"\0"))
+            return frame_counts(path, 2 * BLOCK, operations, groups, limit)
+
+        assert read([1, 169, 1]) == [169, 1]
+        assert read([1, 100, 70], 2) == [100, 70]
+        assert read([1, 169, 169, 1], 2, 338, 339) == [169, 169, 1]
+        for args in [([2, 169, 1],), ([1, 170, 0],), ([1, 169, 2],), ([1, 100, 70],),
+                     ([1, 169, 1], 1, 169), ([1, 1, 169, 169], 2, 170, 339)]:
+            try:
+                read(*args)
+            except ValueError:
+                continue
+            raise AssertionError(f"accepted invalid frame boundaries: {args}")
+
+        # Two producers each supply two 128-update rounds. A SQL
+        # transaction with a 170-update limit must fit an entire round.
+        (folder / "sqlite").touch()
+        with patch.object(shared_bench, "measure_mixed") as measure, patch.object(shared_bench.subprocess, "run"):
+            measure.return_value = (100, 4, 20, 60, 4, 64, 2)
+            sample = shared_bench.sql_trial(folder, "sqlite", 2, 128, 170, 2, 256, "control")
+            assert sample["groups"] == 4 and measure.call_args.args[0][-3:] == ["2", "170", "128"]
+            measure.return_value = (100, 4, 20, 60, 3, 64, 2)
+            try:
+                shared_bench.sql_trial(folder, "sqlite", 2, 128, 170, 2, 256, "control")
+            except ValueError:
+                pass
+            else:
+                raise AssertionError("a SQL round was split across commits")
+    print("PASS QD04 warmup, frame counts, forced boundaries and whole SQL producer rounds")
+
+
 def producer_dashboard():
     # With three transactions per producer, a five-slot publication
     # cannot hold two whole submissions. Separate receipts can split.
@@ -361,6 +404,7 @@ def producer_dashboard():
 
 def main():
     paired_producers()
+    producer_frames()
     producer_dashboard()
     inline_dashboard()
     ready_dashboard()

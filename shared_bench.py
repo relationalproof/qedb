@@ -9,8 +9,9 @@ import subprocess
 import tempfile
 from pathlib import Path
 
+from bench import build_turso
 from embedded_mixed import BUILD, MIXED, make_trace, measure_mixed, save_oracle
-from session_reads import seed_native
+from session_reads import seed, seed_native
 from producer_frames import BLOCK, frame_counts
 
 MODES = {"Separate": "separate", "Shared": "shared",
@@ -41,6 +42,26 @@ def trial(folder, mode, workers, width, limit, rounds, rows, runner=MIXED):
                 cpu_us=cpu, rss_kib=rss)
 
 
+CONTROLS = {"SQLite": "sqlite", "Turso": "turso"}
+
+
+def sql_trial(folder, engine, workers, width, limit, rounds, rows, runner):
+    # One queued message per producer round. A SQL commit may combine
+    # several whole rounds, with no splitting within a round.
+    cmd = [runner, "--mixed", engine]
+    with tempfile.TemporaryDirectory(dir=folder) as tmp:
+        db = Path(tmp) / "db"
+        shutil.copyfile(folder / engine, db)
+        ns, count, p50, p99, groups, rss, cpu = measure_mixed(
+            [*cmd, db, folder / "trace", str(workers), str(limit), str(width)])
+        if (count != workers * rounds or not 0 < p50 <= p99 <= ns or min(rss, cpu) <= 0
+                or not rounds <= groups <= count <= groups * min(workers, limit // width)):
+            raise ValueError(f"inconsistent producer counters for {engine}")
+        subprocess.run([*cmd, db, folder / "oracle", "verify", str(rows)], timeout=60, check=True)
+    return dict(ns=ns, groups=groups, round_p50_ns=p50, round_p99_ns=p99,
+                cpu_us=cpu, rss_kib=rss)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--workers", nargs="+", type=int, default=[1, 8, 32])
@@ -49,14 +70,19 @@ def main(argv=None):
     parser.add_argument("--rounds", type=int, default=24)
     parser.add_argument("--repeats", type=int)
     parser.add_argument("--batch", action="store_true", help="also compare split batches with one receipt")
+    parser.add_argument("--controls", action="store_true", help="compare prepared SQLite and Turso SQL commits")
     parser.add_argument("--prior", type=Path, help="alternate with a previous mixed executable")
     parser.add_argument("--prior-json", type=Path, help="store the earlier runner's paired trials here")
     parser.add_argument("--directory", type=Path, default=BUILD)
     parser.add_argument("--json", type=Path, required=True)
     args = parser.parse_args(argv)
     modes = BATCH_MODES if args.batch else MODES
+    if args.controls:
+        if args.prior:
+            parser.error("use --controls for engine comparisons or --prior for build pairs")
+        modes = {**modes, **CONTROLS}
     if args.repeats is None:
-        args.repeats = 6 if args.batch else 8
+        args.repeats = len(modes) if args.controls or args.batch else 8
     if (not 1 <= args.limit <= 65536 or not all(1 <= n <= 256 for n in args.workers)
             or not all(1 <= n <= args.limit for n in args.widths)
             or args.rounds < 1 or args.repeats < 1 or args.repeats % len(modes)):
@@ -76,6 +102,10 @@ def main(argv=None):
                 directory=directory, repeats=args.repeats, shared_groups=True, samples=[])
     if args.batch:
         data["split_batches"] = True
+    if args.controls:
+        control, version = build_turso(mixed=True)
+        sqlite = subprocess.check_output([control, "--mixed", "version"], text=True).strip()
+        data.update(sqlite=sqlite, turso_core=version, sql_rounds=True)
     runners = [(MIXED, data, args.json)]
     if args.prior:
         data["paired_with"] = args.prior_json.name
@@ -83,7 +113,11 @@ def main(argv=None):
         runners.append((args.prior.resolve(), prior, args.prior_json))
     with tempfile.TemporaryDirectory(dir=args.directory) as tmp:
         folder = Path(tmp)
-        seed_native(folder / "seed", rows, "--wal-delta")
+        if args.controls:
+            seed(folder, rows)
+            (folder / "native").rename(folder / "seed")
+        else:
+            seed_native(folder / "seed", rows, "--wal-delta")
         for width in args.widths:
             for n in args.workers:
                 operations = args.rounds * width * n
@@ -99,8 +133,12 @@ def main(argv=None):
                         # again after a full rotation to balance every position.
                         flip = (rep + rep // len(modes)) % 2
                         for runner, study, _ in (reversed(runners) if flip else runners):
-                            run = trial(folder, modes[name], n, width, args.limit,
-                                        args.rounds, rows, runner)
+                            if name in CONTROLS:
+                                run = sql_trial(folder, modes[name], n, width, args.limit,
+                                                args.rounds, rows, control)
+                            else:
+                                run = trial(folder, modes[name], n, width, args.limit,
+                                            args.rounds, rows, runner)
                             study["samples"][-1]["results"][name].append(run)
                     order = order[1:] + order[:1]
                 for runner, study, _ in runners:

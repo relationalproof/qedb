@@ -24,12 +24,20 @@ MIXED = BASE / "bazel-bin/embedded/mixed"
 
 # Use a fresh parent for each measurement. RUSAGE_CHILDREN otherwise
 # includes the largest prior child, including the compiler and seed load.
-MEASURE = """
+MEASURE_STATS = """
 import resource, subprocess, sys
 raw = subprocess.check_output(sys.argv[1:], timeout=300, text=True)
-rss = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss
-print(raw.strip(), rss // 1024 if sys.platform == 'darwin' else rss)
+usage = resource.getrusage(resource.RUSAGE_CHILDREN)
+rss = usage.ru_maxrss // 1024 if sys.platform == 'darwin' else usage.ru_maxrss
 """
+MEASURE = MEASURE_STATS + "print(raw.strip(), rss)"
+
+
+def measure_mixed(invocation):
+    # CPU includes setup and shutdown, while ns covers the timed trace.
+    script = MEASURE_STATS + "print(raw.strip(), rss, round((usage.ru_utime + usage.ru_stime) * 1e6))"
+    raw = subprocess.check_output([sys.executable, "-c", script, *invocation], text=True)
+    return list(map(int, raw.split()))
 
 
 def inspect_seed(folder, rows):
@@ -92,6 +100,8 @@ def main():
     parser.add_argument("--repeats", type=int, default=4)
     parser.add_argument("--limit", type=int, default=64)
     parser.add_argument("--prior", type=Path, help="also run an older embedded mixed executable")
+    parser.add_argument("--prior-inline", type=Path,
+                        help="compare a QI06 runner with a publication counter in immediate mode")
     parser.add_argument("--prior-adaptive", action="store_true",
                         help="compare the prior runner with the same adaptive wait cap")
     parser.add_argument("--prior-compact", action="append", type=Path, default=[],
@@ -112,6 +122,8 @@ def main():
     # more than 169 increments can occupy multiple QD04 frames.
     if (args.prior or args.prior_compact) and min(args.limit, max(args.workers)) > 169:
         parser.error("prior runner comparisons require at most 169 simultaneous writes per group")
+    if args.prior_inline and not args.inline:
+        parser.error("--prior-inline requires --inline")
     if args.prior_adaptive and not (args.prior and args.adaptive_us):
         parser.error("--prior-adaptive requires --prior and --adaptive-us")
     prior_compact = {"Compact " + exe.name.removeprefix("mixed-"): exe.resolve()
@@ -152,6 +164,9 @@ def main():
         engines["Adaptive pipeline"] = ([MIXED], "native")
     if args.inline:
         engines["Inline"] = ([MIXED], "inline")
+        if args.prior_inline:
+            data["prior_inline"] = args.prior_inline.name
+            engines["Prior inline"] = ([args.prior_inline.resolve()], "inline")
         if args.adaptive_us:
             engines["Inline adaptive"] = ([MIXED], "inline")
         if args.pipelined:
@@ -203,19 +218,19 @@ def main():
                             profiled = args.compact and (name == "QEDB" or compact)
                             if profiled:
                                 invocation.append("compact" if compact else "plain")
-                            raw = subprocess.check_output([sys.executable, "-c", MEASURE, *invocation], text=True)
-                            counters = list(map(int, raw.split()))
+                            counters = measure_mixed(invocation)
                             extra = {"open_ns": counters.pop(0)} if profiled else {}
                             if profiled and extra["open_ns"] <= 0:
                                 raise ValueError("invalid open duration")
-                            ns, writes, p50, p99, groups, rss = counters
-                            if (rss <= 0 or ns <= 0 or writes != n * args.writes or not 0 < p50 <= p99 <= ns
+                            ns, writes, p50, p99, groups, rss, cpu = counters
+                            if (rss <= 0 or cpu <= 0 or ns <= 0 or writes != n * args.writes or not 0 < p50 <= p99 <= ns
                                     or not 0 < groups <= writes <= groups * min(limit, n)):
-                                raise ValueError(f"bad counters for {name}: {raw}")
-                            verifier = [MIXED] if source == "native" else cmd
+                                raise ValueError(f"bad counters for {name}: {counters}")
+                            verifier = [MIXED] if source in ("native", "inline") else cmd
                             subprocess.run([*verifier, path, oracle, *flags, "verify", str(args.rows)],
                                            check=True, timeout=300)
-                            samples[name].append(dict(ns=ns, groups=groups, p50_ns=p50, p99_ns=p99, rss_kib=rss, **extra))
+                            samples[name].append(dict(ns=ns, groups=groups, p50_ns=p50, p99_ns=p99,
+                                                      rss_kib=rss, cpu_us=cpu, **extra))
                             print(n, reads, rep, name, round(ops*1e9/ns), groups, flush=True)
                 data["samples"].append(dict(workers=n, read_pct=reads, operations=ops, results=samples))
                 print("median ops/s", n, reads, {

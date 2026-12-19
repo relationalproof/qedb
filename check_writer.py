@@ -303,6 +303,7 @@ def packed_transactions(tmp, variant):
 
 def inline_groups(tmp):
     from embedded_mixed import MIXED, make_trace, save_oracle
+    from receipt_bench import trial
     from session_reads import seed_native
 
     db, trace, oracle = tmp / "inline-groups", tmp / "inline-keys", tmp / "inline-expected"
@@ -321,6 +322,15 @@ def inline_groups(tmp):
         assert db.stat().st_size == len(seed)
         subprocess.run([MIXED, db, oracle, "inline", "verify", "64"], check=True, timeout=10)
     print("PASS QI06 adaptive pipeline group counts and reopen at zero file growth")
+
+    folder = tmp / "receipt-trial"
+    folder.mkdir()
+    (folder / "seed").write_bytes(seed)
+    save_oracle(folder / "expected", make_trace(folder / "trace", threads, 64, writes, 0))
+    for _ in range(2):
+        sample = trial(folder, MIXED, threads, threads * writes, 64)
+        assert sample["cpu_us"] > 0 and sample["groups"] >= writes
+    print("PASS receipt benchmark resets each trial and records child CPU time")
 
 
 def concurrent(tmp):

@@ -138,6 +138,7 @@ fn run() -> DbResult<()> {
     };
     let mut native = None;
     let mut serve = None;
+    let mut serializable = false;
     let mut group_size = None;
     let mut wait_us = None;
     let mut export = None;
@@ -148,6 +149,10 @@ fn run() -> DbResult<()> {
     let mut format = Format::Default;
     let mut args = std::env::args().skip(1);
     while let Some(flag) = args.next() {
+        if flag == "--serializable" {
+            serializable = true;
+            continue;
+        }
         if flag == "--read-only" {
             db.read_only = true;
             continue;
@@ -209,10 +214,13 @@ fn run() -> DbResult<()> {
             "--export" if export.is_none() => export = Some(path),
             _ => {
                 return Err(
-                    "usage: qedb [--db FILE [--read-only | --serve SOCKET] [--wal | --wal-delta] [--checkpoint | --auto-checkpoint N] [--group-commit N] | --import FILE] [--export NEW_FILE] [--check] [--prepared]",
+                    "usage: qedb [--db FILE [--read-only | --serve SOCKET [--serializable]] [--wal | --wal-delta] [--checkpoint | --auto-checkpoint N] [--group-commit N] | --import FILE] [--export NEW_FILE] [--check] [--prepared]",
                 );
             }
         }
+    }
+    if serializable && serve.is_none() {
+        return Err("--serializable requires --serve");
     }
     if serve.is_some()
         && (native.is_none()
@@ -269,6 +277,7 @@ fn run() -> DbResult<()> {
             check,
             group_size.unwrap_or(1),
             wait_us.unwrap_or(0),
+            serializable,
         );
     }
     let mut text = String::new();

@@ -36,12 +36,14 @@ snapshot interchange, randomized transactions and simulated interruptions
 during page and header writes. We force short writes on initialized files
 to check recovery. These tests do not establish power-loss safety.
 
-The [proof test](../check_proof.py) checks six deliberately broken builds.
+The [proof test](../check_proof.py) checks seven deliberately broken builds.
 Rattle must reject a split that drops an entry, an overflow check that
 ignores an earlier maximum, a merge that omits the left prefix offset and
 a recovery decision that accepts an unvalidated previous group. It must
 also reject a 170th update that exceeds the delta frame and a version
-check that admits stale writers. The version contract concerns supplied
+check that admits stale writers. The seventh mutant merges intervals across
+one unread key. The `merge_reads` contract checks that any combined interval
+covers exactly the union of the original intervals. The version contract concerns supplied
 timestamps. Thread coordination and version tracking remain outside it.
 
 The [recovery contract](../src/layout.rt) proves that, given frame validation

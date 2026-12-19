@@ -24,6 +24,7 @@ const IO: &str = "session I/O error";
 const CONFLICT: &str = "write conflict";
 
 struct View {
+    serializable: bool,
     groups: usize,
     version: usize,
     pages: Pager,
@@ -31,10 +32,31 @@ struct View {
 }
 
 struct Stamp {
+    reads: Option<Vec<(i64, i64)>>,
     version: usize,
     // Keep conflict history alive until this transaction finishes, including
     // the time its write set spends waiting in the coordinator's queue.
     _reader: Arc<()>,
+}
+
+impl Stamp {
+    // Record the requested bounds even for a miss or an empty aggregate.
+    // Coalescing consecutive intervals is optional and preserves gaps.
+    fn observe(&mut self, low: i64, high: i64) {
+        if low > high {
+            return;
+        }
+        if let Some(reads) = &mut self.reads {
+            let span = (low, high);
+            if let Some(last) = reads.last_mut() {
+                if let Some(union) = layout::merge_reads(*last, span) {
+                    *last = union;
+                    return;
+                }
+            }
+            reads.push(span);
+        }
+    }
 }
 
 struct Transaction {
@@ -55,6 +77,11 @@ impl Transaction {
                 read_only: false,
             },
             stamp: Stamp {
+                reads: if view.serializable {
+                    Some(Vec::new())
+                } else {
+                    None
+                },
                 version: view.version,
                 _reader: view.readers.clone(),
             },
@@ -113,9 +140,11 @@ fn dispatch(
             let tx = transaction.take().ok_or("no transaction")?;
             submit(queue, Some(tx.stamp), tx.writes)
         }
-        Statement::Select(_, _, _) => {
+        Statement::Select(_, low, high) => {
             if let Some(tx) = transaction {
-                tx.db.execute(statement, check, output)
+                tx.db.execute(statement, check, output)?;
+                tx.stamp.observe(low, high);
+                Ok(())
             } else {
                 Transaction::begin(shared)?
                     .db
@@ -215,6 +244,20 @@ impl Coordinator {
                     return Ok(Err(CONFLICT));
                 }
             }
+            // The key map includes deleted keys and writes from earlier
+            // requests in this unpublished group. A range hit invalidates
+            // the entire transaction, before any of its writes are applied.
+            if stamp.version < self.version {
+                if let Some(reads) = &stamp.reads {
+                    for &(low, high) in reads {
+                        for (_, &last) in self.keys.range(low..=high) {
+                            if !layout::write_allowed(stamp.version, last, self.version) {
+                                return Ok(Err("read conflict"));
+                            }
+                        }
+                    }
+                }
+            }
         }
         let next = self.version.checked_add(1).ok_or("version limit")?;
         self.db.rows.pager.begin()?;
@@ -307,8 +350,16 @@ impl Coordinator {
     }
 }
 
-pub fn run(db: Database, path: &str, check: bool, limit: usize, wait_us: u64) -> DbResult<()> {
+pub fn run(
+    db: Database,
+    path: &str,
+    check: bool,
+    limit: usize,
+    wait_us: u64,
+    serializable: bool,
+) -> DbResult<()> {
     let shared = Arc::new(Mutex::new(View {
+        serializable,
         groups: 0,
         version: 0,
         pages: db.rows.pager.clone(),

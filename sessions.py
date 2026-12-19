@@ -163,6 +163,91 @@ def isolation(exe, db, *flags):
     print("PASS session snapshots, disjoint edits, ABA conflicts, atomic abort, disconnect and reopen", *flags)
 
 
+def skew(exe, db, serial):
+    # Two transactions independently see two available rows. At most one
+    # may remove its row if every successful writer observed current data.
+    mode = ["--serializable"] if serial else []
+    cmds = [exe, "--db", db, "--wal-delta"]
+    subprocess.run(cmds, input=CREATE + ";INSERT INTO kv VALUES(1,1);INSERT INTO kv VALUES(2,1);",
+                   text=True, check=True)
+    with server(exe, db, "--wal-delta", "--group-commit", "2", "--group-wait-us", "200000",
+                *mode) as ((a, b), _, _):
+        for i, c in enumerate((a, b), 1):
+            c.execute("BEGIN")
+            assert c.execute("SELECT count(*) FROM kv") == "2\n"
+            c.execute(f"DELETE FROM kv WHERE id={i}")
+        a.send("COMMIT")
+        b.send("COMMIT")
+        results = []
+        for c in (a, b):
+            try:
+                results.append(c.receive())
+            except SqlError as exc:
+                results.append(str(exc))
+        assert sorted(results) == ["", "read conflict" if serial else ""], results
+        assert a.execute("STATS") == ("1|1\n" if serial else "2|1\n")
+    actual = subprocess.check_output(cmds, input=SCAN, text=True)
+    assert actual in ("1|1\n", "2|1\n") if serial else actual == ""
+    print("PASS same-group write skew", "rejected" if serial else "snapshot control")
+
+
+def predicates(exe, db, *flags):
+    ref = sqlite3.connect(":memory:", isolation_level=None)
+    with server(exe, db, *flags, "--serializable", "--check") as ((a, b), _, _):
+        def committed(c, sql):
+            assert c.execute(sql) == rows(ref.execute(sql))
+
+        committed(b, CREATE)
+        committed(b, "INSERT INTO kv VALUES(0,1)")
+        low, high = -(1 << 63), (1 << 63) - 1
+        cases = [
+            (["SELECT value FROM kv WHERE id=10"], ["INSERT INTO kv VALUES(10,1)"], True),
+            (["SELECT SUM(value) FROM kv WHERE id BETWEEN 11 AND 20"],
+             ["INSERT INTO kv VALUES(20,4)"], True),
+            (["SELECT id FROM kv WHERE id BETWEEN 10 AND 20"], ["DELETE FROM kv WHERE id=10"], True),
+            (["SELECT count(*) FROM kv WHERE id BETWEEN -2 AND -1"],
+             ["INSERT INTO kv VALUES(-1,9)", "DELETE FROM kv WHERE id=-1"], True),
+            (["SELECT * FROM kv WHERE id=20"],
+             ["UPDATE kv SET value=5 WHERE id=20", "UPDATE kv SET value=4 WHERE id=20"], True),
+            ([f"SELECT id,value FROM kv WHERE id BETWEEN {low} AND -1",
+              f"SELECT SUM(value) FROM kv WHERE id BETWEEN 0 AND {high}"],
+             [f"INSERT INTO kv VALUES({high},1)"], True),
+            ([f"SELECT value FROM kv WHERE id={high}", f"SELECT id FROM kv WHERE id={low}"],
+             [f"INSERT INTO kv VALUES({low},1)"], True),
+            (["SELECT id FROM kv WHERE id BETWEEN 2 AND 4", "SELECT * FROM kv WHERE id BETWEEN 6 AND 8"],
+             ["INSERT INTO kv VALUES(5,1)"], False),
+            (["SELECT count(*) FROM kv WHERE id BETWEEN 7 AND 3"],
+             ["UPDATE kv SET value=9 WHERE id=5"], False),
+            (["SELECT * FROM kv WHERE id BETWEEN 2 AND 6", "SELECT id FROM kv WHERE id BETWEEN 4 AND 8"],
+             ["INSERT INTO kv VALUES(8,1)"], True),
+        ]
+        for i, (reads, writes, conflict) in enumerate(cases):
+            a.execute("BEGIN")
+            for query in reads:
+                assert a.execute(query) == rows(ref.execute(query))
+            mine = f"INSERT INTO kv VALUES({100+i},8)"
+            a.execute(mine)
+            for sql in writes:
+                committed(b, sql)
+            if conflict:
+                reject(a, "COMMIT", "read conflict")
+                reject(a, "COMMIT", "no transaction")
+            else:
+                a.execute("COMMIT")
+                ref.execute(mine)
+            committed(a, SCAN)
+        # A reader can serialize at BEGIN even after later commits.
+        a.execute("BEGIN")
+        old = a.execute(SCAN)
+        committed(b, "DELETE FROM kv WHERE id=0")
+        assert a.execute(SCAN) == old
+        a.execute("COMMIT")
+        committed(a, SCAN)
+    assert subprocess.check_output([exe, "--db", db, *flags], input=SCAN, text=True) == rows(ref.execute(SCAN))
+    ref.close()
+    print("PASS serializable point and range reads, phantoms, signed bounds, gaps and ABA", *flags)
+
+
 def grouped(exe, db):
     import resource
     import signal
@@ -239,6 +324,10 @@ if __name__ == "__main__":
     if not __debug__:
         raise RuntimeError("session tests require assertions")
     with tempfile.TemporaryDirectory() as tmp:
-        grouped(Path(sys.argv[1]).resolve(), Path(tmp) / "groups")
+        exe = Path(sys.argv[1]).resolve()
+        for serial in [False, True]:
+            skew(exe, Path(tmp) / f"skew-{serial}", serial)
+        grouped(exe, Path(tmp) / "groups")
         for i, mode in enumerate([(), ("--wal",), ("--wal-delta",)]):
-            isolation(Path(sys.argv[1]).resolve(), Path(tmp) / str(i), *mode)
+            predicates(exe, Path(tmp) / f"read-{i}", *mode)
+            isolation(exe, Path(tmp) / str(i), *mode)

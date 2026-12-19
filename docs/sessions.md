@@ -66,7 +66,32 @@ by another commit can conflict. A missing-key update or delete also counts
 as a write intent. Version history is cleared on publication when no
 earlier snapshots remain. Long transactions can retain pages and history.
 
-Isolation is snapshot-based. Reads of other keys and predicates do not
-participate in conflict checks, so write skew remains possible. The server
-accepts literal SQL and supports `--check`. Stop it before running manual
-checkpoints. Prepared batch and import/export options remain CLI-only.
+The default is snapshot isolation. Only write intents participate in conflict
+checks. Two transactions can both see two rows and then delete different
+rows, leaving neither row. This is an example of write skew.
+
+### Serializable mode
+
+Start the server with `--serve SOCKET --serializable` to validate reads for
+all sessions. This works with any native format and with group commit. The
+server records each successful SELECT's inclusive key bounds during an
+explicit transaction. This includes misses, empty ranges, SUM and COUNT.
+A reversed BETWEEN reads no keys. Overlapping or adjacent ranges can be
+combined without adding keys between disjoint ranges.
+
+Before installing a writer, the coordinator checks for a later write intent
+in every recorded range. This includes deleted keys, inserted keys that
+were absent at BEGIN and earlier accepted writes in the same group. In the
+two-row example, the second commit fails with `ERR read conflict`. Retry the
+whole transaction from BEGIN. Read-only transactions finish on the original
+snapshot. A missing-key write can cause a conservative rejection.
+
+This mode targets serial execution in coordinator order for committed
+writers. A read-only transaction can be ordered at snapshot acquisition.
+Validation costs grow with the number of requested ranges and tracked keys
+in those ranges. The [contracts](../src/layout.rt) check pairwise interval
+merging and the version comparison. They do not prove the full protocol.
+
+The server accepts literal SQL and supports `--check`. Stop it before
+running manual checkpoints. Prepared batch and import/export options
+remain CLI-only.

@@ -140,7 +140,7 @@ fn prepare(
             }
         }
         let records = writer.log.as_mut().unwrap().take_batch().unwrap();
-        let pages = pages.freeze(&writer.view.rows.pager, base);
+        let pages = pages.freeze(&mut writer.view.rows.pager, base);
         if send
             .send(Group {
                 records,

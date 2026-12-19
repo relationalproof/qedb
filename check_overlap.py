@@ -149,6 +149,17 @@ def embedded_test(package):
             if std::env::var("QEDB_HANDOFF").is_ok() {
                 eprintln!("blocked");
             }"""))
+    # Check the actual frozen reader image on the gated pipeline,
+    # including repeated increments and release/reuse across groups.
+    path = package / "src/pager.rt"
+    source = path.read_text()
+    anchor = "    pub fn install(self, reader: &mut Pager) {"
+    assert source.count(anchor) == 1
+    path.write_text(source.replace(anchor, anchor + """
+        let mut seen = std::collections::HashSet::new();
+        for &(id, _) in &self.existing {
+            assert!(id < reader.pages.len() && seen.insert(id));
+        }"""))
     # Signal after the first transaction of each group has run, even
     # when the publisher is still waiting at its previous sync.
     path = package / "src/grouped/pipeline.rt"

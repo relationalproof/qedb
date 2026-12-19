@@ -293,6 +293,7 @@ enum Mark {
     Clean,
     CacheOnly,
     Dirty,
+    Pinned,
 }
 
 // Snapshots clone the directory of page handles. Every physical or derived
@@ -349,15 +350,23 @@ impl Publication {
         self.ids.is_empty()
     }
 
-    pub fn freeze(self, source: &Pager, base: usize) -> FrozenPages {
+    pub fn freeze(self, source: &mut Pager, base: usize) -> FrozenPages {
+        // Between transactions the preparer owns a clean mark table.
+        // Pin the final version of each existing page once, even after
+        // release and reuse. New pages are covered by the suffix below.
+        let mut existing = Vec::new();
+        for id in self.ids {
+            if id < base && source.marked[id] != Mark::Pinned {
+                source.marked[id] = Mark::Pinned;
+                existing.push((id, source.pages[id].clone()));
+            }
+        }
+        for &(id, _) in &existing {
+            source.marked[id] = Mark::Clean;
+        }
         FrozenPages {
             root: source.root,
-            existing: self
-                .ids
-                .into_iter()
-                .filter(|&id| id < base)
-                .map(|id| (id, source.pages[id].clone()))
-                .collect(),
+            existing,
             added: source.pages[base..].to_vec(),
             free: self.free_changed.then(|| source.free.clone()),
         }

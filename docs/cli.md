@@ -56,6 +56,14 @@ A full batch of 32 pages leaves the marker for the next write. The
 header is written separately. Recovery still validates each frame
 and uses the published prefix even if a write stops partway through.
 
+The two header slots always occupy 4 KiB each. QH02, QW03, QD04
+and QP05 normally rewrite only the first 32 bytes of the target slot.
+The rest must already be zero. Opening a file checks every byte of
+both slots. If a slot is invalid, the next publication targeting it
+writes all 4 KiB. Creation, repair and checkpoint output also use
+complete slots. QI06 can [store records in the header](#inline-wal-records)
+and must also clear any previous payload.
+
 See [concurrent local sessions](sessions.md) for multi-client access.
 
 ### Read-only batch snapshots

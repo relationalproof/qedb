@@ -228,6 +228,12 @@ write length covers both extents, equals one of them and stays within
 one slot. The proof assumes the caller supplies accurate extents.
 The tests check actual write counts and byte lengths, zero padding
 after a spill, and interrupted reuse of a previously full slot.
+For QH02, QW03, QD04 and QP05 a validated slot has extent 32.
+In all five formats the recovery test damages bytes 512 and 4095
+separately in both the latest and the older slot. It checks the
+snapshot selected on reopen, measures a full 4 KiB replacement of the
+invalid slot and compares the result with an undamaged retry byte for
+byte. The proof does not establish filesystem persistence.
 
 [Inline recovery tests](../check.py) cut a header write at each byte of
 a short publication and simulate short writes to either slot. They check

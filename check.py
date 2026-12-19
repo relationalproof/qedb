@@ -41,6 +41,7 @@ def compare(statements):
 
 
 def test_header_reuse(folder):
+    from wal_io import measure
     # A valid short prefix over a damaged suffix would be rejected on
     # reopen. Require a full rewrite for that slot and canonical bytes.
     db = folder / "reuse.qedb"
@@ -57,14 +58,17 @@ def test_header_reuse(folder):
                 clean, value = (prior, i-1) if slot == changed else (current, i)
                 retry = "UPDATE kv SET value=value+10 WHERE id=0;"
                 db.write_bytes(clean)
-                run(retry, *args)
+                calls, written = measure([ENGINE, *args], retry)
                 reference = db.read_bytes()
+                body = len(reference) - len(clean)
+                if flag != "--wal-inline":
+                    assert written == body + 32
                 for offset in (512, 4095):
                     damaged = bytearray(current)
                     damaged[slot*4096 + offset] = 123
                     db.write_bytes(damaged)
                     assert run(SCAN, *args, "--read-only") == f"0|{value}\n"
-                    run(retry, *args)
+                    assert measure([ENGINE, *args], retry) == (calls, body + 4096)
                     assert db.read_bytes() == reference
                     assert run(SCAN, *args, "--read-only") == f"0|{value+10}\n"
             db.write_bytes(current)
@@ -1326,7 +1330,7 @@ def test_image_batches(folder):
         sql = "BEGIN;" + "".join(f"UPDATE kv SET value=1 WHERE id={k};" for k in keys[:pages]) + "COMMIT;"
         calls, size = measure([ENGINE, *args], sql)
         assert calls == (pages + 32) // 32 + 1, (pages, calls)
-        assert size == (pages + 2) * 4096
+        assert size == (pages + 1) * 4096 + 32
         data = db.read_bytes()
         assert len(data) == len(seed) + (pages + 1) * 4096
         for j in range(pages + 1):

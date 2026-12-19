@@ -29,6 +29,7 @@ def measure(command, sql):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--prior", type=Path, required=True, help="prior QEDB CLI")
+    parser.add_argument("--prior-prefix", action="store_true", help="prior also writes 32-byte QD04 headers")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as folder:
         db = Path(folder) / "db"
@@ -37,7 +38,7 @@ def main():
             f"INSERT INTO kv VALUES({i},0);" for i in range(8192)) + "COMMIT;"
         subprocess.run([ENGINE, *flags], input=seed, text=True, check=True)
         original = db.read_bytes()
-        print("updates/txn txns frames prior_calls current_calls bytes")
+        print("updates/txn txns frames prior_calls current_calls prior_bytes current_bytes")
         for count, group in ((169, 1), (170, 1), (1024, 1), (4096, 1), (4096, 3)):
             sql = "BEGIN;" + "".join(
                 f"UPDATE kv SET value=value+1 WHERE id={i*2};" for i in range(count)) + "COMMIT;"
@@ -51,10 +52,11 @@ def main():
                     raise ValueError(f"wrong rows after reopening {exe}")
                 results.append((calls, size, db.read_bytes()))
             old, new = results
-            if old[1:] != new[1:]:
-                raise ValueError("different byte count or file contents")
-            frames = (len(new[2]) - len(original)) // 4096
-            print(count, group, frames, old[0], new[0], new[1])
+            growth = len(new[2]) - len(original)
+            if (old[2] != new[2] or old[1] != growth + (32 if args.prior_prefix else 4096)
+                    or new[1] != growth + 32):
+                raise ValueError("unexpected write size or different file contents")
+            print(count, group, growth // 4096, old[0], new[0], old[1], new[1])
 
 
 if __name__ == "__main__":

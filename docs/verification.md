@@ -36,6 +36,14 @@ snapshot interchange, randomized transactions and simulated interruptions
 during page and header writes. We force short writes on initialized files
 to check recovery. These tests do not establish power-loss safety.
 
+The [session tests](../sessions.py) include 100 seeded interleavings under
+`--serializable`. They evaluate ordered queries in SQLite before and after
+a competing write, then check pinned reads and commit decisions. Every
+replacement in this test changes a value visible to a matching query.
+Other tests cover changes that restore the original value. A short run
+of the [concurrent benchmark](../sustained.py) checks tickets, counters
+and reopened contents without imposing a throughput target.
+
 The [proof test](../check_proof.py) checks seven deliberately broken builds.
 Rattle must reject a split that drops an entry, an overflow check that
 ignores an earlier maximum, a merge that omits the left prefix offset and

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Local QEDB socket client and transaction isolation checks."""
 import contextlib
+import random
 import socket
 import sqlite3
 import subprocess
@@ -248,6 +249,55 @@ def predicates(exe, db, *flags):
     print("PASS serializable point and range reads, phantoms, signed bounds, gaps and ABA", *flags)
 
 
+def interleaved(exe, db):
+    # Use SQLite to evaluate each read on both sides of a competing commit.
+    # Every replacement changes its value, so result equality decides whether
+    # the reader can commit last without relying on QEDB's interval algorithm.
+    rng = random.Random(4711)
+    rejected = 0
+    with (
+        contextlib.closing(sqlite3.connect(":memory:", isolation_level=None)) as ref,
+        server(exe, db, "--wal-delta", "--serializable", "--check", clients=3) as ((a, b, pin), _, _),
+    ):
+        assert b.execute(CREATE) == rows(ref.execute(CREATE))
+        pin.execute("BEGIN")
+        for step in range(1, 101):
+            queries = []
+            for _ in range(rng.randint(1, 8)):
+                lo = rng.randint(-32, 32)
+                hi = lo + rng.randint(-2, 14)
+                queries.append(f"SELECT * FROM kv WHERE id BETWEEN {lo} AND {hi} ORDER BY id")
+            split = rng.randrange(len(queries) + 1)
+            before = [rows(ref.execute(sql)) for sql in queries]
+            a.execute("BEGIN")
+            observed = [a.execute(sql) for sql in queries[:split]]
+            b.execute("BEGIN")
+            for key in rng.sample(range(-32, 33), rng.randint(1, 3)):
+                sql = f"INSERT OR REPLACE INTO kv VALUES({key},{step})"
+                assert b.execute(sql) == rows(ref.execute(sql))
+            b.execute("COMMIT")
+            observed.extend(a.execute(sql) for sql in queries[split:])
+            assert observed == before, step
+            after = [rows(ref.execute(sql)) for sql in queries]
+            write = f"INSERT OR REPLACE INTO kv VALUES(-1000,{step})"
+            a.execute(write)
+            if before != after:
+                reject(a, "COMMIT", "read conflict")
+                rejected += 1
+            else:
+                a.execute("COMMIT")
+                ref.execute(write)
+            assert a.execute(SCAN) == rows(ref.execute(SCAN)), step
+        assert 0 < rejected < 100
+        assert pin.execute(SCAN) == ""
+        pin.execute("COMMIT")
+        expected = rows(ref.execute(SCAN))
+        assert pin.execute(SCAN) == expected
+    cmd = [exe, "--db", db, "--wal-delta", "--read-only"]
+    assert subprocess.check_output(cmd, input=SCAN, text=True) == expected
+    print(f"PASS 100 interleaved SQLite snapshot comparisons ({rejected} read conflicts)")
+
+
 def grouped(exe, db):
     import resource
     import signal
@@ -328,6 +378,7 @@ if __name__ == "__main__":
         for serial in [False, True]:
             skew(exe, Path(tmp) / f"skew-{serial}", serial)
         grouped(exe, Path(tmp) / "groups")
+        interleaved(exe, Path(tmp) / "interleaved")
         for i, mode in enumerate([(), ("--wal",), ("--wal-delta",)]):
             predicates(exe, Path(tmp) / f"read-{i}", *mode)
             isolation(exe, Path(tmp) / str(i), *mode)

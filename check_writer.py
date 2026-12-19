@@ -250,18 +250,18 @@ def compact_recovery(tmp):
 
 
 def producer_rounds(tmp):
-    from shared_bench import MODES, make_trace, save_oracle, seed_native, trial
+    from shared_bench import BATCH_MODES, make_trace, save_oracle, seed_native, trial
 
     folder = tmp / "producer-rounds"
     folder.mkdir()
     seed_native(folder / "seed", 256, "--wal-delta")
     for workers, width, limit in [(1, 8, 8), (4, 3, 5), (4, 4, 8)]:
         save_oracle(folder / "oracle", make_trace(folder / "trace", workers, 256, 3 * width, 0))
-        for mode in MODES.values():
+        for mode in BATCH_MODES.values():
             sample = trial(folder, mode, workers, width, limit, 3, 256)
             if mode.startswith("shared") and 2 * width > limit:
                 assert sample["groups"] == workers * 3
-    print("PASS producer rounds, single and shared receipts, WAL frames and reopen")
+    print("PASS producer rounds, individual, shared and split batch receipts, WAL frames and reopen")
 
 
 def shared_groups(tmp, mode, flags):

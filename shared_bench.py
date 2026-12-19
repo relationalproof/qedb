@@ -15,6 +15,8 @@ from session_reads import seed_native
 MODES = {"Separate": "separate", "Shared": "shared",
          "Separate pipeline": "separate-pipeline", "Shared pipeline": "shared-pipeline"}
 
+BATCH_MODES = {**MODES, "Batch": "batch", "Batch pipeline": "batch-pipeline"}
+
 
 def trial(folder, mode, workers, width, limit, rounds, rows):
     db = folder / "db"
@@ -45,13 +47,17 @@ def main():
     parser.add_argument("--widths", nargs="+", type=int, default=[1, 8, 32])
     parser.add_argument("--limit", type=int, default=128)
     parser.add_argument("--rounds", type=int, default=24)
-    parser.add_argument("--repeats", type=int, default=8)
+    parser.add_argument("--repeats", type=int)
+    parser.add_argument("--batch", action="store_true", help="also compare split batches with one receipt")
     parser.add_argument("--directory", type=Path, default=BUILD)
     parser.add_argument("--json", type=Path, required=True)
     args = parser.parse_args()
+    modes = BATCH_MODES if args.batch else MODES
+    if args.repeats is None:
+        args.repeats = 6 if args.batch else 8
     if (not 1 <= args.limit <= 169 or not all(1 <= n <= 256 for n in args.workers)
             or not all(1 <= n <= args.limit for n in args.widths)
-            or args.rounds < 1 or args.repeats < 1 or args.repeats % len(MODES)):
+            or args.rounds < 1 or args.repeats < 1 or args.repeats % len(modes)):
         parser.error("use 1..256 workers, 1..limit widths, limit <= 169, positive rounds and full rotations")
     rows = 4096
     subprocess.run(["./build.sh"], check=True)
@@ -59,6 +65,8 @@ def main():
     directory = "build" if args.directory.resolve() == BUILD else str(args.directory)
     data = dict(platform=platform.platform(), rows=rows, limit=args.limit, rounds=args.rounds,
                 directory=directory, repeats=args.repeats, shared_groups=True, samples=[])
+    if args.batch:
+        data["split_batches"] = True
     with tempfile.TemporaryDirectory(dir=args.directory) as tmp:
         folder = Path(tmp)
         seed_native(folder / "seed", rows, "--wal-delta")
@@ -67,11 +75,11 @@ def main():
                 operations = args.rounds * width * n
                 values = make_trace(folder / "trace", n, rows, args.rounds * width, 0)
                 save_oracle(folder / "oracle", values)
-                results = {k: [] for k in MODES}
-                order = list(MODES)
+                results = {k: [] for k in modes}
+                order = list(modes)
                 for _ in range(args.repeats):
                     for name in order:
-                        results[name].append(trial(folder, MODES[name], n, width, args.limit,
+                        results[name].append(trial(folder, modes[name], n, width, args.limit,
                                                    args.rounds, rows))
                     order = order[1:] + order[:1]
                 for name, samples in results.items():

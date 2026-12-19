@@ -31,10 +31,15 @@ fn main() {
     let limit = args.next().unwrap().parse::<usize>().unwrap();
     let mode = args.next();
     let round = match mode.as_deref() {
-        Some("separate" | "shared" | "separate-pipeline" | "shared-pipeline") => {
+        Some("separate" | "shared" | "batch" | "separate-pipeline" | "shared-pipeline" | "batch-pipeline") => {
             let width = args.next().unwrap().parse::<usize>().unwrap();
             assert!(width > 0 && width <= limit && limit <= 169 && format == Format::Delta);
-            Some((width, matches!(mode.as_deref(), Some("shared" | "shared-pipeline"))))
+            let shared = match mode.as_deref() {
+                Some("batch" | "batch-pipeline") => Some(false),
+                Some("shared" | "shared-pipeline") => Some(true),
+                _ => None,
+            };
+            Some((width, shared))
         }
         _ => None,
     };
@@ -55,8 +60,8 @@ fn main() {
     let db = Arc::new(
         match mode.as_deref() {
             None | Some("index" | "compact" | "plain") => writer.into_grouped(limit),
-            Some("separate" | "shared") => writer.into_grouped(limit),
-            Some("pipeline" | "separate-pipeline" | "shared-pipeline") => writer.into_pipelined(limit),
+            Some("separate" | "shared" | "batch") => writer.into_grouped(limit),
+            Some("pipeline" | "separate-pipeline" | "shared-pipeline" | "batch-pipeline") => writer.into_pipelined(limit),
             Some("parallel-replies") => writer.into_pipelined_with_parallel_replies(limit),
             Some("adaptive-pipeline") => {
                 writer.into_adaptive_pipeline(limit, args.next().unwrap().parse().unwrap())
@@ -71,11 +76,16 @@ fn main() {
     mixed_driver::measure(&trace, threads, |worker| {
         let db = db.clone();
         thread::spawn(move || {
-            if let Some((width, shared)) = round {
+            if let Some((width, submission)) = round {
                 return worker.run_rounds(width, |updates| {
-                    if shared {
+                    if let Some(together) = submission {
                         let group = updates.iter().map(|&(key, _)| vec![Edit::Increment(key, 1)]).collect();
-                        for result in db.submit_group(group).unwrap().wait().unwrap() {
+                        let receipt = if !together {
+                            db.submit_batch(group)
+                        } else {
+                            db.submit_group(group)
+                        }.unwrap();
+                        for result in receipt.wait().unwrap() {
                             result.unwrap();
                         }
                     } else {

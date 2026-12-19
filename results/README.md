@@ -1,5 +1,9 @@
 # QEDB benchmarks
 
+The [multi-client group commit study](sessions.md) compares QEDB's
+individual and shared publications with a serialized SQLite WAL writer
+using 1, 8, 32 and 64 clients.
+
 The [packed WAL update study](delta.md) measures growth, write cost,
 replay and automatic checkpointing. It includes separate SQLite and
 Turso comparisons with matching SQL transactions.

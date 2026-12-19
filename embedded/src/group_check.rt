@@ -237,7 +237,15 @@ fn main() {
     let bad = db.submit(rollback).unwrap();
     let overflow = db.submit(vec![Edit::Increment(1, 1)]).unwrap();
     let c = db.submit(vec![Edit::Increment(0, 4)]).unwrap();
-    println!("queued");
+    if pipeline {
+        rendezvous("queued");
+        // The split is staged and the first sync is still blocked.
+        assert_eq!(db.get(0), Ok(Some(0)));
+        assert_eq!(db.get(999), Ok(None));
+        println!("isolated");
+    } else {
+        println!("queued");
+    }
     io::stdout().flush().unwrap();
     if action == "fail-first" {
         for receipt in [a, b, bad, overflow, c] {
@@ -256,7 +264,16 @@ fn main() {
     db.get_many(&probes, &mut answers).unwrap();
     assert_eq!(answers, [Some(1), None, Some(i64::MAX), Some(1)]);
     let later = db.submit(vec![Edit::Insert(1000, 55)]).unwrap();
-    println!("pinned");
+    if pipeline {
+        rendezvous("pinned");
+        // The new key is staged while the split awaits its own sync.
+        db.get_many(&probes, &mut answers).unwrap();
+        assert_eq!(answers, [Some(1), None, Some(i64::MAX), Some(1)]);
+        assert_eq!(db.get(1000), Ok(None));
+        println!("isolated");
+    } else {
+        println!("pinned");
+    }
     io::stdout().flush().unwrap();
     if fail {
         for receipt in [b, bad, overflow, c, later] {
@@ -273,6 +290,7 @@ fn main() {
         assert_eq!(overflow.wait(), Err("integer overflow"));
         c.wait().unwrap();
         assert_eq!(db.get(0), Ok(Some(7)));
+        assert_eq!(db.get(1000), Ok(None));
         db.get_many(&probes, &mut answers).unwrap();
         let last = if split { Some(-999) } else { None };
         assert_eq!(answers, [Some(7), last, Some(i64::MAX), Some(7)]);

@@ -107,6 +107,8 @@ def grouped_writer(exe, test, tmp, flags, fail, policy, options):
                     if pipeline:
                         expect(b"staged", child.stderr)
                         expect(b"staged", child.stderr)
+                        child.stdin.write(b"go\n")
+                        expect(b"isolated")
                         assert db.stat().st_size == first_size
                     assert not select.select([child.stdout, listener], [], [], .03)[0]
                     first.sendall(b"N" if fail == 1 else b"Y")
@@ -123,6 +125,8 @@ def grouped_writer(exe, test, tmp, flags, fail, policy, options):
                     expect(b"pinned")
                     if pipeline:
                         expect(b"staged", child.stderr)
+                        child.stdin.write(b"go\n")
+                        expect(b"isolated")
                     assert not select.select([child.stdout, listener], [], [], .03)[0]
                     if mode == "delta" and not split:
                         assert db.stat().st_size == size + (1 if refill else 2)*4096

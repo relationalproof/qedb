@@ -7,6 +7,7 @@ from subprocess import CompletedProcess
 from unittest.mock import patch
 
 import inline_probe
+import pipeline_probe
 from burst_probe import observations
 from wal_probe import counters
 
@@ -57,7 +58,27 @@ def check_bursts():
     print("PASS caller and worker group sizes, sync counts and collection times")
 
 
+def pipeline_phases():
+    # The next group can complete work during either sync or delivery.
+    # Use half-open intervals and exclude edits at the upper boundaries.
+    stdout = "120 8 20 70 2"
+    first = "10 50 55 70 [2, 3]\n"
+    second = "75 100 101 122 [10, 49, 50, 55, 69, 70]"
+    sample = pipeline_probe.observations(stdout, first + second, 8, 1, 6)
+    assert sample["groups"] == [[2, 0, 0, 40, 5, 15], [6, 2, 2, 25, 1, 21]]
+    for bad in (first, first+second.replace("75", "69"), first+second.replace("100", "110"),
+                first+second.replace("49", "9"), first+second.replace("69, 70", "69, 76"),
+                first+second.replace("49, ", ""), first.replace("2, 3", "2, 3.1")+second):
+        try:
+            pipeline_probe.observations(stdout, bad, 8, 1, 6)
+        except ValueError:
+            continue
+        raise AssertionError("invalid pipeline phases accepted")
+    print("PASS pipeline sync and reply intervals, timestamps and totals")
+
+
 def main():
+    pipeline_phases()
     check_bursts()
     compare_barriers()
     # Each submission can wait through the same sync. Queue totals can

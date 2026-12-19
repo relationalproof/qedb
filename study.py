@@ -1,0 +1,74 @@
+#!/usr/bin/env python3
+"""Include setup and output, and compare against SQLite with statement reuse."""
+import argparse
+import json
+import platform
+import random
+import statistics
+import subprocess
+import tempfile
+from pathlib import Path
+
+from bench import BASE, CREATE, build_turso, measure
+
+
+def ranges(n, queries, seed):
+    rng = random.Random(seed)
+    keys = list(range(n))
+    rng.shuffle(keys)
+    load = [CREATE, "BEGIN;"]
+    load.extend(f"INSERT INTO kv VALUES({k},{rng.randrange(-100000, 100001)});" for k in keys)
+    load.append("COMMIT;")
+    yield "load", load
+    for width, mixed in [(1, False), (100, False), (4096, False), (4096, True)]:
+        statements = load.copy()
+        # Reuse the same query bounds when adding updates.
+        bounds = random.Random(seed + width)
+        for i in range(queries):
+            if mixed and i % 10 == 0:
+                statements.append(f"UPDATE kv SET value={-i} WHERE id={rng.randrange(n)};")
+            lo = bounds.randrange(n - width + 1)
+            statements.append(f"SELECT SUM(value) FROM kv WHERE id BETWEEN {lo} AND {lo + width - 1};")
+        yield f"sum {width}" + (" + updates" if mixed else ""), statements
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--rows", type=int, default=20000)
+    parser.add_argument("--queries", type=int, default=5000)
+    parser.add_argument("--seed", type=int, default=4711)
+    parser.add_argument("--repeats", type=int, default=7)
+    parser.add_argument("--baseline", type=Path, help="previous QEDB executable")
+    parser.add_argument("--skip-turso", action="store_true")
+    parser.add_argument("--json", type=Path)
+    args = parser.parse_args()
+    if args.rows < 4096 or args.queries < 1 or args.repeats < 1:
+        parser.error("need at least 4096 rows, one query and one repeat")
+    (BASE / "build").mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory() as tmp:
+        engines = {"QEDB": BASE / "bazel-bin/qedb"}
+        if args.baseline:
+            engines["previous"] = args.baseline.resolve()
+        for name, flags in (("SQLite", []), ("SQLite bound", ["-DPREPARED"])):
+            exe = Path(tmp) / name
+            subprocess.run(["cc", "-O3", "-Wall", "-Wextra", *flags, BASE / "sqlite_runner.c",
+                            "-lsqlite3", "-o", exe], check=True)
+            engines[name] = exe
+        version = subprocess.check_output([engines["SQLite"], "--version"], text=True).strip()
+        data = dict(system=platform.platform(), rows=args.rows, queries=args.queries, seed=args.seed,
+                    repeats=args.repeats, sqlite=version, milliseconds={})
+        if not args.skip_turso:
+            engines["Turso"], data["turso_core"] = build_turso()
+        print("Median ms including initial shuffled load")
+        print(f"{'workload':24}" + "".join(f"{key:>16}" for key in engines))
+        for name, statements in ranges(args.rows, args.queries, args.seed):
+            times = measure(engines, "\n".join(statements), args.repeats, False)
+            data["milliseconds"][name] = times
+            print(f"{name:24}" + "".join(f"{statistics.median(t):16.2f}" for t in times.values()),
+                  flush=True)
+        if args.json:
+            args.json.write_text(json.dumps(data, indent=2) + "\n")
+
+
+if __name__ == "__main__":
+    main()

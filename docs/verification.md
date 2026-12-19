@@ -184,6 +184,16 @@ retained size and reopens with 30 increments in 11 publications.
 Only the test build replaces the clock inputs and timed receive.
 The arithmetic contracts do not establish wall-clock latency.
 
+Both schedules also run with shared and split receipts. The queue
+reserves consecutive tickets, so checking the first and last receipts
+identifies a single submission, including a fragment of a split batch. The tests vary the number of submissions while keeping
+transaction counts fixed. They check that repeated isolated submissions
+start no timer, two pairs still train a four-transaction threshold and
+the simulated idle gap clears it. FIFO order and receipt identity are
+runtime assumptions outside the proofs of `collection_target` and
+`collection_budget`. [adaptive_io.py](../adaptive_io.py) separately
+traces timed futex calls and file syncs in the unmodified executables.
+
 The twenty-second mutant leaves no room for the commit marker
 when 31 pages remain. The `image_batch` contract proves a positive
 size of at most 128 KiB, exactly 32 frames for at least 32 pages,

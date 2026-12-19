@@ -626,18 +626,27 @@ collection budget in microseconds from 0 through 1,000. Zero selects
 immediate grouping. Queue depth and group capacity still use the first
 argument. The API preserves the same ordering, receipt and sync rules.
 
+Both adaptive writers distinguish submissions from transactions. One
+`submit_group` or `submit_batch` call reserves consecutive queue tickets
+with one receipt. If all ready transactions belong to that receipt,
+they count as one submission for deciding whether to wait. Multiple
+submissions count even when they originate on the same thread. For
+example, one isolated call with 128 transactions uses 128 slots but
+cannot start a wait by itself. Two calls with 64 transactions each
+can start a wait and train the threshold at 128.
+
 The worker first drains ready requests. If there is still space, it can
-wait when two or more requests are ready or when a multi-request group
-with a successful nonempty request just finished within the configured
-window. It uses the smaller of the cap and one sixteenth of the preceding
-group's measured service time. Service includes applying edits, publishing
+wait when two or more submissions are ready or when a group with multiple
+submissions and a successful nonempty request just finished within the
+configured window. It uses the smaller of the cap and one sixteenth of
+the preceding group's measured service time. Service includes applying edits, publishing
 and refreshing the reader view. A single deadline starts when the worker
 takes the first request. Further arrivals never restart it. The first
 group and isolated requests after idle have no deliberate delay.
 
-If two consecutive groups in a burst had the same size of at least
-two, the next group stops waiting for more work once it reaches that
-size. It still takes ready requests up to the configured limit while
+If two consecutive groups each contained multiple submissions and the
+same number of transactions, the next group stops waiting for more
+work once it reaches that size. It still takes ready requests up to the configured limit while
 time remains. For example, two groups of eight can end a wait at
 eight even when the queue has 256 slots. A ninth ready request can
 still join. A gap at least as long as the cap, a size change or a
@@ -664,14 +673,14 @@ sending replies. The budget is the smaller of one sixteenth of that
 service time and the configured cap. The preparer drains available
 requests first. When the previous publication succeeds, it can fill
 remaining slots with arrivals during the unused part of the window.
-Waiting requires at least two requests in the current group or multiple
-requests in the preceding published group. Rejected requests count
-toward the group limit. A group with no WAL records grants no window.
+Waiting requires multiple submissions in the current or preceding
+published group, using the same receipt check as the adaptive worker.
+Rejected requests count toward the group limit. A group with no WAL records grants no window.
 
-When two consecutive publications each contained the same number of
-requests, at least two, the preparer can stop waiting at that size.
-For example, after two batches of eight, it stops sleeping at eight
-and still takes a ninth ready request. A ninth client arriving after
+When two consecutive publications each contained multiple submissions
+and the same number of transactions, the preparer can stop waiting at
+that size. For example, after two groups of eight separate submissions,
+it stops sleeping at eight and still takes a ninth ready request. A ninth client arriving after
 the queue check may need another sync. Reaching this threshold cannot
 truncate a ready burst. The group limit still applies.
 

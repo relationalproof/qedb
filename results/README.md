@@ -32,6 +32,12 @@ Commit the samples, manifest and refreshed dashboard together.
 
 ## Studies
 
+The [variable-width WAL study](qp05.md) compares QP05 with QD04,
+indexed QD04, SQLite and Turso. Under **Writes**, select **Variable width**
+for the full table or 512 active keys. For 128 updates and 6,144 operations,
+**128 repeat** adds ten more trials. Use `embedded_writes.py --packed`
+to include QP05 in a new comparison.
+
 The [repeated-update study](bitmap-wal.md) compares transaction-local
 duplicate elimination and buffered writes. Under **Writes**, choose
 4,096 updates on 65,536 rows and compare the full table with **512 active keys**.

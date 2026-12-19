@@ -110,6 +110,14 @@ file in a browser to compare throughput, write latency and group sizes
 across runs. The [benchmark index](results/README.md) includes the
 commands for adding local measurements.
 
+With 4,096 random increments per transaction across 65,536 rows,
+[variable-width WAL records](results/qp05.md) cut file growth over
+48 commits from **4,608 KiB to 1,536 KiB**. Throughput rose 13.6% from
+500,297 to **568,401 updates/s**. SQLite handled 271,031 and Turso
+214,616. QEDB uses typed edits and both controls use prepared SQL.
+At 128 updates the two QEDB formats used the same space and neither
+was consistently faster. QP05 is opt-in for new files.
+
 With 4,096 increments per transaction on 512 active keys in a 65,536-row
 table, [logging each changed slot once](results/bitmap-wal.md) cut WAL
 growth over 48 commits from **4,800 KiB to 768 KiB**. QEDB handled

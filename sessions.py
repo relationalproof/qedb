@@ -364,6 +364,51 @@ def counters(exe, db):
     print("PASS same-key increments, independent overflow rejection, stale writers and delta replay")
 
 
+def update_runs(exe, db):
+    cmd = [exe, "--db", db, "--wal-delta"]
+    high = (1 << 63) - 1
+    low = -(1 << 63)
+    seed = f"{CREATE};INSERT INTO kv VALUES(0,0);"
+    subprocess.run(cmd, input=seed, text=True, check=True)
+    base = db.stat().st_size
+    add = "UPDATE kv SET value=value+1 WHERE id=0"
+    sub = "UPDATE kv SET value=value+ -1 WHERE id=0"
+    with server(exe, db, "--wal-delta", "--group-commit", "256", "--pipeline",
+                "--check", "--serializable") as ((a, b), _, _):
+        def batch(sql, bad=()):
+            a.send("\n".join(sql))
+            for i in range(len(sql)):
+                try:
+                    assert a.receive() == ""
+                except SqlError as err:
+                    assert i in bad and str(err) == "integer overflow", (i, err)
+                else:
+                    assert i not in bad, i
+
+        batch([add]*180)
+        assert a.execute("STATS") == "180|1\n"
+        assert a.execute(SCAN) == "0|180\n"
+        assert db.stat().st_size == base + 4096
+        assert int.from_bytes(db.read_bytes()[base+16:base+20], "little") == 1
+        b.execute("BEGIN")
+        assert b.execute(SCAN) == "0|180\n"
+        batch([add, sub])
+        b.execute("INSERT INTO kv VALUES(1,1)")
+        reject(b, "COMMIT", "read conflict")
+        batch([f"UPDATE kv SET value={high} WHERE id=0", add, sub, add], [1])
+        assert a.execute(SCAN) == f"0|{high}\n"
+        batch([add, add], [0, 1])
+        assert a.execute("STATS") == "185|3\n"
+        batch([f"UPDATE kv SET value={low} WHERE id=0", sub, add], [1])
+        assert a.execute(SCAN) == f"0|{low+1}\n"
+        batch([add, add, "DELETE FROM kv WHERE id=0", add, add,
+               "INSERT INTO kv VALUES(0,4)", add, sub, add])
+        assert a.execute(SCAN) == "0|5\n"
+        assert a.execute("STATS") == "196|5\n"
+    assert subprocess.check_output(cmd, input=SCAN, text=True) == "0|5\n"
+    print("PASS 180 logical increments in one WAL record, rejected edits, ABA and structural barriers")
+
+
 def pipelined(exe, db, *format_flags):
     cmd = [exe, "--db", db, *format_flags]
     add = "UPDATE kv SET value=value+1 WHERE id=0"
@@ -518,6 +563,7 @@ if __name__ == "__main__":
             skew(exe, Path(tmp) / f"skew-{serial}", serial)
         adaptive(exe, Path(tmp) / "adaptive")
         counters(exe, Path(tmp) / "counters")
+        update_runs(exe, Path(tmp) / "runs")
         grouped(exe, Path(tmp) / "groups")
         interleaved(exe, Path(tmp) / "interleaved")
         for i, mode in enumerate([(), ("--wal",), ("--wal-delta",)]):

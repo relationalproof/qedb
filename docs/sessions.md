@@ -53,8 +53,8 @@ See the [eight-client measurements](../results/counters.md#adaptive-grouping-wit
 for the effect on throughput and latency.
 
 The coordinator checks conflicts in queue order, including changes accepted
-earlier in the same group. Each accepted transaction retains its own marker
-or delta record. Readers see the previous snapshot until publication
+earlier in the same group. Consecutive pipelined updates can share a final row image. Other
+physical writes retain separate markers or delta records. Readers see the previous snapshot until publication
 succeeds. No success is sent before the file sync. On storage failure the
 service exits. Reopen and check the outcome of unacknowledged requests.
 
@@ -71,6 +71,12 @@ Send consecutive autocommit INSERT, UPDATE or DELETE lines without
 waiting for each reply. The worker takes up to N complete writes already
 in its input buffer. It never waits for a partial next line to complete.
 A burst that cannot fit in the current group starts the next one.
+
+Within one burst, consecutive updates to the same key can share one
+physical row edit. The coordinator applies each assignment and checked
+addition in order. It records the final value in the WAL and counts every
+accepted write for conflict detection and STATS, including a change that
+restores the initial value. Inserts, deletes and key changes end a run.
 
 Each statement still runs as an independent transaction. A duplicate key
 or overflow rejects that statement alone. Read one response per line in

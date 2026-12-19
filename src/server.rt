@@ -361,6 +361,61 @@ impl Coordinator {
         Ok(Ok(()))
     }
 
+    // Within one pipeline no reader or other worker can observe an
+    // intermediate value. Apply every edit in order (including failures),
+    // then log just the final value of each uninterrupted same-key run.
+    fn burst(&mut self, mut writes: &[Sql]) -> DbResult<Outcome> {
+        let mut results = Vec::with_capacity(writes.len());
+        while let Some(&first) = writes.first() {
+            let id = key(first).ok_or("invalid pipelined write")?;
+            let len = writes.iter().take_while(|op| {
+                matches!(op, Statement::Update(k, _) | Statement::Increment(k, _) if *k == id)
+            }).count();
+            if len < 2 || self.db.rows.pager.root == 0 {
+                results.push(self.install(None, &writes[..1])?);
+                writes = &writes[1..];
+                continue;
+            }
+            let mut current = self.db.rows.point(id);
+            let mut accepted = 0;
+            for &op in &writes[..len] {
+                if let Some(value) = current {
+                    match op {
+                        Statement::Update(_, v) => current = Some(v),
+                        Statement::Increment(_, delta) => {
+                            if let Some(v) = layout::increment(value, delta) {
+                                current = Some(v);
+                            } else {
+                                results.push(Err("integer overflow"));
+                                continue;
+                            }
+                        }
+                        _ => return Err("invalid update run"),
+                    }
+                }
+                // A missing row still counts as a successful write intent.
+                accepted += 1;
+                results.push(Ok(()));
+            }
+            if accepted != 0 {
+                let next = self.version.checked_add(accepted).ok_or("version limit")?;
+                if let Some(value) = current {
+                    // All SQL checks are complete. Any subsequent error
+                    // (including a failed WAL append) must stop the server.
+                    self.db
+                        .apply(Statement::Update(id, value), &mut Vec::new())?;
+                    if self.check {
+                        self.db.rows.validate()?;
+                    }
+                }
+                self.version = next;
+                self.keys.insert(id, next);
+            }
+            writes = &writes[len..];
+        }
+        Ok(Outcome::Burst(results))
+    }
+
     fn publish(&mut self) -> DbResult<()> {
         self.db.publish()?;
         let mut view = self.shared.lock().map_err(|_| CLOSED)?;
@@ -399,11 +454,7 @@ impl Coordinator {
                         }
                         let outcome = if request.stamp.is_none() && request.writes.len() > 1 {
                             slots += request.writes.len();
-                            let mut results = Vec::with_capacity(request.writes.len());
-                            for stmt in &request.writes {
-                                results.push(self.install(None, std::slice::from_ref(stmt))?);
-                            }
-                            Outcome::Burst(results)
+                            self.burst(&request.writes)?
                         } else {
                             slots += 1;
                             Outcome::Single(self.install(request.stamp.as_ref(), &request.writes)?)

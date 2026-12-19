@@ -13,7 +13,7 @@ from check_overlap import ANCHOR
 from embedded_mixed import BASE, BUILD, MIXED, save_oracle, seed
 
 
-def instrument(folder):
+def instrument(folder, mixed=False):
     package = folder.relative_to(BASE)
     shutil.copy(BASE / "BUILD.bazel", folder)
     for subdir in ("src", "proofs", "embedded"):
@@ -36,27 +36,40 @@ def instrument(folder):
         self.active = target;""")
     patch("disk.rt", "pending: usize,", "pending: usize, pub sync_ns: u128,")
     patch("disk.rt", "pending: 0,", "pending: 0, sync_ns: 0,")
-    patch("grouped.rt", "let mut batch = Vec::new();", """let mut batch = Vec::new();
-        let mut timings = Vec::new();""")
+    target = "mixed" if mixed else "readers"
+    state = "let mut timings = Vec::new();"
+    fields = "sync, acquired.duration_since(wait).as_nanos(), refresh.as_nanos()"
+    report = """for (sync, wait, refresh) in timings {
+            eprintln!("{} {} {}", sync, wait, refresh);
+        }"""
+    if mixed:
+        patch("grouped.rt", "struct Request {", "struct Request { queued: Instant,")
+        patch("grouped.rt", "Request { edits, reply }", "Request { queued: Instant::now(), edits, reply }")
+        patch("grouped.rt", "let service = Instant::now();",
+              "let service = Instant::now(); let ready = batch.len();")
+        patch("grouped.rt", "*result = self.apply_batch",
+              "delays.push(req.queued.elapsed().as_nanos()); *result = self.apply_batch")
+        state += " let mut delays = Vec::new();"
+        fields += ", ready, batch.len()"
+        report = """for (sync, wait, refresh, ready, count) in timings {
+            eprintln!("group {} {} {} {} {}", sync, wait, refresh, ready, count);
+        }
+        for ns in delays {
+            eprintln!("queue {}", ns);
+        }"""
+    patch("grouped.rt", "let mut batch = Vec::new();", "let mut batch = Vec::new(); " + state)
     patch("grouped.rt", "let mut guard = published.write().unwrap();", """let wait = Instant::now();
                 let mut guard = published.write().unwrap();
                 let acquired = Instant::now();""")
-    patch("grouped.rt", "            }\n            if cap != 0 {", """                drop(guard);
+    end = "            }\n            if cap != 0 {"
+    patch("grouped.rt", end, """                drop(guard);
                 let refresh = acquired.elapsed();
                 let sync = std::mem::take(&mut self.direct().unwrap().sync_ns);
-                timings.push((sync, acquired.duration_since(wait).as_nanos(), refresh.as_nanos()));
-            }
-            if cap != 0 {""")
-    patch("grouped.rt", "        }\n    }\n}\n\nimpl GroupedWriter {", """        }
-        for (sync, wait, refresh) in timings {
-            eprintln!("{} {} {}", sync, wait, refresh);
-        }
-    }
-}
-
-impl GroupedWriter {""")
-    subprocess.run(["./build.sh", f"//{package}/embedded:readers"], cwd=BASE, check=True)
-    return BASE / "bazel-bin" / package / "embedded/readers"
+                timings.push((""" + fields + "));\n" + end)
+    end = "    }\n}\n\nimpl GroupedWriter {"
+    patch("grouped.rt", end, "        " + report + "\n" + end)
+    subprocess.run(["./build.sh", f"//{package}/embedded:{target}"], cwd=BASE, check=True)
+    return BASE / "bazel-bin" / package / "embedded" / target
 
 
 def trial(exe, folder, count, writes, mode):

@@ -113,6 +113,13 @@ file in a browser to compare throughput, write latency and group sizes
 across runs. The [benchmark index](results/README.md) includes the
 commands for adding local measurements.
 
+The [WAL reply study](results/replies.md) tested an
+[optional helper thread](docs/embedded.md#parallel-replies) for
+notifying writers after a commit. At 256 clients on Linux tmpfs
+it raised throughput from 951,059 to **1,363,076 writes/s** and
+reduced write p99 by 13.2%. On Btrfs it cost 2.1–4.8% throughput.
+The regular pipeline still handles replies on the publisher.
+
 The [WAL pipeline study](results/pipeline-arrivals.md) tested two
 ways to prepare more transactions during a sync. At 256 clients
 continuous wakeups moved **83.2%** of preparation completions into

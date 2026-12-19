@@ -32,6 +32,14 @@ Commit the samples, manifest and refreshed dashboard together.
 
 ## Studies
 
+The [WAL reply study](replies.md) compares individual notifications,
+one broadcast per group and an optional helper thread. Under **Mixed**
+choose **Parallel replies** with `/dev/shm` for the tmpfs comparison
+or `build` for Btrfs. Both modes use the same QI06 executable.
+**Batch replies** shows the earlier broadcast prototype alongside
+SQLite and Turso. You can also preview a local JSON file from
+`receipt_bench.py --parallel-replies` with the command above.
+
 The [pipeline arrival study](pipeline-arrivals.md) measures how much
 work finishes during the preceding sync and receipt delivery. It
 compares two experimental wakeup policies with the retained two-pass

@@ -116,6 +116,14 @@ file in a browser to compare throughput, write latency and group sizes
 across runs. The [benchmark index](results/README.md) includes the
 commands for adding local measurements.
 
+In the [adaptive submission study](results/adaptive-submissions.md),
+32 producers each submitted 128 increments per round on Btrfs. The
+regular adaptive writer reached **346,638 updates/s** under continuous
+load and **282,552** with a 2 ms gap between synchronized rounds.
+The immediate pipeline led the continuous run at 355,662 updates/s.
+The study includes paired regressions, SQL transaction boundaries and
+traces of the waits removed for isolated producers.
+
 In the [multi-frame WAL study](results/multi-frame.md), 32 producers
 submitted 128 increments per round with a 2,048-update limit on Btrfs.
 QEDB `submit_group` reached **259,049** and **273,586 updates/s** in

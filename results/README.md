@@ -32,6 +32,12 @@ Commit the samples, manifest and refreshed dashboard together.
 
 ## Studies
 
+The [adaptive submission study](adaptive-submissions.md) tests a single
+producer, synchronized bursts and continuous load. In **Mixed** choose
+128 per round and **Adaptive 250 µs**. A **Gap 2,000 µs** marks the
+periodic workloads. The history separates the initial receipt check
+from the follow-up that gives returning producers time to join.
+
 The [multi-frame WAL study](multi-frame.md) compares QEDB with SQLite
 and Turso on Btrfs. In **Mixed**, choose 128 per round and a limit of
 169, 1,024 or 2,048. **Writes** compares matched transactions with

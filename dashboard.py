@@ -23,6 +23,25 @@ def summary(values, count, reciprocal=None):
 
 def study(path, label, revision):
     data = json.loads(path.read_text())
+    if "revisions" in data:
+        repeats, writes = data["repeats"], data["writes"]
+        if min(repeats, writes) < 1 or not data["samples"]:
+            raise ValueError("empty publication study")
+        for case in data["samples"]:
+            series = {}
+            rows, pages = case["rows"], case["directory_entries"]
+            for variant in ("Prior", "QEDB"):
+                runs = case["ns"][variant]
+                if len(runs) != repeats or any(len(run) != writes for run in runs):
+                    raise ValueError("missing publication measurements")
+                times = [t for run in runs for t in run]
+                name = "QEDB" if variant == "QEDB" else "Prior " + data["revisions"][variant][:7]
+                series[name] = {"refresh": summary(times, repeats * writes)}
+            yield dict(kind="Publication", title=f"{rows:,} rows", detail=f"{pages:,} page handles",
+                       label=label, revision=revision, file=path.name, rows=rows, ops=writes,
+                       repeats=repeats, env=[data["platform"], None, None],
+                       key=["Publication", rows, pages, writes, data["platform"]], series=series)
+        return
     repeats, rows = data["repeats"], data["rows"]
     if repeats < 1 or rows < 1:
         raise ValueError("invalid study dimensions")
@@ -41,6 +60,8 @@ def study(path, label, revision):
                 raise ValueError("inconsistent workload")
             settings = [workers, pct, data["limit"]]
             title = f"{workers} client{'s' if workers != 1 else ''} · {pct}% reads"
+            if rows != 4096:
+                title += f" · {rows:,} rows"
             detail = f"Group limit {data['limit']}"
         elif reads:
             ops, results = data["queries"], samples[case]
@@ -73,7 +94,7 @@ def study(path, label, revision):
             if name == "Adaptive":
                 name = f"Adaptive {data['adaptive_us']} µs"
             elif name == "Prior":
-                name = data.get("prior", "Prior")
+                name = re.sub(r"^mixed-([0-9a-f]{7,40})$", r"Prior \1", data.get("prior", "Prior"))
             series[name] = metrics
         # Match the trace shape and recorded environment before comparing runs.
         # Extra variants can be present in just one of the runs.

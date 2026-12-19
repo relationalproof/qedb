@@ -5,7 +5,9 @@
 Open [dashboard.html](dashboard.html) from a local checkout or download
 the raw file from GitHub. It works offline with no server. Choose a
 workload, study and metric. The dot shows the median and the line spans
-all trials. History matches workload size, mix, client count, recorded
+the sample range. The Publication tab pools individual refresh timings
+across trials. Other tabs use per-trial measurements. History matches
+workload size, mix, client count, recorded
 platform and control versions. Differences in machine load and hardware
 can still affect results. The [history manifest](history.json) records
 the study order, labels and Git references.
@@ -19,13 +21,19 @@ python3 dashboard.py --preview build/local.json
 ```
 
 Open `build/dashboard.html`. The preview also accepts output from
-`embedded_bench.py` and `embedded_writes.py`. To preserve a run, save
+`embedded_bench.py`, `embedded_writes.py` and `publication_bench.py`.
+To preserve a run, save
 its JSON in `results/`, append its filename, label and short revision as
 a triple in `results/history.json`, and run `python3 dashboard.py`.
 Commit the samples, manifest and refreshed dashboard together.
 `./test.sh` runs `python3 dashboard.py --check` to catch stale results.
 
 ## Studies
+
+The [ten-million-row mixed study](publication.md) compares incremental
+snapshot publication with the previous writer, SQLite and Turso. It
+includes a separate probe of the post-sync reader refresh at 4,096
+and ten million rows.
 
 The [adaptive collection study](embedded-mixed-adaptive.md) compares a
 bounded wait with immediate group publication, indexed reads and two

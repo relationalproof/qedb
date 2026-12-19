@@ -4,5 +4,7 @@
   ["embedded-random-10000000.json", "Random 10M", "eb1c7ad"],
   ["embedded-writes.json", "Packed WAL", "0bc7369"],
   ["embedded-mixed.json", "Grouped", "3bb04e1"],
-  ["embedded-mixed-adaptive.json", "Adaptive", "c3d8a2d"]
+  ["embedded-mixed-adaptive.json", "Adaptive", "c3d8a2d"],
+  ["embedded-mixed-10m.json", "10M rows", "dd58f89"],
+  ["publication.json", "Page updates", "dd58f89"]
 ]

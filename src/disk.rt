@@ -18,6 +18,8 @@ const LEAF: usize = 1;
 const BRANCH: usize = 2;
 const COMMIT: usize = 3;
 const DELTA: usize = 4;
+const PER_FRAME: usize = 169;
+const BUFFER_FRAMES: usize = 32;
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Format {
@@ -142,7 +144,10 @@ pub struct Store {
     repair: Option<Head>,
     group_size: usize,
     pending: usize,
-    changes: Vec<Change>,
+    // Encoded QD04 frames awaiting one contiguous write. Only the final
+    // frame may be partial. No frame here is part of a published header.
+    delta: Vec<u8>,
+    records: usize,
 }
 
 fn put(bytes: &mut [u8], at: usize, n: usize) {
@@ -426,7 +431,8 @@ impl Store {
                 repair,
                 group_size,
                 pending: 0,
-                changes: Vec::new(),
+                delta: Vec::new(),
+                records: 0,
             },
             pager,
         ))
@@ -657,24 +663,25 @@ impl Store {
                 buf[at..at + 8].copy_from_slice(&k.to_le_bytes());
                 buf[at + 8..at + 16].copy_from_slice(&v.to_le_bytes());
             }
-            let sum = Self::write(file, &mut buf, block, kind, id, page.next, page.len())?;
+            let sum = Self::stamp(&mut buf, block, kind, id, page.next, page.len());
+            file.write_all(&buf).map_err(|_| IO)?;
             digest = extend(digest, sum);
             block += 1;
         }
         buf.fill(0);
-        let sum = Self::write(file, &mut buf, block, COMMIT, root, len, count)?;
+        let sum = Self::stamp(&mut buf, block, COMMIT, root, len, count);
+        file.write_all(&buf).map_err(|_| IO)?;
         Ok((block + 1, extend(digest, sum)))
     }
 
-    fn write(
-        file: &mut File,
+    fn stamp(
         bytes: &mut [u8],
         block: usize,
         kind: usize,
         id: usize,
         next: usize,
         count: usize,
-    ) -> DbResult<i64> {
+    ) -> i64 {
         bytes[..4].copy_from_slice(b"QED1");
         put(bytes, 4, kind);
         put(bytes, 8, id);
@@ -683,38 +690,47 @@ impl Store {
         put(bytes, 20, block);
         let sum = padded_checksum(&bytes[..frame_size(kind, count)]);
         bytes[24..32].copy_from_slice(&sum.to_le_bytes());
-        file.write_all(bytes).map_err(|_| IO)?;
-        Ok(sum)
+        sum
+    }
+
+    fn buffer_change(&mut self, change: Change) -> DbResult<()> {
+        let frame = self.records / PER_FRAME;
+        let slot = self.records % PER_FRAME;
+        let at = layout::delta_batch_offset(frame, slot).ok_or(BAD)?;
+        if slot == 0 {
+            self.delta.resize((frame + 1) * BLOCK, 0);
+        }
+        let buf = &mut self.delta;
+        put(buf, at, change.page);
+        put(buf, at + 4, change.index);
+        buf[at + 8..at + 16].copy_from_slice(&change.key.to_le_bytes());
+        buf[at + 16..at + 24].copy_from_slice(&change.value.to_le_bytes());
+        self.records += 1;
+        if self.records == BUFFER_FRAMES * PER_FRAME {
+            self.flush_changes()?;
+        }
+        Ok(())
     }
 
     fn flush_changes(&mut self) -> DbResult<()> {
-        if self.changes.is_empty() {
+        if self.records == 0 {
             return Ok(());
         }
-        let mut buf = vec![0; BLOCK];
-        for (i, change) in self.changes.iter().enumerate() {
-            let at = layout::delta_offset(i).ok_or(BAD)?;
-            put(&mut buf, at, change.page);
-            put(&mut buf, at + 4, change.index);
-            buf[at + 8..at + 16].copy_from_slice(&change.key.to_le_bytes());
-            buf[at + 16..at + 24].copy_from_slice(&change.value.to_le_bytes());
+        let mut digest = self.digest;
+        for (i, buf) in self.delta.chunks_exact_mut(BLOCK).enumerate() {
+            let count = (self.records - i * PER_FRAME).min(PER_FRAME);
+            let sum = Self::stamp(buf, self.blocks + i, DELTA, 0, 0, count);
+            digest = extend(digest, sum);
         }
         // On a short write the pending group cannot be published on exit.
         let pending = self.pending;
         self.pending = 0;
         seek(&mut self.file, 2 + self.blocks)?;
-        let sum = Self::write(
-            &mut self.file,
-            &mut buf,
-            self.blocks,
-            DELTA,
-            0,
-            0,
-            self.changes.len(),
-        )?;
-        self.digest = extend(self.digest, sum);
-        self.blocks += 1;
-        self.changes.clear();
+        self.file.write_all(&self.delta).map_err(|_| IO)?;
+        self.digest = digest;
+        self.blocks += self.delta.len() / BLOCK;
+        self.delta.clear();
+        self.records = 0;
         self.pending = pending;
         Ok(())
     }
@@ -766,15 +782,14 @@ impl Store {
             // Reserve the whole transaction before appending any of it.
             // pending counts transactions, including when a frame fills
             // halfway through one. Only publish at the end of this call.
-            let frames = layout::delta_frames(self.changes.len(), changes.len()).ok_or(BAD)?;
-            if self.blocks + frames > u32::MAX as usize {
+            let full = self.records / PER_FRAME;
+            let frames =
+                layout::delta_frames(self.records % PER_FRAME, changes.len()).ok_or(BAD)?;
+            if self.blocks + full + frames > u32::MAX as usize {
                 return Err("database block limit reached");
             }
             for change in changes {
-                self.changes.push(change);
-                if layout::delta_offset(self.changes.len()).is_none() {
-                    self.flush_changes()?;
-                }
+                self.buffer_change(change)?;
             }
         } else {
             // Preserve order across updates, splits, merges and page reuse.

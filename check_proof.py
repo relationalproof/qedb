@@ -64,6 +64,8 @@ def main():
         print("PASS Rattle rejects excluding the first key from the leaf directory")
         reject(layout, package, "Some(span / 8 + 1)", "Some(span / 8)", "clause-coverage")
         print("PASS Rattle rejects omitting the final rank mask")
+        reject(layout, package, "frame * 4096 + offset", "frame * 4095 + offset", "clause-position")
+        print("PASS Rattle rejects overlapping buffered WAL frames")
 
 
 if __name__ == "__main__":

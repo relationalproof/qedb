@@ -546,26 +546,47 @@ def test_update_batches(folder):
     check(batch(339).replace("COMMIT;", "DELETE FROM kv WHERE id=0;"
                             "INSERT INTO kv VALUES(-1,9);UPDATE kv SET value=77 WHERE id=6;COMMIT;"))
     assert db.stat().st_size > len(original) + 4096
-    # The second transaction starts in a partial frame. Fail each of
-    # the four frames, including the final flush, and exclude both edits.
-    for frame in range(4):
+    def short_write(sql, group, frame):
         limit = len(original) + frame*4096 + 512
         def fail():
             signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
             resource.setrlimit(resource.RLIMIT_FSIZE, (limit, limit))
         db.write_bytes(original)
-        proc = subprocess.run([ENGINE, *args, "--group-commit", "2"], input=batch(168)+batch(340),
+        proc = subprocess.run([ENGINE, *args, "--group-commit", str(group)], input=sql,
                               capture_output=True, text=True, timeout=10, preexec_fn=fail)
         assert proc.returncode == 1 and "I/O error" in proc.stderr
         assert run(SCAN, *args) == previous
+
+    # The second transaction starts in a partial frame. Fail each of
+    # the four frames, including the final flush, and exclude both edits.
+    for frame in range(4):
+        short_write(batch(168) + batch(340), 2, frame)
     # Spread edits over enough leaves to exercise the reservation limit.
     seed = "BEGIN;" + CREATE + "".join(f"INSERT INTO kv VALUES({k},0);" for k in range(8192)) + "COMMIT;"
     db.unlink()
     run(seed, *args)
     original = db.read_bytes()
+    previous = run(SCAN, *args)
     wide = "BEGIN;" + "".join(f"UPDATE kv SET value=value+1 WHERE id={2*k};" for k in range(4096))
     check(wide + "COMMIT;", 25)
     check(batch(168) + wide + "COMMIT;", 26, 2)
+    # Two complete 32-frame writes and a partial final write. The
+    # buffer fills inside transactions two and three. Even a complete
+    # prefix from an earlier write must remain invisible on failure.
+    span = (wide + "COMMIT;") * 3
+    check(span, 73, 3)
+    published = db.read_bytes()
+    for frame in (0, 31, 32, 63, 64, 72):
+        start = len(original) + frame*4096
+        damaged = bytearray(published)
+        damaged[start+48] ^= 1
+        db.write_bytes(damaged)
+        assert run(SCAN, *args) == previous
+        short_write(span, 3, frame)
+    # End exactly on a buffer boundary, then start a fresh group.
+    tail = "BEGIN;" + "".join(f"UPDATE kv SET value=7 WHERE id={k};" for k in range(1312)) + "COMMIT;"
+    check(wide + "COMMIT;" + tail, 32, 2)
+    check(wide + "COMMIT;" + tail + batch(1), 33, 2)
     check(wide + "UPDATE kv SET value=3 WHERE id=1;COMMIT;")
     assert db.stat().st_size > len(original) + 26*4096
     ref.close()

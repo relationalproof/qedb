@@ -190,6 +190,24 @@ pub fn delta_offset(index: usize) -> Option<usize>
     None
 }
 
+// A buffered write contains at most 32 frames. Leave each frame's
+// header and trailing padding untouched, even at the last slot.
+#[total]
+pub fn delta_batch_offset(frame: usize, slot: usize) -> Option<usize>
+    ensures position {
+        (n : ℕ) → result ≡ Some n →
+        (n ≡ frame * 4096 + 32 + slot * 24) × (n + 24 ≤ (frame + 1) * 4096) ×
+        ((frame + 1) * 4096 ≤ 131072)
+    }
+    ensures complete { frame < 32 → slot < 169 → result ≢ None }
+{
+    if frame >= 32 {
+        return None;
+    }
+    let offset = delta_offset(slot)?;
+    Some(frame * 4096 + offset)
+}
+
 // A writer may install a key only if its snapshot is current or older,
 // and the key has not been rewritten since that snapshot (including ABA).
 #[total]

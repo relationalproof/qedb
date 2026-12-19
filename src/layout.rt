@@ -306,3 +306,16 @@ pub fn column_offset(base: i64, value: i64) -> Option<u32>
     }
     Some(distance as u32)
 }
+
+// A leaf directory can span the entire signed domain. Even when the
+// endpoints differ by u64::MAX the distance must remain exact.
+#[total]
+pub fn key_distance(first: i64, key: i64) -> Option<u64>
+    ensures exact { (n : ℕ) → result ≡ Some n → key ≡ first +ℤ pos n }
+    ensures complete { first ≤ℤ key → result ≢ None }
+{
+    if key < first {
+        return None;
+    }
+    Some(((key as i128) - (first as i128)) as u64)
+}

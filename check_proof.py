@@ -60,6 +60,8 @@ def main():
         print("PASS Rattle rejects repacking that leaves a 126-entry sibling")
         reject(layout, package, "distance > u32::MAX", "distance >= u32::MAX", "clause-fits")
         print("PASS Rattle rejects losing the largest 32-bit column offset")
+        reject(layout, package, "if key < first {", "if key <= first {", "clause-complete")
+        print("PASS Rattle rejects excluding the first key from the leaf directory")
 
 
 if __name__ == "__main__":

@@ -1,0 +1,276 @@
+{
+  "platform": "Linux-7.2.15-1-omarchy-x86_64-with-glibc2.44",
+  "prior": "adapt-prior",
+  "rows": 4096,
+  "rounds": 12,
+  "adaptive_us": 250,
+  "limit": 2048,
+  "workers": 1,
+  "samples": [
+    {
+      "width": 1,
+      "gap_us": 0,
+      "mode": "shared-adaptive",
+      "results": {
+        "prior": {
+          "fsync": 14,
+          "requested_wait_ns": [],
+          "groups": 12,
+          "frames": 12
+        },
+        "current": {
+          "fsync": 14,
+          "requested_wait_ns": [],
+          "groups": 12,
+          "frames": 12
+        }
+      }
+    },
+    {
+      "width": 1,
+      "gap_us": 0,
+      "mode": "shared-adaptive-pipeline",
+      "results": {
+        "prior": {
+          "fsync": 14,
+          "requested_wait_ns": [],
+          "groups": 12,
+          "frames": 12
+        },
+        "current": {
+          "fsync": 14,
+          "requested_wait_ns": [],
+          "groups": 12,
+          "frames": 12
+        }
+      }
+    },
+    {
+      "width": 1,
+      "gap_us": 2000,
+      "mode": "shared-adaptive",
+      "results": {
+        "prior": {
+          "fsync": 14,
+          "requested_wait_ns": [],
+          "groups": 12,
+          "frames": 12
+        },
+        "current": {
+          "fsync": 14,
+          "requested_wait_ns": [],
+          "groups": 12,
+          "frames": 12
+        }
+      }
+    },
+    {
+      "width": 1,
+      "gap_us": 2000,
+      "mode": "shared-adaptive-pipeline",
+      "results": {
+        "prior": {
+          "fsync": 14,
+          "requested_wait_ns": [],
+          "groups": 12,
+          "frames": 12
+        },
+        "current": {
+          "fsync": 14,
+          "requested_wait_ns": [],
+          "groups": 12,
+          "frames": 12
+        }
+      }
+    },
+    {
+      "width": 128,
+      "gap_us": 0,
+      "mode": "shared-adaptive",
+      "results": {
+        "prior": {
+          "fsync": 14,
+          "requested_wait_ns": [
+            245361,
+            246113,
+            244500,
+            245492
+          ],
+          "groups": 12,
+          "frames": 12
+        },
+        "current": {
+          "fsync": 14,
+          "requested_wait_ns": [],
+          "groups": 12,
+          "frames": 12
+        }
+      }
+    },
+    {
+      "width": 128,
+      "gap_us": 0,
+      "mode": "shared-adaptive-pipeline",
+      "results": {
+        "prior": {
+          "fsync": 14,
+          "requested_wait_ns": [
+            90250
+          ],
+          "groups": 12,
+          "frames": 12
+        },
+        "current": {
+          "fsync": 14,
+          "requested_wait_ns": [],
+          "groups": 12,
+          "frames": 12
+        }
+      }
+    },
+    {
+      "width": 128,
+      "gap_us": 2000,
+      "mode": "shared-adaptive",
+      "results": {
+        "prior": {
+          "fsync": 14,
+          "requested_wait_ns": [
+            245371,
+            245491,
+            245551,
+            245742,
+            245412,
+            244671,
+            245302,
+            245060,
+            245381,
+            244761,
+            244891
+          ],
+          "groups": 12,
+          "frames": 12
+        },
+        "current": {
+          "fsync": 14,
+          "requested_wait_ns": [],
+          "groups": 12,
+          "frames": 12
+        }
+      }
+    },
+    {
+      "width": 128,
+      "gap_us": 2000,
+      "mode": "shared-adaptive-pipeline",
+      "results": {
+        "prior": {
+          "fsync": 14,
+          "requested_wait_ns": [],
+          "groups": 12,
+          "frames": 12
+        },
+        "current": {
+          "fsync": 14,
+          "requested_wait_ns": [],
+          "groups": 12,
+          "frames": 12
+        }
+      }
+    },
+    {
+      "width": 170,
+      "gap_us": 0,
+      "mode": "shared-adaptive",
+      "results": {
+        "prior": {
+          "fsync": 14,
+          "requested_wait_ns": [
+            244800
+          ],
+          "groups": 12,
+          "frames": 24
+        },
+        "current": {
+          "fsync": 14,
+          "requested_wait_ns": [],
+          "groups": 12,
+          "frames": 24
+        }
+      }
+    },
+    {
+      "width": 170,
+      "gap_us": 0,
+      "mode": "shared-adaptive-pipeline",
+      "results": {
+        "prior": {
+          "fsync": 14,
+          "requested_wait_ns": [
+            65364,
+            85481,
+            72347
+          ],
+          "groups": 12,
+          "frames": 24
+        },
+        "current": {
+          "fsync": 14,
+          "requested_wait_ns": [],
+          "groups": 12,
+          "frames": 24
+        }
+      }
+    },
+    {
+      "width": 170,
+      "gap_us": 2000,
+      "mode": "shared-adaptive",
+      "results": {
+        "prior": {
+          "fsync": 14,
+          "requested_wait_ns": [
+            244690,
+            244300,
+            244360,
+            244500,
+            243769,
+            243598,
+            243598,
+            243829,
+            243738,
+            243378,
+            243698
+          ],
+          "groups": 12,
+          "frames": 24
+        },
+        "current": {
+          "fsync": 14,
+          "requested_wait_ns": [],
+          "groups": 12,
+          "frames": 24
+        }
+      }
+    },
+    {
+      "width": 170,
+      "gap_us": 2000,
+      "mode": "shared-adaptive-pipeline",
+      "results": {
+        "prior": {
+          "fsync": 14,
+          "requested_wait_ns": [],
+          "groups": 12,
+          "frames": 24
+        },
+        "current": {
+          "fsync": 14,
+          "requested_wait_ns": [],
+          "groups": 12,
+          "frames": 24
+        }
+      }
+    }
+  ]
+}

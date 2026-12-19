@@ -88,5 +88,11 @@
   ["mframe-169.json", "QD04 vs SQL limit 169", "e53a240"],
   ["mframe-sql.json", "One transaction per round", "e53a240"],
   ["mframe-repeat.json", "QD04 vs SQL limit 2048 repeat", "e53a240"],
-  ["mframe-sql-repeat.json", "One transaction repeat", "e53a240"]
+  ["mframe-sql-repeat.json", "One transaction repeat", "e53a240"],
+  ["adapt-steady-prior.json", "Baseline continuous", "6c97485"],
+  ["adapt-steady.json", "Receipt check continuous", "ed2a379"],
+  ["adapt-burst-prior.json", "Baseline bursts", "6c97485"],
+  ["adapt-burst.json", "Receipt check bursts", "ed2a379"],
+  ["adapt-steady-sql.json", "Receipt check vs SQL", "ed2a379"],
+  ["adapt-burst-sql.json", "Receipt check bursts vs SQL", "ed2a379"]
 ]

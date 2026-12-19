@@ -151,6 +151,14 @@ advances that position or that a storage device persists a sync.
 a short publication and simulate short writes to either slot. They check
 exact fit, spill, fallback to an earlier inline tail, failed repair retries,
 structural changes and automatic checkpoints after header-only updates.
+For one transaction that changes a header and appends three frames,
+the suite tests all 16 combinations of complete blocks. For each of the
+four blocks it also tests all 256 subsets of its eight 512-byte sectors
+with the other blocks complete. Each read-only reopen must match the
+corresponding full SQLite scan before or after commit and preserve the
+file bytes. These are simulated file images, independent of the actual
+sector size or failure modes of a particular drive.
+
 Both packed formats replay 49,152 updates across two buffer flushes.
 Tests corrupt the physical frames and interrupt writes before publication.
 

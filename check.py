@@ -716,6 +716,52 @@ def test_inline_wal(folder):
     print("PASS inline header ordering, torn writes, malformed payloads, spill, fallback and reuse")
 
 
+def test_inline_sectors(folder):
+    db = folder / "sectors.qedb"
+    args = ("--db", db, "--wal-inline", "--check")
+    seed = "BEGIN;" + CREATE + "".join(
+        f"INSERT INTO kv VALUES({i},{-i});" for i in range(4096)) + "COMMIT;"
+    prior = "".join(f"UPDATE kv SET value=value+1 WHERE id={i};" for i in range(64))
+    txn = "BEGIN;" + "".join(
+        f"UPDATE kv SET value=value+23 WHERE id={i};" for i in range(0, 4096, 2)) + "COMMIT;"
+    ref = sqlite3.connect(":memory:")
+    ref.executescript(seed + prior)
+    old = display(ref.execute(SCAN))
+    ref.executescript(txn)
+    new = display(ref.execute(SCAN))
+    ref.close()
+
+    run(seed, *args)
+    run(prior, *args, "--group-commit", "64")
+    before = db.read_bytes()
+    run(txn, *args)
+    after = db.read_bytes()
+    # The new transaction appends three physical frames and replaces
+    # header one. Both the old and the new publication have inline edits.
+    assert before[32:36] != bytes(4) and after[4096+32:4096+36] != bytes(4)
+    assert len(after) == len(before) + 3*4096
+    starts = [4096, *range(len(before), len(after), 4096)]
+    prior_bytes = before.ljust(len(after), b"\0")
+
+    def interrupt(offsets, size):
+        # Restore any subset of the previous blocks (or sectors within
+        # one block). Replacing unchanged padding leaves a complete group.
+        for mask in range(1 << len(offsets)):
+            image = bytearray(after)
+            for i, offset in enumerate(offsets):
+                if mask & (1 << i):
+                    image[offset:offset+size] = prior_bytes[offset:offset+size]
+            db.write_bytes(image)
+            expected = new if image == after else old
+            assert run(SCAN, *args, "--read-only") == expected, (offsets[0], size, mask)
+            assert db.read_bytes() == image
+
+    interrupt(starts, 4096)
+    for start in starts:
+        interrupt(range(start, start+4096, 512), 512)
+    print("PASS 1,040 QI06 block and sector combinations against SQLite before and after commit")
+
+
 def test_variable_wal(folder):
     db = folder / "variable.qedb"
     args = ("--db", db, "--wal-packed", "--check")
@@ -1322,6 +1368,7 @@ if __name__ == "__main__":
         inline = folder / "inline"
         inline.mkdir()
         test_inline_wal(inline)
+        test_inline_sectors(inline)
         test_packed_group(inline, "--wal-inline")
         test_delta_stream(inline, "--wal-inline")
         test_packed_append(inline, "--wal-inline")

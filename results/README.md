@@ -32,6 +32,12 @@ Commit the samples, manifest and refreshed dashboard together.
 
 ## Studies
 
+The [multi-producer study](shared-groups.md) compares separate
+and shared receipts on QD04. In **Mixed**, select a producer count
+and a number of transactions per round. Each round includes
+submission and waiting for every outcome. The two tmpfs runs
+use different revisions of the admission check.
+
 The [ready transaction study](direct-groups.md) compares direct,
 queued and pipelined QD04 groups from one producer. Under **Writes**
 choose a **ready updates per round** workload. Compare **Ready groups**

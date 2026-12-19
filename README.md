@@ -115,6 +115,12 @@ file in a browser to compare throughput, write latency and group sizes
 across runs. The [benchmark index](results/README.md) includes the
 commands for adding local measurements.
 
+The [multi-producer study](results/shared-groups.md) compares
+separate submissions with `GroupedWriter::submit_group`. Multiple
+threads can reserve consecutive queue positions and wait for
+independent transaction outcomes on one receipt. The measurements
+include round latency, CPU time and updates per publication.
+
 The [ready transaction study](results/direct-groups.md) compares
 one caller using `Writer::write_group` with a worker queue and a
 pipeline. Each request can roll back independently. In QD04 the

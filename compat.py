@@ -65,6 +65,13 @@ CASES = {
     "bindings": {
         "rebind-limits": (CREATE, (INSERT, MIN, MAX), (INSERT, MAX, MIN),
                           (GET, MIN), (GET, MAX), (GET, 0), (GET, MIN), SCAN),
+        "point-gap": (CREATE, (INSERT, -3, 7), (INSERT, -1, 9), (INSERT, 0, 21),
+                      (GET, -2), (GET, -1), (GET, 0), (GET, -3)),
+        "point-aggregates": (CREATE, (RANGE, MAX, MAX), ("SELECT count(*) FROM kv WHERE id=?", MIN),
+                             (INSERT, MIN, MAX), (INSERT, MAX, MIN), (RANGE, MIN, MIN),
+                             (RANGE, MAX, MAX), (RANGE, 0, 0), ("SELECT count(*) FROM kv WHERE id=?", MAX)),
+        "point-after-delete": (*LEAVES, "BEGIN", (DELETE, 127), (GET, 127),
+                               (GET, 128), "ROLLBACK", (GET, 127), (GET, 128)),
         "mixed-literal": (CREATE, ("INSERT INTO kv VALUES(?,42)", -4),
                           ("UPDATE kv SET value=? WHERE id=-4", 75), (GET, -4)),
         "range": (*SEED, (RANGE, MIN, MAX), (RANGE, 2, -1), (RANGE, -1, -1),
@@ -156,8 +163,14 @@ def execute(cmd, statements):
         for item in statements:
             sql, *args = item if isinstance(item, tuple) else (item,)
             if sql not in slots:
-                slots[sql] = len(slots)
-                lines.append(f"prepare {slots[sql]} {sql}")
+                # Literal setup statements can exceed the protocol's 256
+                # slots. Replace the oldest plan before preparing a new one.
+                if len(slots) == 256:
+                    slot = slots.pop(next(iter(slots)))
+                else:
+                    slot = len(slots)
+                slots[sql] = slot
+                lines.append(f"prepare {slot} {sql}")
             lines.append(" ".join(map(str, ("run", slots[sql], *args))))
         source = "\n".join(lines)
     else:

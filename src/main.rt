@@ -79,6 +79,18 @@ impl Database {
             Statement::Insert(id, value, replace) => rows.insert(id, value, replace)?,
             Statement::Update(id, value) => rows.update(id, value),
             Statement::Delete(id) => rows.remove(id),
+            Statement::Select(projection, low, high) if low == high => {
+                let hit = rows.point(low);
+                return match (projection, hit) {
+                    (Projection::Count, _) => writeln!(out, "{}", hit.is_some() as usize),
+                    (Projection::Sum, None) => writeln!(out),
+                    (_, None) => return Ok(()),
+                    (Projection::Both, Some(value)) => writeln!(out, "{}|{}", low, value),
+                    (Projection::Id, Some(_)) => writeln!(out, "{}", low),
+                    (_, Some(value)) => writeln!(out, "{}", value),
+                }
+                .map_err(|_| "stdout");
+            }
             Statement::Select(Projection::Count, low, high) => {
                 let (count, _) = rows.aggregate(low, high, false)?;
                 writeln!(out, "{}", count).map_err(|_| "stdout")?;

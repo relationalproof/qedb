@@ -68,6 +68,22 @@ impl Rows {
         id
     }
 
+    // The branch minima identify the only possible leaf. Dense integer
+    // keys permit a direct probe, but only an exact match is authoritative.
+    pub fn point(&self, key: i64) -> Option<i64> {
+        let entries = &self.pager.read(self.leaf(key)).entries;
+        let first = entries.first()?.0;
+        if key < first || key > entries[entries.len() - 1].0 {
+            return None;
+        }
+        let offset = key.wrapping_sub(first) as usize;
+        if offset < entries.len() && entries[offset].0 == key {
+            return Some(entries[offset].1);
+        }
+        let i = entries.binary_search_by_key(&key, |pair| pair.0).ok()?;
+        Some(entries[i].1)
+    }
+
     fn start(&self, low: i64) -> (usize, usize) {
         let id = self.leaf(low);
         let offset = match self

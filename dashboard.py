@@ -112,6 +112,8 @@ def study(path, label, revision):
                 metrics["group"] = summary([v["groups"] for v in runs], repeats, writes)
                 if "seed_bytes" in data:
                     metrics["rss"] = summary([v["rss_kib"] for v in runs], repeats)
+                    source = name.lower() if name in ("SQLite", "Turso") else "native"
+                    metrics["seed"] = summary([data["seed_bytes"][source]], 1)
                 for v in runs:
                     limit = 1 if name == "Serial" else min(data["limit"], workers)
                     if v["p50_ns"] > v["p99_ns"] or not v["groups"] <= writes <= v["groups"] * limit:

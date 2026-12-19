@@ -6,7 +6,8 @@ Open [dashboard.html](dashboard.html) from a local checkout or download
 the raw file from GitHub. It works offline with no server. Choose a
 workload, study and metric. The dot shows the median and the line spans
 the sample range. The Publication tab pools individual refresh timings
-across trials. Other tabs use per-trial measurements. History matches
+across trials. Initial file size measures the seed once per format.
+Other metrics use per-trial measurements. History matches
 workload size, mix, client count, recorded
 platform and control versions. Differences in machine load and hardware
 can still affect results. The [history manifest](history.json) records
@@ -21,7 +22,7 @@ python3 dashboard.py --preview build/local.json
 ```
 
 Open `build/dashboard.html`. The preview also accepts output from
-`embedded_bench.py`, `embedded_writes.py` `publication_bench.py` and `reader_bench.py`.
+`embedded_bench.py`, `embedded_writes.py`, `publication_bench.py` and `reader_bench.py`.
 To preserve a run, save
 its JSON in `results/`, append its filename, label and short revision as
 a triple in `results/history.json`, and run `python3 dashboard.py`.
@@ -29,6 +30,11 @@ Commit the samples, manifest and refreshed dashboard together.
 `./test.sh` runs `python3 dashboard.py --check` to catch stale results.
 
 ## Studies
+
+The [100-million-row study](packed-100m.md) accounts for file size
+by page component and compares original and packed loads. Choose the
+100,000,000-row workloads in Mixed to compare memory, throughput,
+initial size and write latency across both runs.
 
 The [reader contention study](reader-contention.md) times WAL sync,
 the writer waiting for the publication lock and batched lookups under

@@ -106,6 +106,20 @@ file in a browser to compare throughput, write latency and group sizes
 across runs. The [benchmark index](results/README.md) includes the
 commands for adding local measurements.
 
+With [100 million rows inserted in order](results/packed-100m.md),
+packing leaves cut the initial QEDB file from **3.251 GB to 1.625 GB**.
+The SQLite seed used by both controls was 1.397 GB. With 32 clients and
+95% reads the packed run measured 68,071 operations/s for QEDB, 29,817
+for SQLite and 30,305 for Turso. Opening the tree was outside the timer.
+QEDB used 1,660 MiB of peak resident memory versus 22 and 40 MiB for the
+controls. QEDB throughput was lower than in the original run on this
+shared host. See the report for both studies' ranges and workload limits.
+
+The [reader contention study](results/reader-contention.md) compares
+32 separate reads with one `get_many` call on the same published view.
+At 32 readers batching raised throughput from 30.82 to 71.42 million
+keys/s. Waiting to publish dominated the writer's elapsed time under load.
+
 With [ten million rows](results/publication.md), the embedded writer
 now publishes only changed page handles after sync. At 32 clients with
 equal reads and writes, QEDB rose from 6,963 to **9,553 operations/s**

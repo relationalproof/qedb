@@ -116,6 +116,15 @@ file in a browser to compare throughput, write latency and group sizes
 across runs. The [benchmark index](results/README.md) includes the
 commands for adding local measurements.
 
+The [queue admission study](results/queue-admission.md) compares
+two QEDB builds under contention. With 32 producers submitting 32
+transactions per round on tmpfs, `submit_batch` rose from 404,146 to
+2,011,774 updates/s and round p99 fell from 12.74 to 2.79 ms. The
+two Btrfs runs with eight producers and a limit of 48 showed
+no consistent gain. Batch pipeline throughput fell 11.8% and 1.8%.
+With one producer submitting one transaction at a time on tmpfs,
+Batch lost 5.1% over 4,096 rounds.
+
 The [split batch study](results/split-batches.md) measures a QD04
 pipeline with eight producers submitting 32 transactions each
 per round. At a 48-transaction limit, allowing a batch to span

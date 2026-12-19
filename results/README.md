@@ -32,6 +32,11 @@ Commit the samples, manifest and refreshed dashboard together.
 
 ## Studies
 
+The [queue admission study](queue-admission.md) compares two builds
+with the same transactions and publication rules. In **Mixed**, choose
+8 producers, 32 per round, limit 48 and 16 rounds for the two Btrfs
+comparisons. Select 32 producers on tmpfs to inspect contention.
+
 The [split batch study](split-batches.md) compares individual
 receipts, whole groups and batches that may span publications.
 In **Mixed**, choose 8 producers and 32 per round to compare

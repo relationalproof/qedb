@@ -19,7 +19,9 @@ The caller can wait for all the results on a single receipt. The
 owner who already has a set of transactions ready.
 
 The producer advances the ticket counter once for the entire reservation.
-It fills slots from the last ticket back to the first. Each transaction
+In this study it filled slots from the last ticket back to the first.
+The [later queue](queue-admission.md) hands over the other edits at
+the first ticket before waiting for the final slot. Each transaction
 still takes a slot and owns a vector of edits. The results share a
 buffer and one completion signal, so separate receipt allocations
 and wakeups are unnecessary. A blocked admission can still require

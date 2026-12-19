@@ -112,9 +112,10 @@ Batch pipeline spent 0.69 µs of CPU per update versus 2.64 for
 Separate pipeline. Its median rate was 2.91 million updates/s.
 With 32 producers the Batch queue was faster than the Batch pipeline.
 It still needed 2,883 publications for 131,072 increments, above
-the theoretical minimum of 2,731. A reservation can block on queue
-capacity before exposing its head, so the consumer can run out of
-ready requests even under contention.
+the theoretical minimum of 2,731. In this revision a reservation could
+block on queue capacity before exposing its head. The consumer could
+run out of ready requests even under contention. The [queue admission
+study](queue-admission.md) tests handing over the edits before waiting.
 
 Scheduling affected these short trials heavily. For example,
 Batch pipeline at 32 producers ranged from 0.36 to 4.11 million

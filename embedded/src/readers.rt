@@ -1,0 +1,115 @@
+#![dialect(Rust)]
+
+// Read continuously while a single client commits paired changes.
+use qedb_embed::{Edit, Format, GroupedWriter, Writer};
+use std::sync::{
+    Arc, Barrier,
+    atomic::{AtomicBool, Ordering},
+};
+use std::thread;
+use std::time::Instant;
+
+const LAST: i64 = 8190;
+
+fn p99(samples: &mut [u64]) -> u64 {
+    samples.sort_unstable();
+    samples[(samples.len() * 99 - 1) / 100]
+}
+
+fn read(db: &GroupedWriter, keys: &[i64; 32], out: &mut [Option<i64>; 32], batch: bool) {
+    if batch {
+        db.get_many(keys, out).unwrap();
+    } else {
+        for (slot, key) in out.iter_mut().zip(keys) {
+            *slot = db.get(*key).unwrap();
+        }
+    }
+}
+
+fn main() {
+    let mut args = std::env::args().skip(1);
+    let path = args.next().unwrap();
+    let readers: usize = args.next().unwrap().parse().unwrap();
+    let commits: i64 = args.next().unwrap().parse().unwrap();
+    let batch = match args.next().unwrap().as_str() {
+        "batch" => true,
+        "scalar" => false,
+        _ => panic!(),
+    };
+    let writer = Writer::open(&path, Format::Delta).unwrap();
+    let db = Arc::new(writer.into_grouped(1).unwrap());
+    let gate = Arc::new(Barrier::new(readers + 1));
+    let stop = Arc::new(AtomicBool::new(false));
+    let mut threads = Vec::new();
+    for id in 0..readers {
+        let (db, gate, stop) = (db.clone(), gate.clone(), stop.clone());
+        threads.push(thread::spawn(move || {
+            let mut trace = Vec::new();
+            for i in 0..256 {
+                let mut keys = [0; 32];
+                for j in 1..30 {
+                    keys[j] = 1 + ((id * 173 + i * 31 + j * 997) % 8189) as i64;
+                }
+                keys[30] = LAST;
+                trace.push(keys);
+            }
+            let mut out = [None; 32];
+            let mut samples = Vec::new();
+            let mut count = 0;
+            read(&db, &trace[0], &mut out, batch);
+            gate.wait();
+            gate.wait();
+            while !stop.load(Ordering::Acquire) {
+                let keys = &trace[count % trace.len()];
+                if count % 61 == 0 {
+                    let start = Instant::now();
+                    read(&db, keys, &mut out, batch);
+                    samples.push(start.elapsed().as_nanos() as u64);
+                } else {
+                    read(&db, keys, &mut out, batch);
+                }
+                // Scalar calls may observe successive versions.
+                let first = out[0].unwrap();
+                let other = -out[30].unwrap() - LAST / 2;
+                let last = out[31].unwrap();
+                assert!(0 <= first && first <= other && other <= last && last <= commits);
+                if batch {
+                    assert_eq!(first, last);
+                }
+                for j in 1..30 {
+                    assert_eq!(out[j], (keys[j] % 2 == 0).then_some(-keys[j] / 2));
+                }
+                count += 1;
+            }
+            (count, samples)
+        }));
+    }
+    let mut writes = Vec::new();
+    gate.wait();
+    let start = Instant::now();
+    gate.wait();
+    for _ in 0..commits {
+        let t = Instant::now();
+        db.write(vec![Edit::Increment(0, 1), Edit::Increment(LAST, -1)])
+            .unwrap();
+        writes.push(t.elapsed().as_nanos() as u64);
+    }
+    stop.store(true, Ordering::Release);
+    let elapsed = start.elapsed();
+    let mut rounds = 0;
+    let mut samples = Vec::new();
+    for t in threads {
+        let (count, times) = t.join().unwrap();
+        assert!(count > 0);
+        rounds += count;
+        samples.extend(times);
+    }
+    println!(
+        "{} {} {} {} {}",
+        elapsed.as_nanos(),
+        rounds * 32,
+        samples.len(),
+        p99(&mut samples),
+        p99(&mut writes)
+    );
+}

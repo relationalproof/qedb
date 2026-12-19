@@ -40,3 +40,10 @@ rattle_binary(
     o3 = True,
     deps = ["//:qedb_embed", "@rattle//library/std"],
 )
+
+rattle_binary(
+    name = "readers",
+    root = "src/readers.rt",
+    o3 = True,
+    deps = ["//:qedb_embed", "@rattle//library/std"],
+)

@@ -85,6 +85,8 @@ def study(path, label, revision):
                 for key in ("p50", "p99"):
                     metrics[key] = summary([v[key + "_ns"] for v in runs], repeats)
                 metrics["group"] = summary([v["groups"] for v in runs], repeats, writes)
+                if "seed_bytes" in data:
+                    metrics["rss"] = summary([v["rss_kib"] for v in runs], repeats)
                 for v in runs:
                     limit = 1 if name == "Serial" else min(data["limit"], workers)
                     if v["p50_ns"] > v["p99_ns"] or not v["groups"] <= writes <= v["groups"] * limit:

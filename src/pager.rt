@@ -31,12 +31,23 @@ impl Page {
     }
 }
 
+// An ancestor may lose its summary without a physical page edit. A later
+// edit can promote it to Dirty, retaining the older summary for rollback.
+#[derive(Clone, Copy, PartialEq)]
+enum Mark {
+    Clean,
+    CacheOnly,
+    Dirty,
+}
+
 pub struct Pager {
     pub root: usize,
     pages: Vec<Page>,
     free: Vec<usize>,
     dirty: Vec<usize>,
-    marked: Vec<bool>,
+    marked: Vec<Mark>,
+    saved_cache: Vec<(usize, Option<Summary>, usize)>,
+    free_changed: bool,
     before: Vec<(usize, Page)>,
     saved_len: usize,
     saved_root: usize,
@@ -47,7 +58,9 @@ impl Pager {
     pub fn from_pages(root: usize, pages: Vec<Page>) -> Self {
         let mut pager = Pager {
             root,
-            marked: vec![false; pages.len()],
+            marked: vec![Mark::Clean; pages.len()],
+            saved_cache: Vec::new(),
+            free_changed: false,
             pages,
             free: Vec::new(),
             dirty: Vec::new(),
@@ -63,11 +76,6 @@ impl Pager {
     fn rebuild_free(&mut self) {
         self.free.clear();
         for id in 1..self.pages.len() {
-            // An untouched branch can cache a transaction's temporary
-            // child values even though the branch has no before-image.
-            if !self.pages[id].leaf {
-                self.invalidate(id);
-            }
             if self.pages[id].unused() {
                 self.free.push(id);
             }
@@ -84,7 +92,16 @@ impl Pager {
 
     // Clearing derived state must not mark an ancestor dirty or allocate
     // a before-image. Only the changed leaf needs to be written to disk.
-    pub fn invalidate(&mut self, id: usize) {
+    pub fn invalidate_parent(&mut self, id: usize) {
+        if self.active && self.marked[id] == Mark::Clean {
+            let page = &self.pages[id];
+            self.saved_cache.push((id, page.summary, page.count));
+            self.marked[id] = Mark::CacheOnly;
+        }
+        self.invalidate(id);
+    }
+
+    fn invalidate(&mut self, id: usize) {
         self.pages[id].summary = None;
         self.pages[id].count = 0;
     }
@@ -149,12 +166,12 @@ impl Pager {
     }
 
     pub fn edit(&mut self, id: usize) -> &mut Page {
-        if !self.marked[id] {
+        if self.marked[id] != Mark::Dirty {
             if self.active && id < self.saved_len {
                 self.before.push((id, self.pages[id].clone()));
             }
             self.dirty.push(id);
-            self.marked[id] = true;
+            self.marked[id] = Mark::Dirty;
         }
         // Invalidate on every edit, including writes after a read in the
         // same transaction. The before-image retains its own valid cache.
@@ -164,17 +181,19 @@ impl Pager {
 
     pub fn allocate(&mut self, page: Page) -> usize {
         if let Some(id) = self.free.pop() {
+            self.free_changed = true;
             *self.edit(id) = page;
             return id;
         }
         let id = self.pages.len();
         self.pages.push(page);
-        self.marked.push(true);
+        self.marked.push(Mark::Dirty);
         self.dirty.push(id);
         id
     }
 
     pub fn release(&mut self, id: usize) {
+        self.free_changed = true;
         *self.edit(id) = Page::empty(false);
         self.free.push(id);
     }
@@ -191,8 +210,13 @@ impl Pager {
 
     fn reset(&mut self) {
         for &id in &self.dirty {
-            self.marked[id] = false;
+            self.marked[id] = Mark::Clean;
         }
+        for &(id, _, _) in &self.saved_cache {
+            self.marked[id] = Mark::Clean;
+        }
+        self.saved_cache.clear();
+        self.free_changed = false;
         self.before.clear();
         self.dirty.clear();
         self.active = false;
@@ -205,11 +229,20 @@ impl Pager {
         while let Some((id, page)) = self.before.pop() {
             self.pages[id] = page;
         }
+        // Restore these *after* physical images. A split can have taken a
+        // before-image after an earlier update invalidated the parent.
+        for &(id, summary, count) in &self.saved_cache {
+            self.pages[id].summary = summary;
+            self.pages[id].count = count;
+        }
+        let rebuild = self.free_changed;
         self.reset();
         self.root = self.saved_root;
         self.pages.truncate(self.saved_len);
         self.marked.truncate(self.saved_len);
-        self.rebuild_free();
+        if rebuild {
+            self.rebuild_free();
+        }
         Ok(())
     }
 

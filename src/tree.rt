@@ -212,7 +212,7 @@ impl Rows {
         while !self.pager.read(id).leaf {
             let page = self.pager.read(id);
             let child = page.entries[route(page, key)].1 as usize;
-            self.pager.invalidate(id);
+            self.pager.invalidate_parent(id);
             id = child;
         }
         if let Ok(i) = self
@@ -258,7 +258,7 @@ impl Rows {
             let i = route(page, key);
             let (minimum, child) = page.entries[i];
             let right = self.put(child as usize, key, value, replace)?;
-            self.pager.invalidate(id);
+            self.pager.invalidate_parent(id);
             if key < minimum {
                 self.pager.edit(id).entries[i].0 = key;
             }
@@ -307,7 +307,7 @@ impl Rows {
         if !self.erase(child as usize, key) {
             return false;
         }
-        self.pager.invalidate(id);
+        self.pager.invalidate_parent(id);
         if key == minimum {
             let link = self.descriptor(child as usize);
             self.pager.edit(id).entries[index] = link;

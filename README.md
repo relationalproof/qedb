@@ -56,6 +56,7 @@ The query prints `42`. Rollback restored the deleted row.
 | Persist pages with the default two-sync protocol | [`--db FILE`](docs/cli.md#storage) |
 | Share a writer across Rattle threads | [`Writer::into_grouped`](docs/embedded.md#sharing-a-writer-across-threads) |
 | Reserve a group from one producer | [`GroupedWriter::submit_group`](docs/embedded.md#submitting-a-group-from-one-producer) |
+| Share a receipt across publications | [`GroupedWriter::submit_batch`](docs/embedded.md#sharing-a-receipt-across-publications) |
 | Collect late arrivals after a pipelined sync | [`Writer::into_adaptive_pipeline`](docs/embedded.md#adaptive-collection-in-the-pipeline) |
 | Prepare embedded writes during WAL sync | [`Writer::into_pipelined`](docs/embedded.md#preparing-a-group-during-sync) |
 | Pack up to 4,096 value updates per transaction | [`--db FILE --wal-delta`](docs/cli.md#packed-wal-updates) |
@@ -114,6 +115,14 @@ Download the [offline dashboard](results/dashboard.html) and open the
 file in a browser to compare throughput, write latency and group sizes
 across runs. The [benchmark index](results/README.md) includes the
 commands for adding local measurements.
+
+The [split batch study](results/split-batches.md) measures a QD04
+pipeline with eight producers submitting 32 transactions each
+per round. At a 48-transaction limit, allowing a batch to span
+publications reduced the median sync count from 192 to 128 and
+round p99 from 104.14 to 63.29 ms. Readers can see a committed
+prefix before the caller receives all results. At a limit of 64,
+whole groups already filled the pipeline and ran faster.
 
 The [QI06 write study](results/header-prefix.md) compares full and
 partial header writes. Over 1,216 random single-row transactions,

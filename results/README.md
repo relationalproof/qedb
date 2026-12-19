@@ -32,6 +32,11 @@ Commit the samples, manifest and refreshed dashboard together.
 
 ## Studies
 
+The [split batch study](split-batches.md) compares individual
+receipts, whole groups and batches that may span publications.
+In **Mixed**, choose 8 producers and 32 per round to compare
+QD04 limits of 48 and 64. Latency covers the entire round.
+
 The [short header study](header-prefix.md) measures bytes passed
 to Linux and file sync counts for QI06. In **Writes**, choose
 8,192 rows and 1, 32 or 128 updates per transaction to compare

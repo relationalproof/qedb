@@ -72,7 +72,9 @@ Pipeline prepares subsequent edits during the preceding sync.
 
 ## When a reservation leaves unused slots
 
-A reservation cannot cross a publication boundary. With a fixed
+A `submit_group` reservation cannot cross a publication boundary.
+The [split batch study](split-batches.md) measures the separate
+`submit_batch` option for callers that can accept partial visibility. With a fixed
 width of three and a limit of five, each publication fits just
 one reservation. The next two positions go unused. Raising the
 limit to six allows two complete reservations. For mixed widths

@@ -237,3 +237,23 @@ pub fn point_slot(first: i64, key: i64, len: usize) -> Option<usize>
     }
     Some(delta as usize)
 }
+
+// A publication can already hold part of a frame. Reserve every frame
+// needed for the next transaction before writing its first slot.
+#[total]
+pub fn delta_frames(buffered: usize, added: usize) -> Option<usize>
+    ensures capacity {
+        (n : ℕ) → result ≡ Some n →
+        (buffered + added ≤ n * 169) × ((n - 1) * 169 < buffered + added) × (n ≤ 2)
+    }
+    ensures valid { (n : ℕ) → result ≡ Some n → (buffered < 169) × (0 < added) × (added ≤ 169) }
+    ensures complete { buffered < 169 → 0 < added → added ≤ 169 → result ≢ None }
+{
+    if buffered >= 169 || added == 0 || added > 169 {
+        return None;
+    }
+    if buffered + added <= 169 {
+        return Some(1);
+    }
+    Some(2)
+}

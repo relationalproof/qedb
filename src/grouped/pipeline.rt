@@ -127,7 +127,7 @@ fn publish(
             if let Err(error) = store.publish_batch(records) {
                 *view.write().unwrap() = None;
                 for (req, _) in replies {
-                    let _ = req.reply.send(Err(error));
+                    req.reply.send(Err(error));
                 }
                 return;
             }
@@ -156,7 +156,7 @@ fn publish(
             }
         }
         for (req, result) in replies {
-            let _ = req.reply.send(result);
+            req.reply.send(result);
         }
     }
 }

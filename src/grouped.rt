@@ -4,8 +4,8 @@ mod pipeline;
 
 use crate::{DbResult, Edit, Rows, Snapshot, Writer, disk::Log};
 use std::sync::{
-    Arc, RwLock,
-    mpsc::{self, Receiver, Sender, SyncSender},
+    Arc, Condvar, Mutex, RwLock,
+    mpsc::{self, Receiver, SyncSender},
 };
 use std::thread;
 use std::time::{Duration, Instant};
@@ -20,15 +20,65 @@ type Published = Arc<RwLock<Option<Committed>>>;
 
 struct Request {
     edits: Vec<Edit>,
-    reply: Sender<DbResult<()>>,
+    reply: Reply,
 }
 
-pub struct Receipt(Receiver<DbResult<()>>);
+// Each request has one result and one consumer. Unlike the submission
+// queue, a receipt needs neither message buffering nor a polling phase.
+enum Status {
+    Pending,
+    Waiting,
+    Done(DbResult<()>),
+}
+
+struct Completion {
+    status: Mutex<Status>,
+    ready: Condvar,
+}
+
+impl Completion {
+    fn finish(&self, result: DbResult<()>) {
+        let mut status = self.status.lock().unwrap();
+        let waiting = matches!(*status, Status::Waiting);
+        *status = Status::Done(result);
+        drop(status);
+        if waiting {
+            self.ready.notify_one();
+        }
+    }
+}
+
+// A dropped queue or failed pipeline can abandon outstanding requests.
+// Hand back an error even if the publisher never saw this request.
+struct Reply(Option<Arc<Completion>>);
+
+impl Reply {
+    fn send(mut self, result: DbResult<()>) {
+        self.0.take().unwrap().finish(result);
+    }
+}
+
+impl Drop for Reply {
+    fn drop(&mut self) {
+        if let Some(completion) = self.0.take() {
+            completion.finish(Err(CLOSED));
+        }
+    }
+}
+
+pub struct Receipt(Arc<Completion>);
 
 impl Receipt {
     // Dropping a receipt does not cancel an accepted request.
     pub fn wait(self) -> DbResult<()> {
-        self.0.recv().map_err(|_| CLOSED)?
+        let mut status = self.0.status.lock().unwrap();
+        loop {
+            if let Status::Done(result) = *status {
+                return result;
+            }
+            *status = Status::Waiting;
+            status = self.0.ready.wait(status).unwrap();
+        }
     }
 }
 
@@ -186,7 +236,7 @@ impl Writer {
             if let Some(error) = failure {
                 *published.write().unwrap() = None;
                 for (req, _) in batch.drain(..) {
-                    let _ = req.reply.send(Err(error));
+                    req.reply.send(Err(error));
                 }
                 // Disconnect queued and blocked senders. Never retry a
                 // failed log or acknowledge a later, unprocessed write.
@@ -219,7 +269,7 @@ impl Writer {
                 };
             }
             for (req, result) in batch.drain(..) {
-                let _ = req.reply.send(result);
+                req.reply.send(result);
             }
         }
     }
@@ -256,13 +306,17 @@ impl GroupedWriter {
         if self.publisher.is_some() && self.view.read().map_err(|_| CLOSED)?.is_none() {
             return Err(CLOSED);
         }
-        let (reply, rx) = mpsc::channel();
+        let completion = Arc::new(Completion {
+            status: Mutex::new(Status::Pending),
+            ready: Condvar::new(),
+        });
+        let reply = Reply(Some(completion.clone()));
         self.queue
             .as_ref()
             .ok_or(CLOSED)?
             .send(Request { edits, reply })
             .map_err(|_| CLOSED)?;
-        Ok(Receipt(rx))
+        Ok(Receipt(completion))
     }
 
     pub fn write(&self, edits: Vec<Edit>) -> DbResult<()> {

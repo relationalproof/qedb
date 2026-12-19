@@ -381,6 +381,11 @@ if __name__ == "__main__":
                 subprocess.run([ROOT / "bazel-bin/embedded/group_check", db, mode, "counts", policy],
                                check=True, timeout=10)
                 assert subprocess.check_output([ENGINE, "--db", db, *flags], input=SCAN+";", text=True) == "7|12\n"
+                db = Path(tmp) / f"receipts-{mode}-{policy}"
+                subprocess.run([ROOT / "bazel-bin/embedded/group_check", db, mode, "receipts", policy],
+                               check=True, timeout=15)
+                assert subprocess.check_output([ENGINE, "--db", db, *flags], input=SCAN+";", text=True) == "7|128\n"
+            print("PASS dropped receipts, reverse-order waits after shutdown and rollback", mode)
             plain = Path(tmp) / mode
             compact = Path(tmp) / (mode + "-compact")
             check(plain, mode, flags)

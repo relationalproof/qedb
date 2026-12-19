@@ -199,7 +199,7 @@ fn main() {
         Writer::open(&path, format)
     }
     .unwrap();
-    if action == "counts" {
+    if action == "counts" || action == "receipts" {
         let db = match policy.as_str() {
             "pipeline" => writer.into_pipelined(2),
             "pipeline-adaptive" => writer.into_adaptive_pipeline(2, 1000),
@@ -207,6 +207,29 @@ fn main() {
             _ => panic!(),
         }
         .unwrap();
+        if action == "receipts" {
+            // Drop every successful increment's receipt. Keep other
+            // results until the worker has shut down, then read in reverse.
+            let mut pending = Vec::new();
+            pending.push((db.submit(vec![Edit::Insert(7, 0)]).unwrap(), Ok(())));
+            for i in 0..128 {
+                drop(db.submit(vec![Edit::Increment(7, 1)]).unwrap());
+                let (edits, expected) = if i % 2 == 0 {
+                    (
+                        vec![Edit::Increment(7, 9), Edit::Insert(7, 0)],
+                        Err("duplicate primary key"),
+                    )
+                } else {
+                    (Vec::new(), Ok(()))
+                };
+                pending.push((db.submit(edits).unwrap(), expected));
+            }
+            drop(db);
+            for (receipt, expected) in pending.into_iter().rev() {
+                assert_eq!(receipt.wait(), expected);
+            }
+            return;
+        }
         assert_eq!(db.published_groups(), Ok(0));
         db.write(Vec::new()).unwrap();
         db.write(vec![Edit::Delete(7)]).unwrap();
@@ -251,6 +274,9 @@ fn main() {
     assert_eq!(db.published_groups(), Ok(0));
     rendezvous("first");
     assert_eq!(db.get(0), Ok(Some(0)));
+    // The first sync is gated by the parent. A waiter on a different
+    // thread must stay blocked through preparation of the next group.
+    let first = std::thread::spawn(move || a.wait());
     let mut growth = vec![Edit::Increment(0, 2)];
     let mut rollback = vec![Edit::Delete(0)];
     if split {
@@ -266,6 +292,7 @@ fn main() {
     let bad = db.submit(rollback).unwrap();
     let overflow = db.submit(vec![Edit::Increment(1, 1)]).unwrap();
     let c = db.submit(vec![Edit::Increment(0, 4)]).unwrap();
+    assert!(!first.is_finished());
     if pipeline {
         rendezvous("queued");
         // The split is staged and the first sync is still blocked.
@@ -277,7 +304,8 @@ fn main() {
     }
     io::stdout().flush().unwrap();
     if action == "fail-first" {
-        for receipt in [a, b, bad, overflow, c] {
+        assert!(first.join().unwrap().is_err());
+        for receipt in [b, bad, overflow, c] {
             assert!(receipt.wait().is_err());
         }
         assert!(db.published_groups().is_err());
@@ -285,7 +313,7 @@ fn main() {
         println!("done");
         return;
     }
-    a.wait().unwrap();
+    first.join().unwrap().unwrap();
     rendezvous("published");
     assert_eq!(db.get(0), Ok(Some(1)));
     assert_eq!(db.get(999), Ok(None));

@@ -5,8 +5,9 @@ use crate::{
     DbResult, layout,
     pager::{Page, Pager},
 };
-use std::fs::{File, OpenOptions};
+use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 
 const BLOCK: usize = 4096;
 const BAD: &str = "corrupt, incomplete or unsupported QEDB file";
@@ -125,17 +126,50 @@ fn seek(file: &mut File, block: usize) -> DbResult<()> {
     Ok(())
 }
 
+fn directory(path: &str) -> DbResult<File> {
+    let parent = match path.rsplit_once('/') {
+        Some(("", _)) => "/",
+        Some((p, _)) => p,
+        None => ".",
+    };
+    File::open(parent).map_err(|_| IO)
+}
+
+// Opening a file and acquiring its lock are separate operations. An opener
+// delayed across a checkpoint must never append to the retired inode.
+fn current(file: &File, path: &str, checkpoint: bool) -> DbResult<fs::Metadata> {
+    let meta = file.metadata().map_err(|_| IO)?;
+    let named = if checkpoint {
+        let named = fs::symlink_metadata(path).map_err(|_| IO)?;
+        if !named.is_file() || named.nlink() != 1 {
+            return Err("checkpoint requires a regular file with one link");
+        }
+        named
+    } else {
+        fs::metadata(path).map_err(|_| IO)?
+    };
+    if meta.dev() != named.dev() || meta.ino() != named.ino() {
+        return Err("database was replaced, reopen it");
+    }
+    Ok(meta)
+}
+
 impl Store {
-    pub fn open(path: &str, group_size: usize, wal: bool) -> DbResult<(Self, Pager)> {
+    pub fn open(
+        path: &str,
+        group_size: usize,
+        wal: bool,
+        checkpoint: bool,
+    ) -> DbResult<(Self, Pager)> {
         let mut file = OpenOptions::new()
             .read(true)
             .write(true)
-            .create(true)
+            .create(!checkpoint)
             .open(path)
             .map_err(|_| IO)?;
         file.try_lock()
             .map_err(|_| "database is locked or cannot be locked")?;
-        let length = file.metadata().map_err(|_| IO)?.len();
+        let length = current(&file, path, checkpoint)?.len();
         let mut legacy = false;
         let mut active = 0;
         let mut repair = None;
@@ -150,15 +184,7 @@ impl Store {
             file.write_all(&empty.encode(1, wal)).map_err(|_| IO)?;
             file.sync_all().map_err(|_| IO)?;
             // Persist the directory entry before accepting the first transaction.
-            let parent = match path.rsplit_once('/') {
-                Some(("", _)) => "/",
-                Some((p, _)) => p,
-                None => ".",
-            };
-            File::open(parent)
-                .map_err(|_| IO)?
-                .sync_all()
-                .map_err(|_| IO)?;
+            directory(path)?.sync_all().map_err(|_| IO)?;
         } else {
             let mut headers = vec![0; 2 * BLOCK];
             file.read_exact(&mut headers).map_err(|_| BAD)?;
@@ -201,6 +227,9 @@ impl Store {
                     || length / 4096 > u32::MAX as u64
                 {
                     return Err(BAD);
+                }
+                if checkpoint {
+                    return Err("legacy QED1 file is read-only, use --export");
                 }
                 legacy = true;
                 blocks = (length / 4096) as usize;
@@ -279,8 +308,114 @@ impl Store {
         ))
     }
 
+    // Called once, at batch end, with no pending group or active SQL transaction.
+    pub fn checkpoint(&self, path: &str, pager: &Pager) -> DbResult<()> {
+        let dir = directory(path)?;
+        let temp = format!("{}.checkpoint", path);
+        let mut file = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(temp.as_str())
+            .map_err(|_| "cannot create checkpoint file")?;
+        let result = self.replace(path, &temp, &mut file, pager);
+        if result.is_err() {
+            let _ = fs::remove_file(temp.as_str());
+            return result;
+        }
+        // Both inodes stay locked through directory synchronization.
+        dir.sync_all()
+            .map_err(|_| "checkpoint renamed, directory sync failed")
+    }
+
+    fn replace(&self, path: &str, temp: &str, file: &mut File, pager: &Pager) -> DbResult<()> {
+        file.try_lock().map_err(|_| IO)?;
+        let (blocks, digest) = if pager.root == 0 {
+            (0, 0)
+        } else {
+            let ids: Vec<usize> = (1..pager.len()).collect();
+            Self::frames(file, 0, 0, pager.root, &pager.pages, &ids)?
+        };
+        // Both slots must point to the full snapshot. A damaged snapshot
+        // must never look like an interrupted first commit to an empty file.
+        let head = Head {
+            blocks,
+            start: 0,
+            digest,
+        };
+        seek(file, 0)?;
+        for slot in 0..2 {
+            file.write_all(&head.encode(slot, self.wal))
+                .map_err(|_| IO)?;
+        }
+        let old = current(&self.file, path, true)?;
+        let new = current(file, temp, true)?;
+        if old.uid() != new.uid() || old.gid() != new.gid() {
+            return Err("checkpoint would change file ownership");
+        }
+        fs::set_permissions(temp, old.permissions()).map_err(|_| IO)?;
+        file.sync_all().map_err(|_| IO)?;
+        fs::rename(temp, path).map_err(|_| IO)
+    }
+
+    fn frames(
+        file: &mut File,
+        first: usize,
+        mut digest: u64,
+        root: usize,
+        pages: &[Page],
+        dirty: &[usize],
+    ) -> DbResult<(usize, u64)> {
+        // Overwrite any incomplete tail without touching the committed prefix.
+        seek(file, 2 + first)?;
+        let mut buf = vec![0; BLOCK];
+        let mut block = first;
+        for &id in dirty {
+            let page = &pages[id];
+            let kind = if page.unused() {
+                FREE
+            } else if page.leaf {
+                LEAF
+            } else {
+                BRANCH
+            };
+            buf.fill(0);
+            if !layout::fits(page.entries.len()) {
+                return Err("page overflow");
+            }
+            for (i, &(k, v)) in page.entries.iter().enumerate() {
+                let at = 32 + i * 16;
+                buf[at..at + 8].copy_from_slice(&k.to_le_bytes());
+                buf[at + 8..at + 16].copy_from_slice(&v.to_le_bytes());
+            }
+            let sum = Self::write(
+                file,
+                &mut buf,
+                block,
+                kind,
+                id,
+                page.next,
+                page.entries.len(),
+            )?;
+            digest = extend(digest, sum);
+            block += 1;
+        }
+        buf.fill(0);
+        let sum = Self::write(
+            file,
+            &mut buf,
+            block,
+            COMMIT,
+            root,
+            pages.len(),
+            dirty.len(),
+        )?;
+        Ok((block + 1, extend(digest, sum)))
+    }
+
     fn write(
-        &mut self,
+        file: &mut File,
         bytes: &mut [u8],
         block: usize,
         kind: usize,
@@ -296,7 +431,7 @@ impl Store {
         put(bytes, 20, block);
         let sum = checksum(bytes);
         bytes[24..32].copy_from_slice(&sum.to_le_bytes());
-        self.file.write_all(bytes).map_err(|_| IO)?;
+        file.write_all(bytes).map_err(|_| IO)?;
         Ok(sum)
     }
 
@@ -324,39 +459,12 @@ impl Store {
             self.sync_before_reuse = false;
             self.repair = None;
         }
-        let mut digest = self.digest;
-        // Overwrite any incomplete tail without touching the committed prefix.
-        seek(&mut self.file, 2 + self.blocks)?;
-        let mut buf = vec![0; BLOCK];
-        let mut block = self.blocks;
-        for &id in dirty {
-            let page = &pages[id];
-            let kind = if page.unused() {
-                FREE
-            } else if page.leaf {
-                LEAF
-            } else {
-                BRANCH
-            };
-            buf.fill(0);
-            if !layout::fits(page.entries.len()) {
-                return Err("page overflow");
-            }
-            for (i, &(k, v)) in page.entries.iter().enumerate() {
-                let at = 32 + i * 16;
-                buf[at..at + 8].copy_from_slice(&k.to_le_bytes());
-                buf[at + 8..at + 16].copy_from_slice(&v.to_le_bytes());
-            }
-            let sum = self.write(&mut buf, block, kind, id, page.next, page.entries.len())?;
-            digest = extend(digest, sum);
-            block += 1;
-        }
-        buf.fill(0);
-        let sum = self.write(&mut buf, block, COMMIT, root, pages.len(), dirty.len())?;
-        self.digest = extend(digest, sum);
+        let (blocks, digest) =
+            Self::frames(&mut self.file, self.blocks, self.digest, root, pages, dirty)?;
         // Only a complete marker advances the publishable prefix. An append
         // failure must leave the previous complete transactions publishable.
-        self.blocks = block + 1;
+        self.blocks = blocks;
+        self.digest = digest;
         self.pending += 1;
         if self.pending >= self.group_size {
             self.publish()?;

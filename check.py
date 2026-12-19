@@ -273,6 +273,76 @@ def test_pager(folder):
     print("PASS 66,000-row tree, transactions, page reuse, reopen, lock and damaged files")
 
 
+def test_checkpoint(folder, *mode):
+    db = folder / "compact.qedb"
+    stage = folder / "compact.qedb.checkpoint"
+    args = ("--db", db, *mode)
+    compact = (*args, "--checkpoint")
+    run("", "--checkpoint", fail=True)
+    run("", *compact, fail=True)
+    assert not db.exists()
+    run("", *args)
+    run("", *compact)
+    assert db.stat().st_size == 8192
+    run("BEGIN;" + CREATE + "".join(f"INSERT INTO kv VALUES({k},{-k});" for k in range(2200))
+        + "COMMIT;BEGIN;" + "".join(f"DELETE FROM kv WHERE id={k};" for k in range(300, 1800))
+        + "COMMIT;", *args)
+    db.chmod(0o640)
+    expected = display((k, -k) for k in range(2200) if k < 300 or k >= 1800)
+    assert run(SCAN, *args) == expected
+    old = db.read_bytes()
+    # Interrupted checkpoint, collision, alias and lock must leave the old file intact.
+    def interrupt():
+        signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+        resource.setrlimit(resource.RLIMIT_FSIZE, (10240, 10240))
+
+    result = subprocess.run([ENGINE, *compact], input="", text=True, capture_output=True,
+                            timeout=10, preexec_fn=interrupt)
+    assert result.returncode == 1 and "I/O error" in result.stderr, result
+    assert not stage.exists() and db.read_bytes() == old
+    stage.write_bytes(b"reserved")
+    run("", *compact, fail=True)
+    assert stage.read_bytes() == b"reserved"
+    stage.unlink()
+    alias = folder / "alias"
+    alias.symlink_to(db)
+    run("", "--db", alias, *mode, "--checkpoint", fail=True)
+    assert alias.is_symlink()
+    alias.unlink()
+    alias.hardlink_to(db)
+    run("", *compact, fail=True)
+    alias.unlink()
+    with db.open("rb") as locked:
+        fcntl.flock(locked, fcntl.LOCK_EX)
+        run("", *compact, fail=True)
+    run("BROKEN;", *compact, fail=True)
+    assert db.read_bytes() == old
+    run("UPDATE kv SET value=42 WHERE id=0;BEGIN;DELETE FROM kv WHERE id=1;",
+        *compact, "--group-commit", "8")
+    expected = expected.replace("0|0\n", "0|42\n", 1)
+    assert run(SCAN, *args) == expected
+    image = db.read_bytes()
+    assert len(image) < len(old) // 2 and not stage.exists()
+    assert db.stat().st_mode & 0o777 == 0o640
+    assert image[:4] == old[:4] and image[8:24] == image[4104:4120]
+    for offset in range(8192, len(image) - 4096, 4096):
+        assert int.from_bytes(image[offset+4:offset+8], "little") in (1, 2)
+    run("", *compact)
+    assert db.read_bytes() == image
+    for offset in (0, 4096, 8192):
+        torn = bytearray(image)
+        torn[offset + 42] ^= 1
+        db.write_bytes(torn)
+        if offset == 8192:
+            run(SCAN, *args, fail=True)
+        else:
+            assert run(SCAN, *args) == expected
+    db.write_bytes(image)
+    run("INSERT INTO kv VALUES(2500,7);", *args)
+    assert run(SCAN, *args) == expected + "2500|7\n"
+    print("PASS checkpoint, page remap, failed replacement, rollback, header redundancy and retry")
+
+
 def test_wal_reordering(folder):
     db = folder / "reorder.qedb"
     args = ("--db", db, "--wal")
@@ -485,6 +555,7 @@ if __name__ == "__main__":
         test_branch_overflow(folder)
         for directory, flags in [(folder, ()), (folder / "wal", ("--wal",))]:
             directory.mkdir(exist_ok=True)
+            test_checkpoint(directory, *flags)
             test_churn(directory, *flags)
             test_publication(directory, *flags)
             test_write_failure(directory, *flags)

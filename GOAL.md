@@ -7,7 +7,8 @@ remove or reclassify a failing supported case to restore a green run.
 
 [compat.py](compat.py) is the executable case list. Each named case counts
 once and must agree in memory, on disk with both the default and experimental
-`--wal` formats (each with individual and grouped writes), and on reopen.
+`--wal` formats (each with individual and grouped writes), on reopen,
+and again after a native checkpoint.
 The oracle is the local Python SQLite library. Record its version. New SQL
 features need matching success, boundary and failure cases. When implementing
 a previously unsupported feature, promote its probe into the declared suite.

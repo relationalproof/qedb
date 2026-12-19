@@ -191,6 +191,8 @@ def check(exe, statements, expected_status):
         for cmd in files:
             if execute(cmd, (SCAN,)) != committed:
                 raise ValueError(f"{cmd}: different state after reopen")
+            if execute([*cmd, "--checkpoint"], ()) != (0, "") or execute(cmd, (SCAN,)) != committed:
+                raise ValueError(f"{cmd}: different state after checkpoint")
 
 
 def main():

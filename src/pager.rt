@@ -42,7 +42,7 @@ enum Mark {
 
 pub struct Pager {
     pub root: usize,
-    pages: Vec<Page>,
+    pub(crate) pages: Vec<Page>,
     free: Vec<usize>,
     dirty: Vec<usize>,
     marked: Vec<Mark>,
@@ -71,6 +71,32 @@ impl Pager {
         };
         pager.rebuild_free();
         pager
+    }
+
+    // The caller validates the committed tree before and after renumbering.
+    pub fn compact(mut self) -> Self {
+        let mut ids = vec![0; self.pages.len()];
+        let mut next = 1;
+        for id in 1..self.pages.len() {
+            if !self.pages[id].unused() {
+                ids[id] = next;
+                next += 1;
+            }
+        }
+        let mut pages = vec![Page::empty(false)];
+        for mut page in self.pages.drain(1..) {
+            if page.unused() {
+                continue;
+            }
+            page.next = ids[page.next];
+            if !page.leaf {
+                for entry in &mut page.entries {
+                    entry.1 = ids[entry.1 as usize] as i64;
+                }
+            }
+            pages.push(page);
+        }
+        Self::from_pages(ids[self.root], pages)
     }
 
     fn rebuild_free(&mut self) {

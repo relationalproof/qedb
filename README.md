@@ -79,13 +79,13 @@ pages in memory and saves each modified page once per transaction. By default a 
 appends the pages and a marker, syncs the file, publishes the new length in
 one of two alternating checksummed headers and syncs again. Reopening replays
 the longest valid published prefix. Space usage grows with each write
-transaction. There is no log compaction or concurrent access yet.
+transaction. Use a manual checkpoint to reclaim space. Access is exclusive.
 
 ### Experimental single-sync log
 
 Use `--db FILE --wal` with a fresh file and pass the same flags on every
 reopen. The native QW03 format is incompatible with the default QH02 format.
-There is no automatic conversion, SQLite WAL sidecar or checkpointing.
+There is no automatic conversion or SQLite WAL sidecar.
 
 QEDB appends the frames, writes the alternate header and syncs the file once
 per publication. A new file still requires file and directory initialization
@@ -101,6 +101,29 @@ header leaves the other valid header in use. Replay validates the published
 prefix. Damage to the latest group can look like an interrupted write and
 lose that group. Tests simulate reordered writes and inject short writes.
 Power-loss safety remains unproven. Use disposable data.
+
+### Reclaiming log space
+
+Run a manual checkpoint on an existing database with the matching format.
+
+```sh
+./bazel-bin/qedb --db example.qedb --wal --checkpoint </dev/null
+```
+
+Omit `--wal` for QH02. After a successful batch, QEDB rolls back any open
+transaction, discards unused pages, rewrites page links and validates the
+tree. Both new headers reference the same complete snapshot. QEDB syncs
+the replacement before renaming it over the original, then syncs the parent
+directory. The old and new files stay locked during replacement. Earlier
+SQL commits remain committed if the checkpoint fails. A directory sync
+error happens after replacement and leaves durability uncertain.
+
+Allow room for the new file alongside the old one. Use a trusted directory
+and a regular database with a single link. The replacement keeps ownership
+and permission bits. Extended attributes and custom ACLs are unsupported.
+A leftover `FILE.checkpoint` from an interrupted process blocks another
+checkpoint. Inspect it before moving it aside. There is no automatic
+checkpoint policy.
 
 ### Grouping commits within one batch
 
@@ -138,7 +161,7 @@ child's total and combines their bounds. The verified `add_summary` function che
 that adding the incoming sum keeps every value between the supplied extrema
 inside the signed 64-bit range. This catches intermediate overflow even when
 the final sum would fit. Building and invalidating the cache, the whole tree,
-SQL semantics and transaction recovery remain outside the proofs.
+SQL semantics and end-to-end transaction recovery remain outside the proofs.
 
 ## How reads reuse work
 

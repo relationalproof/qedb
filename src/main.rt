@@ -121,9 +121,14 @@ fn run() -> DbResult<()> {
     let mut export = None;
     let mut check = false;
     let mut prepared = false;
+    let mut checkpoint = false;
     let mut wal = false;
     let mut args = std::env::args().skip(1);
     while let Some(flag) = args.next() {
+        if flag == "--checkpoint" {
+            checkpoint = true;
+            continue;
+        }
         if flag == "--wal" {
             wal = true;
             continue;
@@ -157,15 +162,17 @@ fn run() -> DbResult<()> {
             "--export" if export.is_none() => export = Some(path),
             _ => {
                 return Err(
-                    "usage: qedb [--db FILE [--wal] [--group-commit N] | --import FILE] [--export NEW_FILE] [--check] [--prepared]",
+                    "usage: qedb [--db FILE [--wal] [--checkpoint] [--group-commit N] | --import FILE] [--export NEW_FILE] [--check] [--prepared]",
                 );
             }
         }
     }
-    if let Some(path) = native {
-        let (store, pager) = Store::open(&path, group_size.unwrap_or(1), wal)?;
+    if let Some(path) = &native {
+        let (store, pager) = Store::open(path, group_size.unwrap_or(1), wal, checkpoint)?;
         db.store = Some(store);
         db.rows = Rows { pager };
+    } else if checkpoint {
+        return Err("--checkpoint requires --db");
     } else if wal {
         return Err("--wal requires --db");
     } else if group_size.is_some() {
@@ -189,6 +196,13 @@ fn run() -> DbResult<()> {
         db.rows.pager.rollback()?;
     }
     db.rows.validate()?;
+    if checkpoint {
+        db.rows.pager = db.rows.pager.compact();
+        db.rows.validate()?;
+        if let (Some(store), Some(path)) = (db.store, native) {
+            store.checkpoint(&path, &db.rows.pager)?;
+        }
+    }
     if let Some(path) = export {
         if db.rows.pager.root == 0 {
             return Err("no table");

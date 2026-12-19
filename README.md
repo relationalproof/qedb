@@ -116,6 +116,14 @@ file in a browser to compare throughput, write latency and group sizes
 across runs. The [benchmark index](results/README.md) includes the
 commands for adding local measurements.
 
+The [WAL staging study](results/staged-wal.md) compares three versions
+of the pipeline. In a 2,048-increment group, staged record and change
+vectors shrank from **384 to 112 KiB** and 17 page handles covered
+2,048 dirty page references on a 4,096-row seed. Btrfs CPU time fell
+from 563 to 509 ns per update in the separate run. Disk throughput
+changed by +0.2%. The report includes tmpfs trials, concurrent writes
+and SQLite and Turso controls.
+
 In the [adaptive submission study](results/adaptive-submissions.md),
 32 producers each submitted 128 increments per round on Btrfs. The
 regular adaptive writer reached **346,638 updates/s** under continuous

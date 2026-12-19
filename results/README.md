@@ -32,6 +32,12 @@ Commit the samples, manifest and refreshed dashboard together.
 
 ## Studies
 
+The [WAL staging study](staged-wal.md) separates the cost of storing a
+single change from the cost of pinning a reader's final page versions.
+Under **Mixed**, select **WAL staging** to compare three pipeline builds
+with identical files. The **Adaptive 250 µs** histories for 8 and 32
+producers include the concurrent comparisons and SQL controls.
+
 The [adaptive submission study](adaptive-submissions.md) tests a single
 producer, synchronized bursts and continuous load. In **Mixed** choose
 128 per round and **Adaptive 250 µs**. A **Gap 2,000 µs** marks the

@@ -467,6 +467,56 @@ Keep using `submit` for individual requests. For one exclusive
 owner, [write_group](#publishing-ready-transactions-together)
 avoids the queue entirely.
 
+### Sharing a receipt across publications
+
+Use `GroupedWriter::submit_batch` for independent transactions when
+readers may see an earlier transaction before the last one commits.
+It accepts the same input and returns the same `GroupReceipt` as
+`submit_group`. Both reserve consecutive tickets and admit the head
+only once every member has a queue slot. No competing submission
+can interleave its tickets with the batch.
+
+| Call | Atomic unit | Completion | Can readers see partial progress? |
+|---|---|---|---|
+| `submit(edits)` | Edit vector | Single result | No |
+| `submit_group(transactions)` | Inner vector | Ordered results | No |
+| `submit_batch(transactions)` | Inner vector | Ordered results | Yes |
+
+For example, a publication with two slots left can accept the
+first two transactions below. A subsequent publication can take
+the third. This example assumes a limit of at least three, no
+competing edits to key seven and an initially healthy writer.
+
+```rust
+use qedb_embed::{DbResult, Edit, GroupedWriter};
+
+fn enqueue_batch(shared: &GroupedWriter) -> DbResult<()> {
+    let receipt = shared.submit_batch(vec![
+        vec![Edit::Replace(7, 40)],
+        vec![Edit::Increment(7, 100), Edit::Insert(7, 0)],
+        vec![Edit::Increment(7, 2)],
+    ])?;
+    let outcomes = receipt.wait()?;
+    assert_eq!(outcomes, vec![Ok(()), Err("duplicate primary key"), Ok(())]);
+    assert_eq!(shared.get(7)?, Some(42));
+    Ok(())
+}
+```
+
+The second transaction rolls back both its edits. A reader may
+observe 40 before seeing 42. An empty or rejected transaction still
+occupies a slot. The worker can stop at its usual collection cutoff
+or publication limit. The publisher records results in ticket order
+and signals the receipt only after the final transaction finishes.
+Dropping the receipt leaves the transactions queued.
+
+**An outer error can follow a committed prefix.** On an I/O or
+worker failure, reopen and reconcile the stored values before
+retrying any increments. The failed sync itself can also leave
+recoverable changes. For all-or-nothing edits use a single
+transaction. For independent outcomes that must become visible
+together use `submit_group`.
+
 ### Preparing a group during sync
 
 Use `writer.into_pipelined(limit)?` when a second transaction can run

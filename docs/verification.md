@@ -363,6 +363,24 @@ must yield 32 publications. The checks exercise empty requests,
 dropped receipts and receipt waits after shutdown under immediate,
 adaptive, pipelined, adaptive pipelined and parallel reply policies.
 
+For [split batches](embedded.md#sharing-a-receipt-across-publications),
+the same four producers can use spare slots in the current publication.
+Their successful increments, rejected duplicate inserts, dropped
+receipts and final state are checked on all five storage formats with
+each of the five worker policies.
+
+A second [gated test](../check_overlap.py) pauses after applying an
+increment of one, then admits four transactions across ticket wrap.
+Three fit before the first sync. The second of those three rolls back
+an increment of 100 on a duplicate insert. A reader must see seven
+after the first sync, while the batch receipt is still waiting.
+Only the second successful sync can expose 15 and release the ordered
+results. A failed first sync allows recovery of zero or seven.
+A failed second sync allows seven or 15 and must fail the receipt.
+The test runs with immediate collection and all three pipeline
+policies. These are execution checks. The ticket arithmetic proof
+does not cover scheduling, file syncs or receipt delivery.
+
 The [receipt tests](../embedded/src/group_check.rt) start a waiter on a
 separate thread while the first sync is paused. The test checks that
 the waiter has not finished when the next requests are queued and checks

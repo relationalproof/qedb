@@ -44,7 +44,7 @@ after the first request. The default wait is zero. A lone request will
 finish without waiting for a full group. The wait budget excludes disk I/O.
 
 For a variable number of connections, add `--adaptive-group` with a
-positive wait budget. Each worker can have just one outstanding commit.
+positive wait budget. Each worker waits for one request or pipeline of requests at a time.
 When all connected workers are waiting for replies, the coordinator
 publishes immediately even if N is larger. New arrivals can join the
 next group. Idle readers count as connected, so the deadline still
@@ -63,6 +63,33 @@ Writes count accepted nonempty write sets, including no-op updates. Groups
 count publications containing accepted requests. These are logical counts,
 not measurements of physical device flushes. A group with no dirty pages
 can complete without a disk sync.
+
+## Pipelined writes
+
+Add `--pipeline` to a server with `--group-commit N` greater than one.
+Send consecutive autocommit INSERT, UPDATE or DELETE lines without
+waiting for each reply. The worker takes up to N complete writes already
+in its input buffer. It never waits for a partial next line to complete.
+A burst that cannot fit in the current group starts the next one.
+
+Each statement still runs as an independent transaction. A duplicate key
+or overflow rejects that statement alone. Read one response per line in
+order, even after an error. The server finishes earlier writes before a
+SELECT, transaction boundary, parse error or control command. Explicit
+transactions retain their existing behavior. With an existing counter,
+a client can send a burst and consume the ordered replies as follows.
+
+```python
+add = "UPDATE kv SET value=value+1 WHERE id=7"
+client.send("\n".join([add] * 8))
+for _ in range(8):
+    client.receive()
+```
+
+As with any socket write, a disconnect can leave an unknown number of
+committed operations. Retrying every increment blindly can double count.
+The server may split a send across multiple reads and WAL publications.
+Use BEGIN and COMMIT when all writes must succeed or fail together.
 
 ## Atomic counters
 

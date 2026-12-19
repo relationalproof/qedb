@@ -364,6 +364,68 @@ def counters(exe, db):
     print("PASS same-key increments, independent overflow rejection, stale writers and delta replay")
 
 
+def pipelined(exe, db, *format_flags):
+    cmd = [exe, "--db", db, *format_flags]
+    add = "UPDATE kv SET value=value+1 WHERE id=0"
+    seed = f"{CREATE};INSERT INTO kv VALUES(0,0);"
+    subprocess.run(cmd, input=seed, text=True, check=True)
+    for invalid in (["--pipeline"], ["--pipeline", "--group-commit", "4"],
+                    ["--pipeline", "--serve", str(db) + ".sock", "--group-commit", "1"]):
+        p = subprocess.run([*cmd, *invalid], input="", text=True, capture_output=True, timeout=5)
+        assert p.returncode == 1 and "--pipeline requires" in p.stderr, p
+    flags = (*format_flags, "--pipeline", "--group-commit", "4", "--serializable", "--check")
+    with server(exe, db, *flags) as ((a, b), proc, _):
+        b.execute("BEGIN")
+        assert b.execute(SCAN) == "0|0\n"
+        # One invalid statement in a burst cannot poison its neighbors.
+        a.send("\n".join([add, "INSERT INTO kv VALUES(0,20)", add, add, "STATS", SCAN]))
+        assert a.receive() == ""
+        try:
+            a.receive()
+        except SqlError as err:
+            assert "duplicate" in str(err), err
+        else:
+            raise AssertionError("duplicate insert succeeded")
+        assert a.receive() == a.receive() == ""
+        assert a.receive() == "3|1\n"
+        assert a.receive() == "0|3\n"
+        assert b.execute(SCAN) == "0|0\n"
+        b.execute("INSERT INTO kv VALUES(1,1)")
+        reject(b, "COMMIT", "read conflict")
+        a.send("\n".join([add, "BEGIN", add, add, SCAN, "ROLLBACK", SCAN, "INVALID", add, SCAN]))
+        assert [a.receive() for _ in range(7)] == ["", "", "", "", "0|6\n", "", "0|4\n"]
+        try:
+            a.receive()
+        except SqlError:
+            pass
+        else:
+            raise AssertionError("invalid SQL succeeded")
+        assert a.receive() == "" and a.receive() == "0|5\n"
+        # Do not wait on an incomplete next line, or run it ahead of the read.
+        a.stream.write((add + "\nSELECT value").encode())
+        a.stream.flush()
+        assert a.receive() == ""
+        a.send(" FROM kv WHERE id=0")
+        assert a.receive() == "6\n"
+        a.send("\n".join([add] * 9 + ["STATS"]))
+        assert all(a.receive() == "" for _ in range(9))
+        assert a.receive() == "15|7\n"
+        proc.kill()
+        proc.wait(5)
+    assert subprocess.check_output(cmd, input=SCAN, text=True) == "0|15\n"
+    # Two bursts cannot fit in a single group. Carry the second across
+    # publication without reordering a subsequent request.
+    with server(exe, db, *flags, "--adaptive-group", "--group-wait-us", "100000") as ((a, b), _, _):
+        assert b.execute("STATS") == "0|0\n"
+        for c in (a, b):
+            c.send("\n".join([add]*3))
+        for c in (a, b):
+            assert all(c.receive() == "" for _ in range(3))
+        assert a.execute("STATS") == "6|2\n"
+    assert subprocess.check_output(cmd, input=SCAN, text=True) == "0|21\n"
+    print("PASS pipelined ordering, errors, barriers, partial lines, group limits and recovery", *format_flags)
+
+
 def grouped(exe, db):
     import resource
     import signal
@@ -433,6 +495,17 @@ def grouped(exe, db):
                 continue
             raise AssertionError("acknowledged a failed append")
     assert subprocess.check_output(cmds, input=SCAN, text=True) == expected
+    with server(exe, db, *flags, "--pipeline", clients=1, preexec_fn=stop_after_prefix,
+                expected_error=b"QEDB I/O error") as ((client,), proc, _):
+        client.send("\n".join(f"UPDATE kv SET value=999 WHERE id={k}" for k in range(4)))
+        assert proc.wait(5) == 1
+        try:
+            client.receive()
+        except (EOFError, ConnectionResetError):
+            pass
+        else:
+            raise AssertionError("reply escaped a failed pipelined append")
+    assert subprocess.check_output(cmds, input=SCAN, text=True) == expected
     print("PASS cross-session groups, same-group conflicts, timeout, death after OK and failed group")
 
 
@@ -448,5 +521,6 @@ if __name__ == "__main__":
         grouped(exe, Path(tmp) / "groups")
         interleaved(exe, Path(tmp) / "interleaved")
         for i, mode in enumerate([(), ("--wal",), ("--wal-delta",)]):
+            pipelined(exe, Path(tmp) / f"pipe-{i}", *mode)
             predicates(exe, Path(tmp) / f"read-{i}", *mode)
             isolation(exe, Path(tmp) / str(i), *mode)

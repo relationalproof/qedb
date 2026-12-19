@@ -56,7 +56,11 @@ fn inspect(path: &str, key: i64) -> DbResult<Option<i64>> {
 Open still replays the complete committed log, validates the tree and
 keeps all live pages in memory. The compact mode changes the in-memory
 representation of leaf pages with at least 32 rows. It stores keys and
-values separately and chooses a width for each column on each page.
+values separately. For equally spaced keys spanning at most 4,294,967,295,
+QEDB stores just the first key and the positive step. It checks every
+key before using this representation. Point lookups check the remainder
+to distinguish hits from gaps. For other keys and for values, QEDB uses
+the following widths per page.
 
 | Largest value minus smallest | Representation |
 |---|---|
@@ -74,12 +78,25 @@ each transaction. Recovery re-encodes pages touched by a delta frame
 after applying every change in that frame. The log and checkpoint formats
 stay the same. Ordinary handles can read files created by compact writers.
 
+An immutable `Snapshot::open_compact` also builds a leaf directory if
+there are at least two leaves and at least one is compressed. Each leaf
+contributes a minimum key and a shared page handle. A second array maps
+equal-width key intervals to slices of these minima. Point lookups find
+the preceding minimum, then check the key in that leaf. Skew can leave
+many minima in the same interval or none at all. Range scans still use
+the tree and leaf chain.
+
+The arrays use about 20 bytes per leaf on 64-bit hosts. Allocation
+failure leaves normal tree routing available. Building the dense point
+index successfully releases this directory. Writer views and grouped
+readers continue to follow the tree because their page links can change.
+
 Choose compact mode when memory is a priority and values on each leaf
 cluster within a narrow range. Wide random values, short leaves and
 frequent edits can limit the benefit. The optional dense index still
 allocates separately. `compact_leaf_count()` walks the page directory,
 so use it for diagnostics outside a query loop. See the
-[100-million-row comparison](../results/compact-100m.md) for open times,
+[leaf directory comparison](../results/directory.md) for open times,
 peak RSS and throughput. The CLI's
 [`--repack`](cli.md#reclaiming-log-space) separately controls disk layout.
 

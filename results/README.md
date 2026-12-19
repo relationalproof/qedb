@@ -31,6 +31,13 @@ Commit the samples, manifest and refreshed dashboard together.
 
 ## Studies
 
+The [leaf directory study](directory.md) isolates compact leaf search
+and routing costs. In Point reads, choose 100 million rows for regular
+keys or one million rows marked irregular for variable gaps. At 100 million
+rows the long trace measures 4,194,304 lookups across eight threads.
+At one million rows, select 2,097,152 operations on one thread to compare
+the regular run with its repeat.
+
 The [compact memory study](compact-100m.md) compares the two embedded
 representations at 100 million rows and checks sensitivity to the key
 and value range at one million rows. Choose Compact 100M in Mixed or

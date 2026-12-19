@@ -1,10 +1,11 @@
 # Compact in-memory leaves at 100 million rows
 
+This study measured the original compact implementation at `944785b`.
+See the [leaf directory study](directory.md) for the updated read path.
+
 With 32 clients and 95% point reads, the optional compact writer reduced
 median peak RSS from **1,656 to 437 MiB**. Mixed throughput was 3.2%
 lower. For single-threaded prepared reads, throughput was 38.6% lower.
-Use the ordinary handle for lookup speed and the compact handle to
-reduce memory on tables with small differences between nearby integers.
 
 Both modes opened the same 1,625,411,584-byte native file. They replay
 the full committed log and validate the B+ tree. The key change is the

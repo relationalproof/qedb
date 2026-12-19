@@ -73,7 +73,7 @@ still leave its own complete group recoverable. The tests require all
 previously acknowledged groups to survive, and exclude later staged
 groups from recovery. Background publication has no end-to-end proof.
 
-The [proof test](../check_proof.py) checks thirteen deliberately broken builds.
+The [proof test](../check_proof.py) checks fourteen deliberately broken builds.
 Rattle must reject a split that drops an entry, an overflow check that
 ignores an earlier maximum, a merge that omits the left prefix offset and
 a recovery decision that accepts an unvalidated previous group. It must
@@ -101,6 +101,14 @@ repacking. The thirteenth rejects a column span of exactly 4,294,967,295.
 For every signed 64-bit input pair, the `column_offset` contract proves
 that adding any returned offset to its base yields the original value
 and that every nonnegative difference fitting in 32 bits is accepted.
+
+The fourteenth mutant excludes the minimum key when computing a
+directory offset. The `key_distance` contract establishes that every
+key greater than or equal to its base has an exact unsigned distance,
+including the distance between the two signed 64-bit limits. Directory
+construction and selection of the preceding leaf remain outside this
+proof. SQLite comparisons exercise irregular gaps, extreme keys, empty
+intervals, shuffled insertions, deletion, page reuse and pinned repacks.
 
 The codec, minimum selection, casts to smaller widths and page ownership
 are covered by execution tests. The [snapshot suite](../check_embed.py)

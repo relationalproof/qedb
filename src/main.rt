@@ -196,12 +196,16 @@ fn run() -> DbResult<()> {
             checkpoint = true;
             continue;
         }
-        if matches!(flag.as_str(), "--wal" | "--wal-delta" | "--wal-packed") {
+        if matches!(
+            flag.as_str(),
+            "--wal" | "--wal-delta" | "--wal-packed" | "--wal-inline"
+        ) {
             if format != Format::Default {
                 return Err("choose one WAL format");
             }
             format = match flag.as_str() {
                 "--wal" => Format::Wal,
+                "--wal-inline" => Format::Inline,
                 "--wal-packed" => Format::Packed,
                 _ => Format::Delta,
             };
@@ -249,7 +253,7 @@ fn run() -> DbResult<()> {
             "--export" if export.is_none() => export = Some(path),
             _ => {
                 return Err(
-                    "usage: qedb [--db FILE [--read-only | --serve SOCKET [--serializable] [--overlap] [--pipeline] [--group-wait-us W [--adaptive-group]]] [--wal | --wal-delta | --wal-packed] [--checkpoint | --repack | --auto-checkpoint N] [--group-commit N] | --import FILE] [--export NEW_FILE] [--check] [--prepared]",
+                    "usage: qedb [--db FILE [--read-only | --serve SOCKET [--serializable] [--overlap] [--pipeline] [--group-wait-us W [--adaptive-group]]] [--wal | --wal-delta | --wal-packed | --wal-inline] [--checkpoint | --repack | --auto-checkpoint N] [--group-commit N] | --import FILE] [--export NEW_FILE] [--check] [--prepared]",
                 );
             }
         }

@@ -233,7 +233,10 @@ def check(exe, statements, expected_status):
         delta_group = engine + ["--db", Path(tmp) / "dgroup.qedb", "--wal-delta", "--group-commit", "8"]
         packed = engine + ["--db", Path(tmp) / "packed.qedb", "--wal-packed"]
         packed_group = engine + ["--db", Path(tmp) / "pgroup.qedb", "--wal-packed", "--group-commit", "8"]
-        files = (disk, grouped, wal, wal_grouped, delta, delta_group, packed, packed_group)
+        inline = engine + ["--db", Path(tmp) / "inline.qedb", "--wal-inline"]
+        inline_group = engine + ["--db", Path(tmp) / "igroup.qedb", "--wal-inline", "--group-commit", "8"]
+        files = (disk, grouped, wal, wal_grouped, delta, delta_group,
+                 packed, packed_group, inline, inline_group)
         for cmd in (engine, *files):
             actual = execute(cmd, statements)
             if actual != expected:
@@ -253,7 +256,7 @@ def check(exe, statements, expected_status):
 
 def main():
     exe = Path(sys.argv[1]).resolve()
-    print(f"SQLite {sqlite3.sqlite_version} differential cases (memory, four disk formats, grouped, reopen)")
+    print(f"SQLite {sqlite3.sqlite_version} differential cases (memory, five disk formats, grouped, reopen)")
     total = passed = 0
     for group, cases in {**CASES, "errors": ERRORS}.items():
         count = 0

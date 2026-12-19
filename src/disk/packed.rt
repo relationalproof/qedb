@@ -1,4 +1,4 @@
-// QP05 only. A frame starts a fresh page run. Tag bits 7..6 select
+// QP05 and QI06. A frame starts a fresh page run. Tag bits 7..6 select
 // 0/1/2/4 page bytes (0 repeats the last page). Bits 5..3 and 2..0
 // store the signed key and value widths minus one, respectively.
 use super::{BAD, BLOCK, Change, DbResult, Page, get, layout, put};
@@ -75,7 +75,7 @@ pub(super) fn push(buf: &mut [u8], previous: usize, change: &Change) -> bool {
     true
 }
 
-pub(super) fn replay(buf: &[u8], pages: &mut [Page], compact: bool) -> DbResult<()> {
+pub(super) fn replay(buf: &[u8], pages: &mut [Page], compact: bool) -> DbResult<usize> {
     let used = get(buf, 8);
     let count = get(buf, 16);
     if !(37..=BLOCK).contains(&used)
@@ -132,5 +132,5 @@ pub(super) fn replay(buf: &[u8], pages: &mut [Page], compact: bool) -> DbResult<
     if compact {
         pages[previous].compress_leaf();
     }
-    Ok(())
+    Ok(previous)
 }

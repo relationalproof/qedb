@@ -20,9 +20,9 @@ from sessions import SqlError, server
 
 BASE = Path(__file__).resolve().parent
 EXE = BASE / "bazel-bin/qedb"
-ATOMIC = ("Prior", "Pipeline", "Atomic", "Adaptive", "SQLiteAtomic", "TursoAtomic")
+ATOMIC = ("Overlap", "Prior", "Pipeline", "Atomic", "Adaptive", "SQLiteAtomic", "TursoAtomic")
 DEFAULT = ("SQLite", "Single", "Grouped", "SQLiteBatch", "Pairs", "Hot", "Atomic", "SQLiteAtomic")
-MODES = (*DEFAULT, "TursoAtomic", "Adaptive", "Pipeline", "Prior")
+MODES = (*DEFAULT, "Overlap", "TursoAtomic", "Adaptive", "Pipeline", "Prior")
 BATCHED = ("SQLiteBatch", "SQLiteAtomic", "TursoAtomic")
 
 
@@ -208,7 +208,9 @@ def trial(mode, n, seconds, warmup, wait_us, db, turso=None, group_limit=None, d
         else:
             subprocess.run(cmd, input=seed, text=True, check=True)
             flags = [] if mode == "Single" else ["--group-commit", str(limit), "--group-wait-us", str(wait_us)]
-            if mode in ("Pipeline", "Prior"):
+            if mode == "Overlap":
+                flags.append("--overlap")
+            if mode in ("Pipeline", "Prior", "Overlap"):
                 flags.append("--pipeline")
             if mode == "Adaptive":
                 flags.append("--adaptive-group")
@@ -222,6 +224,10 @@ def trial(mode, n, seconds, warmup, wait_us, db, turso=None, group_limit=None, d
             measure(clients, mode, warmup, counts, tickets, depth)
         if mode != "SQLite":
             prev = stats(mode, clients[0])
+        if mode == "Overlap":
+            start = list(map(int, clients[0].execute("WALSTATS").split("|")))
+            if start[:2] != [prev[1], prev[1]]:
+                raise ValueError("warmup did not drain")
         native = mode != "SQLite" and mode not in BATCHED
         if native:
             before_bytes = db.stat().st_size
@@ -231,6 +237,11 @@ def trial(mode, n, seconds, warmup, wait_us, db, turso=None, group_limit=None, d
         if mode != "SQLite":
             writes, groups = stats(mode, clients[0])
             result["groups"] = groups - prev[1]
+            if mode == "Overlap":
+                prepared, published, overlapped = map(int, clients[0].execute("WALSTATS").split("|"))
+                result["overlapped"] = overlapped - start[2]
+                if prepared != published or published != groups or not 0 <= result["overlapped"] <= result["groups"]:
+                    raise ValueError("inconsistent WAL counters after drain")
             if writes != sum(counts) or writes - prev[0] != result["commits"]:
                 raise ValueError("acknowledgement mismatch")
     if mode == "Pairs":

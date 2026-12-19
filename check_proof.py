@@ -62,6 +62,8 @@ def main():
         print("PASS Rattle rejects losing the largest 32-bit column offset")
         reject(layout, package, "if key < first {", "if key <= first {", "clause-complete")
         print("PASS Rattle rejects excluding the first key from the leaf directory")
+        reject(layout, package, "Some(span / 8 + 1)", "Some(span / 8)", "clause-coverage")
+        print("PASS Rattle rejects omitting the final rank mask")
 
 
 if __name__ == "__main__":

@@ -51,12 +51,11 @@ impl Column {
             }
             // Bound the rank table to one word per row. Input from disk
             // still awaits tree validation, so check the order first.
-            if rows.len() <= u8::MAX as usize
-                && (span as usize) < 8 * rows.len()
-                && rows.windows(2).all(|w| w[0].0 < w[1].0)
+            let n = rows.len();
+            if let Some(groups) = crate::layout::rank_groups(n, span as usize)
+                .filter(|_| rows.windows(2).all(|w| w[0].0 < w[1].0))
             {
-                let n = rows.len();
-                let mut words = vec![0u16; n + span as usize / 8 + 1];
+                let mut words = vec![0u16; n + groups];
                 let mut next = n;
                 for (i, &(key, _)) in rows.iter().enumerate() {
                     let delta = (key - first) as usize;

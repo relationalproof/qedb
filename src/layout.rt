@@ -319,3 +319,17 @@ pub fn key_distance(first: i64, key: i64) -> Option<u64>
     }
     Some(((key as i128) - (first as i128)) as u64)
 }
+
+// Each 16-bit table entry covers eight consecutive offsets and stores
+// the number of earlier keys in its high byte. The span is inclusive.
+#[total]
+pub fn rank_groups(rows: usize, span: usize) -> Option<usize>
+    ensures bounded { (n : ℕ) → result ≡ Some n → (n ≤ rows) × (rows ≤ 255) }
+    ensures coverage { (n : ℕ) → result ≡ Some n → ((n - 1) * 8 ≤ span) × (span < n * 8) }
+    ensures fits { rows ≤ 255 → span < rows * 8 → result ≢ None }
+{
+    if rows > 255 || span >= rows * 8 {
+        return None;
+    }
+    Some(span / 8 + 1)
+}

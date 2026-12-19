@@ -50,6 +50,7 @@ impl Writer {
                 pager: self.view.rows.pager.clone(),
             },
             index: self.view.index.take(),
+            directory: None,
         };
         let view = Arc::new(RwLock::new(Some(snapshot)));
         let published = view.clone();

@@ -174,6 +174,46 @@ def check_key_search(tmp, mode, flags):
     print("PASS compact key search, regular and irregular signed gaps and range starts", mode)
 
 
+def check_directory(tmp, mode, flags):
+    # Full signed span, many leaf minima in one bucket and long empty
+    # stretches. Shuffle so logical leaf order differs from page ids.
+    rng = random.Random(7102)
+    keys = [MIN + i*11 for i in range(900)]
+    keys += [MAX - 2*i for i in range(700)]
+    keys += rng.sample(range(-30000, 30000), 1800)
+    keys += [-(1 << 62), (1 << 62), 1 << 42]
+    rng.shuffle(keys)
+    db = tmp / f"directory-{mode}"
+    cli = [ENGINE, "--db", db, "--check", *flags]
+    sql = "BEGIN;" + CREATE + ";" + "".join(
+        f"INSERT INTO kv VALUES({k},{j-700});" for j,k in enumerate(keys)) + "COMMIT;"
+    # Leave free pages and change a value by WAL replay.
+    sql += "BEGIN;" + "".join(f"DELETE FROM kv WHERE id={MIN+i*11};" for i in range(1, 680))
+    sql += f"UPDATE kv SET value={MIN} WHERE id={MAX};COMMIT;"
+    subprocess.run(cli, input=sql, text=True, check=True)
+    probes = sorted({k + d for k in keys for d in (-1, 0, 1) if MIN <= k+d <= MAX}
+                    | {rng.randint(MIN, MAX) for _ in range(1000)})
+    with closing(sqlite3.connect(":memory:")) as ref:
+        ref.executescript(sql)
+        expected = "READY\n" + "".join(rows(ref.execute(GET, (k,))) + "OK\n" for k in probes)
+        expected += rows(ref.execute("SELECT * FROM kv ORDER BY id")) + "OK\n"
+    source = "".join(f"{k}\n" for k in probes) + f"{MIN} {MAX}\n"
+    cmd = [LOOKUP, db, mode, "--compact"]
+    run = subprocess.run(cmd, input=source, text=True, capture_output=True, timeout=15, check=True)
+    assert run.stdout == expected and int(run.stderr.split()[-1]) > 2
+    # Keep a second handle pinned while the source is replaced.
+    with subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                          stderr=subprocess.PIPE, text=True) as child:
+        assert child.stdout.readline() == "READY\n"
+        subprocess.run([*cli, "--repack"], input=f"DELETE FROM kv WHERE id={MAX};",
+                       text=True, check=True)
+        out, _ = child.communicate(source, timeout=15)
+        assert child.returncode == 0 and "READY\n" + out == expected
+    after = subprocess.run(cmd, input=f"{MAX}\n", capture_output=True, text=True, check=True)
+    assert after.stdout == "READY\nOK\n"
+    print("PASS compact leaf routing across skew, free pages, signed span and repack", mode)
+
+
 def check_workers(tmp):
     db = tmp / "parallel"
     seed = CREATE + ";" + "".join(f"INSERT INTO kv VALUES({2*i},{-i});" for i in range(600))
@@ -204,4 +244,5 @@ if __name__ == "__main__":
             check_index(Path(tmp), label, flags)
             check_columns(Path(tmp), label, flags)
             check_key_search(Path(tmp), label, flags)
+            check_directory(Path(tmp), label, flags)
         check_workers(Path(tmp))

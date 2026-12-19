@@ -68,6 +68,10 @@ impl Rows {
         id
     }
 
+    pub(crate) fn first_leaf(&self) -> usize {
+        self.leaf(i64::MIN)
+    }
+
     // Explicit offline checkpoint only. The source has already been
     // validated. Build each level in key order with contiguous page ids.
     pub fn packed(&self) -> DbResult<Pager> {
@@ -75,7 +79,7 @@ impl Rows {
         if self.pager.root == 0 {
             return Ok(Pager::from_pages(0, pages));
         }
-        let mut id = self.leaf(i64::MIN);
+        let mut id = self.first_leaf();
         let mut remaining = 0usize;
         while id != 0 {
             let page = self.pager.read(id);
@@ -117,7 +121,7 @@ impl Rows {
     }
 
     pub fn bounds(&self) -> Option<(i64, i64)> {
-        let first = self.pager.read(self.leaf(i64::MIN));
+        let first = self.pager.read(self.first_leaf());
         if first.len() == 0 {
             return None;
         }

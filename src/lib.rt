@@ -19,6 +19,70 @@ pub type DbResult<T> = Result<T, &'static str>;
 pub struct Snapshot {
     rows: Rows,
     index: Option<PointIndex>,
+    directory: Option<LeafDirectory>,
+}
+
+// Immutable compact snapshots only. Each bucket covers an equal part
+// of the signed key range. Its two offsets delimit exactly the leaf
+// minima in that interval, even when many pages share a bucket.
+struct LeafDirectory {
+    first: i64,
+    last: i64,
+    width: u64,
+    offsets: Vec<u32>,
+    leaves: Vec<(i64, std::sync::Arc<pager::Page>)>,
+}
+
+impl LeafDirectory {
+    // Build only after the tree, leaf links and key order are validated.
+    // Allocation failure leaves ordinary tree routing available.
+    fn build(rows: &Rows) -> Option<Self> {
+        let pages = &rows.pager.pages;
+        let count = pages.iter().filter(|p| p.leaf).count();
+        if count < 2 || count > u32::MAX as usize || !pages.iter().any(|p| p.is_compact()) {
+            return None;
+        }
+        let (first, last) = rows.bounds()?;
+        // Divide before adding one so a full i64 span cannot overflow.
+        let width = layout::key_distance(first, last)? / count as u64 + 1;
+        let mut leaves = Vec::new();
+        let mut offsets = Vec::new();
+        leaves.try_reserve_exact(count).ok()?;
+        offsets.try_reserve_exact(count + 1).ok()?;
+        let mut id = rows.first_leaf();
+        while id != 0 {
+            let page = &pages[id];
+            let low = page.at(0).0;
+            let bucket = (layout::key_distance(first, low)? / width) as usize;
+            while offsets.len() <= bucket {
+                offsets.push(leaves.len() as u32);
+            }
+            leaves.push((low, page.clone()));
+            id = page.next;
+        }
+        offsets.resize(count + 1, count as u32);
+        Some(Self {
+            first,
+            last,
+            width,
+            offsets,
+            leaves,
+        })
+    }
+
+    #[inline]
+    fn get(&self, key: i64) -> Option<i64> {
+        if key > self.last {
+            return None;
+        }
+        let bucket = (layout::key_distance(self.first, key)? / self.width) as usize;
+        let start = self.offsets[bucket] as usize;
+        let end = self.offsets[bucket + 1] as usize;
+        // The predecessor can precede this bucket, including when the
+        // bucket has no minima at all. Check the actual key in the leaf.
+        let rank = self.leaves[start..end].partition_point(|(low, _)| *low <= key);
+        self.leaves[(start + rank).checked_sub(1)?].1.point(key)
+    }
 }
 
 // A separate occupancy bitmap keeps all i64 values available to callers.
@@ -58,7 +122,16 @@ impl Snapshot {
         if rows.pager.root == 0 {
             return Err("no table");
         }
-        Ok(Self { rows, index: None })
+        let directory = if compact {
+            LeafDirectory::build(&rows)
+        } else {
+            None
+        };
+        Ok(Self {
+            rows,
+            index: None,
+            directory,
+        })
     }
 
     // Diagnostic only. This walks the page directory.
@@ -115,6 +188,7 @@ impl Snapshot {
             values[n] = value;
             present[n / 64] |= 1 << (n % 64);
         }
+        self.directory = None;
         self.index = Some(PointIndex {
             first,
             values,
@@ -126,7 +200,10 @@ impl Snapshot {
     pub fn get(&self, id: i64) -> Option<i64> {
         match &self.index {
             Some(index) => index.get(id),
-            None => self.rows.point(id),
+            None => match &self.directory {
+                Some(directory) => directory.get(id),
+                None => self.rows.point(id),
+            },
         }
     }
 
@@ -212,7 +289,11 @@ impl Writer {
             rows.pager.commit(&mut log)?;
         }
         Ok(Self {
-            view: Snapshot { rows, index: None },
+            view: Snapshot {
+                rows,
+                index: None,
+                directory: None,
+            },
             log,
             failed: false,
             compact,

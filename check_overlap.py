@@ -55,6 +55,28 @@ def embedded_test(package):
                     std::io::Read::read_exact(&mut gate, &mut cmd).unwrap();
                     assert_eq!(cmd[0], b'Y');
                 }"""))
+    # Start every gated run on the last complete lap of the ticket space.
+    # Only the queue test stalls the first producer before it fills its slot.
+    path = package / "src/grouped/queue.rt"
+    source = path.read_text()
+    start = "let start = 0;"
+    reserve = "let slot = self.slot(ticket);"
+    wait = "if state.ticket != ticket {"
+    assert source.count(start) == source.count(reserve) == source.count(wait) == 1
+    source = source.replace(start, "let start = last - (width - 1);")
+    source = source.replace(reserve, reserve + """
+        if ticket == self.last - (self.slots.len() as u64 - 1) {
+            if let Ok(path) = std::env::var("QEDB_QUEUE_GATE") {
+                let mut gate = std::os::unix::net::UnixStream::connect(path).unwrap();
+                let mut cmd = [0u8; 1];
+                std::io::Read::read_exact(&mut gate, &mut cmd).unwrap();
+                assert_eq!(cmd[0], b'Y');
+            }
+        }""")
+    path.write_text(source.replace(wait, wait + """
+            if std::env::var("QEDB_QUEUE_GATE").is_ok() {
+                eprintln!("{}", ticket);
+            }"""))
     # Signal after the first transaction of each group has run, even
     # when the publisher is still waiting at its previous sync.
     path = package / "src/grouped/pipeline.rt"
@@ -71,6 +93,52 @@ def embedded_test(package):
     build.write_text(build.read_text().replace("//:qedb_embed", f"//{package}:qedb_embed"))
     subprocess.run(["./build.sh", f"//{folder}:group_check"], check=True)
     return Path("bazel-bin") / folder / "group_check"
+
+
+def queue_order(exe, test, tmp, fail):
+    db, gate = tmp / "data", str(tmp / "queue")
+    cli = [exe, "--db", db, "--wal-inline", "--check"]
+    subprocess.run(cli, input=CREATE + ";INSERT INTO kv VALUES(0,0);", text=True, check=True)
+    env = dict(os.environ, QEDB_QUEUE_GATE=gate, QEDB_SYNC_GATE=gate)
+    with socket.socket(socket.AF_UNIX) as listener:
+        listener.settimeout(10)
+        listener.bind(gate)
+        listener.listen()
+        with subprocess.Popen([test, db, "inline", "fail" if fail else "ok", "queue"],
+                              env=env, stderr=subprocess.PIPE, stdin=subprocess.PIPE,
+                              stdout=subprocess.PIPE, bufsize=0) as child:
+            def expect(msg):
+                assert select.select([child.stdout], [], [], 10)[0], msg
+                assert child.stdout.readline() == msg + b"\n"
+            try:
+                expect(b"started")
+                with closing(listener.accept()[0]) as reserved:
+                    child.stdin.write(b"go\n")
+                    expect(b"queued")
+                    # Tickets two and three are ready but cannot publish yet.
+                    assert not select.select([listener], [], [], .03)[0]
+                    reserved.sendall(b"Y")
+                with closing(listener.accept()[0]) as first:
+                    child.stdin.write(b"go\n")
+                    expect(b"full")
+                    waiting = set()
+                    for _ in range(6):
+                        assert select.select([child.stderr], [], [], 10)[0]
+                        waiting.add(int(child.stderr.readline()))
+                    assert waiting == set(range(3, 9))
+                    child.stdin.write(b"go\n")
+                    first.sendall(b"N" if fail else b"Y")
+                if not fail:
+                    for _ in range(3):
+                        with closing(listener.accept()[0]) as later:
+                            later.sendall(b"Y")
+                expect(b"done")
+                assert child.wait(10) == 0
+            finally:
+                if child.poll() is None:
+                    child.kill()
+    reopened = subprocess.check_output(cli, input=SCAN, text=True)
+    assert reopened in (("0|0\n", "0|6\n") if fail else ("0|609\n",))
 
 
 def grouped_writer(exe, test, tmp, flags, fail, policy, options):
@@ -282,6 +350,10 @@ if __name__ == "__main__":
         package = Path(folder).resolve().relative_to(Path.cwd())
         test = instrument(package)
         grouped = embedded_test(package)
+        for fail in (False, True):
+            with tempfile.TemporaryDirectory() as tmp:
+                queue_order(Path(sys.argv[1]).resolve(), grouped, Path(tmp), fail)
+        print("PASS stalled producer, ticket wrap, FIFO, full queue and blocked sender failure")
         with tempfile.TemporaryDirectory() as tmp:
             collect_during_sync(Path(sys.argv[1]).resolve(), test, Path(tmp))
         for flags in [(), ("--wal",), ("--wal-delta",), ("--wal-packed",), ("--wal-inline",)]:

@@ -1,6 +1,9 @@
 // A single worker owns the exclusive store. Readers keep using the last
 // published view while the next group is being appended and synced.
 mod pipeline;
+mod queue;
+
+use queue::{Inbox, Queue};
 
 use crate::{DbResult, Edit, Rows, Snapshot, Writer, disk::Log};
 use std::sync::{
@@ -53,6 +56,14 @@ impl Completion {
 struct Reply(Option<Arc<Completion>>);
 
 impl Reply {
+    fn pair() -> (Reply, Receipt) {
+        let completion = Arc::new(Completion {
+            status: Mutex::new(Status::Pending),
+            ready: Condvar::new(),
+        });
+        (Reply(Some(completion.clone())), Receipt(completion))
+    }
+
     fn send(mut self, result: DbResult<()>) {
         self.0.take().unwrap().finish(result);
     }
@@ -83,7 +94,7 @@ impl Receipt {
 }
 
 pub struct GroupedWriter {
-    queue: Option<SyncSender<Request>>,
+    queue: Arc<Queue>,
     view: Published,
     worker: Option<thread::JoinHandle<()>>,
     publisher: Option<thread::JoinHandle<()>>,
@@ -143,7 +154,7 @@ impl Writer {
             groups: 0,
         })));
         let published = view.clone();
-        let (queue, rx) = mpsc::sync_channel(limit);
+        let (queue, rx) = queue::bounded(limit);
         let (worker, publisher) = if pipelined {
             let (worker, publisher) = pipeline::start(self, rx, published, limit, max_wait_us)?;
             (worker, Some(publisher))
@@ -154,7 +165,7 @@ impl Writer {
             (worker, None)
         };
         Ok(GroupedWriter {
-            queue: Some(queue),
+            queue,
             view,
             worker: Some(worker),
             publisher,
@@ -168,16 +179,16 @@ impl Writer {
         }
     }
 
-    fn serve(mut self, rx: Receiver<Request>, published: Published, limit: usize, cap: usize) {
+    fn serve(mut self, mut rx: Inbox, published: Published, limit: usize, cap: usize) {
         let mut batch = Vec::new();
         let mut pages = crate::pager::Publication::default();
         let mut previous = 0;
         let mut last_burst = None;
-        while let Ok(first) = rx.recv() {
+        while let Some(first) = rx.recv() {
             let start = Instant::now();
             batch.push((first, Ok(())));
             while batch.len() < limit {
-                let Ok(req) = rx.try_recv() else {
+                let Some(req) = rx.try_recv() else {
                     break;
                 };
                 batch.push((req, Ok(())));
@@ -197,7 +208,7 @@ impl Writer {
                     if left.is_zero() {
                         break;
                     }
-                    let Ok(req) = rx.recv_timeout(left) else {
+                    let Some(req) = rx.recv_timeout(left) else {
                         break;
                     };
                     batch.push((req, Ok(())));
@@ -224,7 +235,7 @@ impl Writer {
                     if cap != 0 || applied == limit {
                         break;
                     }
-                    let Ok(req) = rx.try_recv() else {
+                    let Some(req) = rx.try_recv() else {
                         break;
                     };
                     batch.push((req, Ok(())));
@@ -306,17 +317,9 @@ impl GroupedWriter {
         if self.publisher.is_some() && self.view.read().map_err(|_| CLOSED)?.is_none() {
             return Err(CLOSED);
         }
-        let completion = Arc::new(Completion {
-            status: Mutex::new(Status::Pending),
-            ready: Condvar::new(),
-        });
-        let reply = Reply(Some(completion.clone()));
-        self.queue
-            .as_ref()
-            .ok_or(CLOSED)?
-            .send(Request { edits, reply })
-            .map_err(|_| CLOSED)?;
-        Ok(Receipt(completion))
+        let (reply, receipt) = Reply::pair();
+        self.queue.send(Request { edits, reply })?;
+        Ok(receipt)
     }
 
     pub fn write(&self, edits: Vec<Edit>) -> DbResult<()> {
@@ -326,7 +329,7 @@ impl GroupedWriter {
 
 impl Drop for GroupedWriter {
     fn drop(&mut self) {
-        drop(self.queue.take());
+        self.queue.finish();
         if let Some(worker) = self.worker.take() {
             let _ = worker.join();
         }

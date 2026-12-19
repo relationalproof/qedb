@@ -179,6 +179,50 @@ fn refill(writer: Writer, fail: bool, adaptive: bool) {
     println!("done");
 }
 
+// In the instrumented build the parent pauses ticket one, then holds
+// the first sync while the next three requests fill the queue.
+fn queue_order(writer: Writer, fail: bool) {
+    let db = std::sync::Arc::new(writer.into_grouped(3).unwrap());
+    let first_db = db.clone();
+    let first = std::thread::spawn(move || first_db.submit(vec![Edit::Update(0, 1)]).unwrap());
+    rendezvous("started");
+    let second = db.submit(vec![Edit::Update(0, 2)]).unwrap();
+    let third = db.submit(vec![Edit::Increment(0, 4)]).unwrap();
+    rendezvous("queued");
+    let first = first.join().unwrap();
+    let mut pending = vec![first, second, third];
+    for _ in 0..3 {
+        pending.push(db.submit(vec![Edit::Increment(0, 1)]).unwrap());
+    }
+    assert_eq!(db.get(0), Ok(Some(0)));
+    let mut blocked = Vec::new();
+    for _ in 0..6 {
+        let handle = db.clone();
+        blocked.push(std::thread::spawn(move || {
+            let result = handle.submit(vec![Edit::Increment(0, 100)]);
+            if fail {
+                assert!(result.is_err());
+            } else {
+                result.unwrap().wait().unwrap();
+            }
+        }));
+    }
+    rendezvous("full");
+    for handle in blocked {
+        handle.join().unwrap();
+    }
+    for receipt in pending {
+        assert_eq!(receipt.wait().is_err(), fail);
+    }
+    if fail {
+        assert!(db.get(0).is_err());
+    } else {
+        assert_eq!(db.get(0), Ok(Some(609)));
+        assert_eq!(db.published_groups(), Ok(4));
+    }
+    println!("done");
+}
+
 fn main() {
     let mut args = std::env::args().skip(1);
     let path = args.next().unwrap();
@@ -199,6 +243,10 @@ fn main() {
         Writer::open(&path, format)
     }
     .unwrap();
+    if policy == "queue" {
+        queue_order(writer, fail);
+        return;
+    }
     if action == "counts" || action == "receipts" {
         let db = match policy.as_str() {
             "pipeline" => writer.into_pipelined(2),

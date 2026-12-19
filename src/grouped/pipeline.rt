@@ -1,6 +1,6 @@
 // The preparation thread owns the candidate tree. Only the publisher
 // can touch the file, change the reader view or complete receipts.
-use super::{CLOSED, DbResult, Published, Receiver, Request, SyncSender, Writer, mpsc, thread};
+use super::{CLOSED, DbResult, Inbox, Published, Receiver, Request, SyncSender, Writer, mpsc, thread};
 use crate::{
     disk::{Record, Store},
     pager::{FrozenPages, Publication},
@@ -19,13 +19,13 @@ struct Window {
 }
 
 impl Window {
-    fn receive(&self, requests: &Receiver<Request>, count: usize) -> Option<Request> {
+    fn receive(&self, requests: &mut Inbox, count: usize) -> Option<Request> {
         let us = crate::layout::collection_budget(self.service_us, self.cap, count, self.burst);
         let left = Duration::from_micros(us as u64).checked_sub(self.end.elapsed())?;
         if left.is_zero() {
             return None;
         }
-        requests.recv_timeout(left).ok()
+        requests.recv_timeout(left)
     }
 }
 
@@ -37,7 +37,7 @@ struct Group {
 
 pub(super) fn start(
     mut writer: Writer,
-    requests: Receiver<Request>,
+    requests: Inbox,
     view: Published,
     limit: usize,
     cap: usize,
@@ -63,12 +63,12 @@ pub(super) fn start(
 
 fn prepare(
     mut writer: Writer,
-    requests: Receiver<Request>,
+    mut requests: Inbox,
     limit: usize,
     permit: Receiver<Option<Window>>,
     send: SyncSender<Group>,
 ) {
-    while let Ok(first) = requests.recv() {
+    while let Some(first) = requests.recv() {
         let base = writer.view.rows.pager.len();
         let mut pages = Publication::default();
         let mut replies = Vec::new();
@@ -85,8 +85,8 @@ fn prepare(
             while replies.len() < limit {
                 let request = next
                     .take()
-                    .or_else(|| requests.try_recv().ok())
-                    .or_else(|| window.as_ref()?.receive(&requests, replies.len()));
+                    .or_else(|| requests.try_recv())
+                    .or_else(|| window.as_ref()?.receive(&mut requests, replies.len()));
                 let Some(req) = request else { break };
                 let result = writer.apply_batch(&req.edits, Some(&mut pages));
                 replies.push((req, result));

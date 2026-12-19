@@ -1,0 +1,181 @@
+// Bounded multi-producer queue. A ticket determines both the slot and
+// which lap owns it. An earlier producer can be descheduled after taking
+// its ticket, so a later lap must wait even if the slot looks empty.
+use super::{Arc, CLOSED, Condvar, DbResult, Duration, Mutex, Reply, Request};
+use crate::layout::advance_ticket;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+struct Blocked {
+    ticket: u64,
+    request: Request,
+    admitted: Reply,
+}
+
+struct State {
+    ticket: u64,
+    request: Option<Request>,
+    blocked: Vec<Blocked>,
+    waiting: bool,
+    closed: bool,
+}
+
+struct Slot {
+    state: Mutex<State>,
+    changed: Condvar,
+}
+
+pub(super) struct Queue {
+    next: AtomicU64,
+    last: u64,
+    slots: Vec<Slot>,
+}
+
+pub(super) struct Inbox {
+    queue: Arc<Queue>,
+    head: u64,
+}
+
+pub(super) fn bounded(limit: usize) -> (Arc<Queue>, Inbox) {
+    // End the sequence on a complete lap, even at odd capacities.
+    let width = limit as u64;
+    let last = u64::MAX - (u64::MAX % width + 1) % width;
+    let start = 0;
+    let mut slots = Vec::with_capacity(limit);
+    for i in 0..limit {
+        slots.push(Slot {
+            state: Mutex::new(State {
+                ticket: start + i as u64,
+                request: None,
+                blocked: Vec::new(),
+                waiting: false,
+                closed: false,
+            }),
+            changed: Condvar::new(),
+        });
+    }
+    let queue = Arc::new(Queue {
+        next: AtomicU64::new(start),
+        last,
+        slots,
+    });
+    (queue.clone(), Inbox { queue, head: start })
+}
+
+impl Queue {
+    fn slot(&self, ticket: u64) -> &Slot {
+        &self.slots[(ticket % self.slots.len() as u64) as usize]
+    }
+
+    pub(super) fn send(&self, request: Request) -> DbResult<()> {
+        // Only the ticket order is shared here. Each slot's mutex
+        // synchronizes the request and its subsequent reuse.
+        let ticket = if self.last == u64::MAX {
+            // Natural overflow ends a complete lap at power-of-two widths.
+            self.next.fetch_add(1, Ordering::Relaxed)
+        } else {
+            self.next
+                .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| {
+                    Some(advance_ticket(n, 1, self.last))
+                })
+                .unwrap()
+        };
+        let slot = self.slot(ticket);
+        let mut state = slot.state.lock().unwrap();
+        if state.closed {
+            return Err(CLOSED);
+        }
+        if state.ticket != ticket {
+            // Leave the request with the slot, but keep submit blocked
+            // until the consumer grants this specific ticket its turn.
+            let (admitted, wait) = Reply::pair();
+            state.blocked.push(Blocked { ticket, request, admitted });
+            drop(state);
+            return wait.wait();
+        }
+        state.request = Some(request);
+        let wake = std::mem::take(&mut state.waiting);
+        drop(state);
+        if wake {
+            slot.changed.notify_one();
+        }
+        Ok(())
+    }
+
+    fn close(&self, discard: bool) {
+        for slot in &self.slots {
+            let mut state = slot.state.lock().unwrap();
+            state.closed = true;
+            let blocked = std::mem::take(&mut state.blocked);
+            let abandoned = if discard { state.request.take() } else { None };
+            let wake = std::mem::take(&mut state.waiting);
+            drop(state);
+            if wake {
+                slot.changed.notify_one();
+            }
+            drop(blocked);
+            drop(abandoned);
+        }
+    }
+
+    // The last writer handle is gone. No producer can still be
+    // submitting, so all accepted tickets can drain in order.
+    pub(super) fn finish(&self) {
+        self.close(false);
+    }
+}
+
+impl Inbox {
+    pub(super) fn recv(&mut self) -> Option<Request> {
+        self.take(None)
+    }
+
+    pub(super) fn try_recv(&mut self) -> Option<Request> {
+        self.take(Some(Duration::ZERO))
+    }
+
+    pub(super) fn recv_timeout(&mut self, timeout: Duration) -> Option<Request> {
+        self.take(Some(timeout))
+    }
+
+    fn take(&mut self, timeout: Option<Duration>) -> Option<Request> {
+        let slot = self.queue.slot(self.head);
+        let mut state = slot.state.lock().unwrap();
+        if state.request.is_none() && !state.closed {
+            if let Some(left) = timeout {
+                if left.is_zero() {
+                    return None;
+                }
+                state.waiting = true;
+                state = slot.changed.wait_timeout_while(state, left, |s| {
+                    s.request.is_none() && !s.closed
+                }).unwrap().0;
+            } else {
+                while state.request.is_none() && !state.closed {
+                    state.waiting = true;
+                    state = slot.changed.wait(state).unwrap();
+                }
+            }
+        }
+        let request = state.request.take()?;
+        let width = self.queue.slots.len() as u64;
+        state.ticket = advance_ticket(self.head, width, self.queue.last);
+        self.head = advance_ticket(self.head, 1, self.queue.last);
+        // Later laps can arrive out of order. Only the next ticket may
+        // move into the slot. Its producer need not run before we proceed.
+        if let Some(i) = state.blocked.iter().position(|b| b.ticket == state.ticket) {
+            let blocked = state.blocked.swap_remove(i);
+            state.request = Some(blocked.request);
+            drop(state);
+            blocked.admitted.send(Ok(()));
+        }
+        Some(request)
+    }
+}
+
+impl Drop for Inbox {
+    fn drop(&mut self) {
+        // On failure, release blocked producers and resolve queued
+        // receipts even when the writer handle remains alive.
+        self.queue.close(true);
+    }
+}

@@ -169,6 +169,8 @@ def study(path, label, revision):
                 metrics["open"] = summary([r["open_ns"] for r in opens], repeats)
             if name == "Adaptive":
                 name = f"Adaptive {data['adaptive_us']} µs"
+            elif name == "Prior inline adaptive":
+                name = "Prior QI06 adaptive " + data["prior_inline"].removeprefix("mixed-")
             elif name == "Prior inline":
                 name = "Prior QI06 " + data["prior_inline"].removeprefix("mixed-")
             elif name == "Prior" and kind == "WAL":

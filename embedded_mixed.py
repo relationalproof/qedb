@@ -103,7 +103,7 @@ def main():
     parser.add_argument("--prior-inline", type=Path,
                         help="compare a QI06 runner with a publication counter in immediate mode")
     parser.add_argument("--prior-adaptive", action="store_true",
-                        help="compare the prior runner with the same adaptive wait cap")
+                        help="also apply the adaptive wait cap to --prior and --prior-inline")
     parser.add_argument("--prior-compact", action="append", type=Path, default=[],
                         help="also measure this prior mixed executable in compact mode, repeatable")
     parser.add_argument("--compact", action="store_true", help="compare column compression and time both native opens")
@@ -124,8 +124,8 @@ def main():
         parser.error("prior runner comparisons require at most 169 simultaneous writes per group")
     if args.prior_inline and not args.inline:
         parser.error("--prior-inline requires --inline")
-    if args.prior_adaptive and not (args.prior and args.adaptive_us):
-        parser.error("--prior-adaptive requires --prior and --adaptive-us")
+    if args.prior_adaptive and not ((args.prior or args.prior_inline) and args.adaptive_us):
+        parser.error("--prior-adaptive requires --adaptive-us and either --prior or --prior-inline")
     prior_compact = {"Compact " + exe.name.removeprefix("mixed-"): exe.resolve()
                      for exe in args.prior_compact}
     if len(prior_compact) != len(args.prior_compact):
@@ -156,7 +156,7 @@ def main():
             parser.error("--adaptive-us must be in 1..1000")
         data["adaptive_us"] = args.adaptive_us
         engines["Adaptive"] = ([MIXED], "native")
-        if args.prior_adaptive:
+        if args.prior_adaptive and args.prior:
             engines["Prior adaptive"] = ([args.prior.resolve()], "native")
     if args.pipelined:
         engines["Pipelined"] = ([MIXED], "native")
@@ -169,6 +169,8 @@ def main():
             engines["Prior inline"] = ([args.prior_inline.resolve()], "inline")
         if args.adaptive_us:
             engines["Inline adaptive"] = ([MIXED], "inline")
+            if args.prior_adaptive and args.prior_inline:
+                engines["Prior inline adaptive"] = ([args.prior_inline.resolve()], "inline")
         if args.pipelined:
             engines["Inline pipeline"] = ([MIXED], "inline")
             if args.adaptive_us:
@@ -212,7 +214,7 @@ def main():
                                 invocation.append("index")
                             if name in ("Adaptive pipeline", "Inline adaptive pipeline"):
                                 invocation.extend(["adaptive-pipeline", str(args.adaptive_us)])
-                            if name in ("Adaptive", "Prior adaptive", "Inline adaptive"):
+                            if name in ("Adaptive", "Prior adaptive", "Inline adaptive", "Prior inline adaptive"):
                                 invocation.extend(["adaptive", str(args.adaptive_us)])
                             compact = name == "Compact" or name in prior_compact
                             profiled = args.compact and (name == "QEDB" or compact)

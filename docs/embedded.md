@@ -188,3 +188,24 @@ The worker refreshes that index from the final committed state.
 
 See the [mixed workload study](../results/embedded-mixed.md) for
 throughput, write latency and the number of requests per publication.
+
+### Adaptive collection
+
+To allow a brief wait during bursts, replace `writer.into_grouped(64)?`
+with `writer.into_adaptive(64, 250)?`. The second argument is a maximum
+collection budget in microseconds from 0 through 1,000. Zero selects
+immediate grouping. Queue depth and group capacity still use the first
+argument. The API preserves the same ordering, receipt and sync rules.
+
+The worker first drains ready requests. If there is still space, it can
+wait when two or more requests are ready or when a multi-request group
+with a successful nonempty request just finished within the configured
+window. It uses the smaller of the cap and one sixteenth of the preceding
+group's measured service time. Service includes applying edits, publishing
+and refreshing the reader view. A single deadline starts when the worker
+takes the first request. Further arrivals never restart it. The first
+group and isolated requests after idle have no deliberate delay.
+
+This budget bounds the requested wait. Queueing, operating system
+scheduling and file sync are separate costs. See the [adaptive results](../results/embedded-mixed-adaptive.md)
+for the throughput and write latency tradeoff.

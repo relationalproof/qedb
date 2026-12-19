@@ -66,7 +66,7 @@ still leave its own complete group recoverable. The tests require all
 previously acknowledged groups to survive, and exclude later staged
 groups from recovery. Background publication has no end-to-end proof.
 
-The [proof test](../check_proof.py) checks ten deliberately broken builds.
+The [proof test](../check_proof.py) checks eleven deliberately broken builds.
 Rattle must reject a split that drops an entry, an overflow check that
 ignores an earlier maximum, a merge that omits the left prefix offset and
 a recovery decision that accepts an unvalidated previous group. It must
@@ -80,6 +80,14 @@ frames needed for an incoming batch plus previously buffered updates.
 The [storage tests](../check.py) exercise damage to each half of a
 two-frame group and short writes. Atomic recovery of arbitrary files
 remains outside this arithmetic proof.
+
+The eleventh mutant doubles the fraction of service time available for
+group collection. Rattle checks that `collection_budget` returns zero
+for an isolated request and the smaller of the caller cap and one
+sixteenth of the preceding service time during a burst. Deciding when
+a burst is active, measuring time and enforcing the deadline remain
+outside the arithmetic contract. The publication tests below exercise
+both immediate and adaptive collection.
 
 The `increment` contract requires the exact mathematical sum
 when it fits a signed 64-bit integer and rejection otherwise.

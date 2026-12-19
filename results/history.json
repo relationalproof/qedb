@@ -46,5 +46,6 @@
   ["queue-disk.json", "Ticket queue", "a9291f3"],
   ["handoff-disk.json", "Caller handoff", "c2bba68"],
   ["burst-disk.json", "Burst waits", "a7c9d4a"],
-  ["burst-reads.json", "Burst waits", "a7c9d4a"]
+  ["burst-reads.json", "Burst waits", "a7c9d4a"],
+  ["pipeline-arrivals.json", "Pipeline arrivals", "b832aa2"]
 ]

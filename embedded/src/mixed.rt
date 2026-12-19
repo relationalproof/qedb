@@ -10,10 +10,16 @@ fn main() {
     let mut args = std::env::args().skip(1);
     let path = args.next().unwrap();
     let trace = args.next().unwrap();
-    let mode = args.next().unwrap();
+    let mut mode = args.next().unwrap();
+    let format = if mode == "inline" {
+        mode = args.next().unwrap();
+        Format::Inline
+    } else {
+        Format::Delta
+    };
     if mode == "verify" {
         let mut oracle = mixed_driver::Oracle::open(&trace);
-        let db = qedb_embed::Snapshot::open(&path, Format::Delta).unwrap();
+        let db = qedb_embed::Snapshot::open(&path, format).unwrap();
         let mut cursor = db.scan(i64::MIN, i64::MAX);
         while let Some((id, value)) = cursor.next() {
             oracle.row(id, value);
@@ -26,9 +32,9 @@ fn main() {
     let mode = args.next();
     let start = std::time::Instant::now();
     let mut writer = if mode.as_deref() == Some("compact") {
-        Writer::open_compact(&path, Format::Delta)
+        Writer::open_compact(&path, format)
     } else {
-        Writer::open(&path, Format::Delta)
+        Writer::open(&path, format)
     }
     .unwrap();
     if matches!(mode.as_deref(), Some("plain" | "compact")) {
@@ -42,6 +48,9 @@ fn main() {
         match mode.as_deref() {
             None | Some("index" | "compact" | "plain") => writer.into_grouped(limit),
             Some("pipeline") => writer.into_pipelined(limit),
+            Some("adaptive-pipeline") => {
+                writer.into_adaptive_pipeline(limit, args.next().unwrap().parse().unwrap())
+            }
             Some("adaptive") => writer.into_adaptive(limit, args.next().unwrap().parse().unwrap()),
             _ => panic!("unknown mode"),
         }
@@ -64,7 +73,7 @@ fn main() {
     });
     let groups = db.published_groups().unwrap();
     // Cross-check the independent counter on one-frame QD04 groups.
-    if limit <= 169 {
+    if format == Format::Delta && limit <= 169 {
         assert_eq!(size() - before, groups * 4096);
     }
     println!("{}", groups);

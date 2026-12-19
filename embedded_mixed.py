@@ -17,7 +17,7 @@ from pathlib import Path
 
 from bench import build_turso
 from embedded_writes import BASE, BUILD
-from session_reads import seed
+from session_reads import seed, seed_native
 
 MIXED = BASE / "bazel-bin/embedded/mixed"
 
@@ -98,6 +98,8 @@ def main():
                         help="also measure this prior mixed executable in compact mode, repeatable")
     parser.add_argument("--compact", action="store_true", help="compare column compression and time both native opens")
     parser.add_argument("--skip-index", action="store_true", help="omit the indexed variant")
+    parser.add_argument("--inline", action="store_true", help="include QI06 on the same key trace")
+    parser.add_argument("--read-pct", type=int, nargs="+", choices=(0, 50, 95), default=[95, 50])
     parser.add_argument("--pipelined", action="store_true", help="also prepare one group during WAL sync")
     parser.add_argument("--serial", action="store_true", help="include QEDB with one sync per call")
     parser.add_argument("--adaptive-us", type=int, help="also measure adaptive grouping with this wait cap")
@@ -142,6 +144,16 @@ def main():
             engines["Prior adaptive"] = ([args.prior.resolve()], "native")
     if args.pipelined:
         engines["Pipelined"] = ([MIXED], "native")
+    if args.pipelined and args.adaptive_us:
+        engines["Adaptive pipeline"] = ([MIXED], "native")
+    if args.inline:
+        engines["Inline"] = ([MIXED], "inline")
+        if args.adaptive_us:
+            engines["Inline adaptive"] = ([MIXED], "inline")
+        if args.pipelined:
+            engines["Inline pipeline"] = ([MIXED], "inline")
+            if args.adaptive_us:
+                engines["Inline adaptive pipeline"] = ([MIXED], "inline")
     if args.serial:
         engines["Serial"] = ([MIXED], "native")
     with tempfile.TemporaryDirectory(dir=BUILD) as tmp:
@@ -149,16 +161,20 @@ def main():
         seed(folder, args.rows)
         data["seed_bytes"] = {name: (folder / name).stat().st_size
                               for name in ("native", "sqlite", "turso")}
+        if args.inline:
+            seed_native(folder / "inline", args.rows, "--wal-inline")
+            if (folder / "inline").stat().st_size != data["seed_bytes"]["native"]:
+                raise ValueError("mismatched QI06 and QD04 seed sizes")
         data["seed_layout"] = inspect_seed(folder, args.rows)
         print("seed layout", data["seed_layout"], flush=True)
         print("seed bytes", data["seed_bytes"], flush=True)
         trace = folder / "trace"
         oracle = folder / "expected"
         for n in args.workers:
-            for ratio in (19, 1):
+            for reads in args.read_pct:
+                ratio = reads // (100 - reads)
                 save_oracle(oracle, make_trace(trace, n, args.rows, args.writes, ratio))
                 ops = args.writes * (ratio + 1) * n
-                reads = ratio * 100 // (ratio + 1)
                 samples = {name: [] for name in engines}
                 names = list(engines)
                 for rep in range(args.repeats):
@@ -169,12 +185,15 @@ def main():
                         with tempfile.TemporaryDirectory(dir=folder) as run:
                             path = Path(run) / "db"
                             shutil.copyfile(folder / source, path)
-                            invocation = [*cmd, path, trace, str(n), str(limit)]
-                            if name == "Pipelined":
+                            flags = ["inline"] if source == "inline" else []
+                            invocation = [*cmd, path, trace, *flags, str(n), str(limit)]
+                            if name in ("Pipelined", "Inline pipeline"):
                                 invocation.append("pipeline")
                             if name == "Indexed":
                                 invocation.append("index")
-                            if name in ("Adaptive", "Prior adaptive"):
+                            if name in ("Adaptive pipeline", "Inline adaptive pipeline"):
+                                invocation.extend(["adaptive-pipeline", str(args.adaptive_us)])
+                            if name in ("Adaptive", "Prior adaptive", "Inline adaptive"):
                                 invocation.extend(["adaptive", str(args.adaptive_us)])
                             compact = name == "Compact" or name in prior_compact
                             profiled = args.compact and (name == "QEDB" or compact)
@@ -186,11 +205,11 @@ def main():
                             if profiled and extra["open_ns"] <= 0:
                                 raise ValueError("invalid open duration")
                             ns, writes, p50, p99, groups, rss = counters
-                            if (rss <= 0 or ns <= 0 or writes != n * args.writes or not 0 < p50 <= p99
+                            if (rss <= 0 or ns <= 0 or writes != n * args.writes or not 0 < p50 <= p99 <= ns
                                     or not 0 < groups <= writes <= groups * min(limit, n)):
                                 raise ValueError(f"bad counters for {name}: {raw}")
                             verifier = [MIXED] if source == "native" else cmd
-                            subprocess.run([*verifier, path, oracle, "verify", str(args.rows)],
+                            subprocess.run([*verifier, path, oracle, *flags, "verify", str(args.rows)],
                                            check=True, timeout=300)
                             samples[name].append(dict(ns=ns, groups=groups, p50_ns=p50, p99_ns=p99, rss_kib=rss, **extra))
                             print(n, reads, rep, name, round(ops*1e9/ns), groups, flush=True)

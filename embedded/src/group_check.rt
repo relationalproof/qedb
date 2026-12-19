@@ -477,10 +477,12 @@ fn main() {
         }
         let next = handles.pop().unwrap();
         if fail {
+            // A failed publication overrides even the two edit errors.
+            // The untouched successor instead loses its publisher.
             for handle in handles {
-                assert!(handle.join().unwrap().is_err());
+                assert_eq!(handle.join().unwrap(), Err("QEDB I/O error"));
             }
-            assert!(next.join().unwrap().is_err());
+            assert_eq!(next.join().unwrap(), Err("group writer closed, reopen database"));
             assert!(db.get(0).is_err());
         } else {
             let mut results = handles.into_iter().map(|handle| handle.join().unwrap());

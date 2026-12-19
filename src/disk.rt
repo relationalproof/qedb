@@ -447,13 +447,13 @@ impl Store {
             file.read_exact(&mut headers).map_err(|_| BAD)?;
             let a = Head::decode(&headers[..BLOCK], 0, format);
             let b = Head::decode(&headers[BLOCK..], 1, format);
-            // decode compares the full canonical block, including zero padding.
-            if format == Format::Inline {
-                header_ends = [
-                    a.as_ref().map_or(BLOCK, |(_, tail)| Head::extent(tail)),
-                    b.as_ref().map_or(BLOCK, |(_, tail)| Head::extent(tail)),
-                ];
-            }
+            // Decode checks the entire canonical block, including padding.
+            // Only a valid slot has a known zero suffix. Replace every byte
+            // of an invalid slot the first time it becomes the target.
+            header_ends = [
+                a.as_ref().map_or(BLOCK, |(_, tail)| Head::extent(tail)),
+                b.as_ref().map_or(BLOCK, |(_, tail)| Head::extent(tail)),
+            ];
             let selected = match (a, b) {
                 (Some(x), Some(y))
                     if layout::prefer_first(
@@ -1019,7 +1019,9 @@ impl Store {
             digest: self.digest,
         };
         let target = 1 - self.active;
-        let end = if self.format == Format::Inline { Head::extent(&self.delta) } else { BLOCK };
+        // flush_changes keeps a tail only for QI06. All other formats
+        // publish a 32-byte prefix over an already zeroed suffix.
+        let end = Head::extent(&self.delta);
         let size = layout::header_prefix(self.header_ends[target], end);
         let header = head.encode_prefix(target, self.format, &self.delta, size);
         write_blocks(&self.file, target, &header)?;

@@ -113,15 +113,16 @@ def inline_sizes(db, seed_size, groups, full=False):
     return sizes
 
 
-def barriers(fmt, pages, transactions):
+def barriers(fmt, pages, transactions, *, full=False):
+    header = BLOCK if full else 32
     body = (pages + 1) * BLOCK
     if fmt == "QH02":
-        return [body, BLOCK] * transactions
+        return [body, header] * transactions
     if fmt == "QI06":
         raise ValueError("use inline_sizes for variable-length publications")
     if fmt != "QW03":
         body = BLOCK
-    return [0] + [body + BLOCK] * transactions
+    return [0] + [body + header] * transactions
 
 
 def compare(args, folder, fmt, pages, seed, keys):
@@ -159,10 +160,11 @@ def compare(args, folder, fmt, pages, seed, keys):
                                           system_us=round((after.ru_stime-before.ru_stime)*1e6)))
             else:
                 if fmt == "QI06":
-                    full = name == "prior" and not args.prior_prefix
+                    full = name == "prior" and not (args.prior_prefix or args.prior_all_prefix)
                     sizes = [0] + inline_sizes(db, len(seed), [pages] * args.transactions, full)
                 else:
-                    sizes = barriers(fmt, pages, args.transactions)
+                    sizes = barriers(fmt, pages, args.transactions,
+                                     full=name == "prior" and not args.prior_all_prefix)
                 samples[name] = parse_trace(trace.read_text().splitlines(), sizes)
             actual = subprocess.check_output([engine, *flags, "--read-only", "--check"],
                                              input=SCAN + ";", text=True, timeout=30)
@@ -187,6 +189,8 @@ def main():
     parser.add_argument("--prior", type=Path, required=True, help="earlier QEDB executable")
     parser.add_argument("--prior-prefix", action="store_true",
                         help="expect short QI06 headers from the earlier executable too")
+    parser.add_argument("--prior-all-prefix", action="store_true",
+                        help="expect short headers in all formats from the earlier executable")
     parser.add_argument("--strace", default="strace")
     parser.add_argument("--dir", type=Path, default=Path("build"))
     parser.add_argument("--transactions", type=int, default=8)

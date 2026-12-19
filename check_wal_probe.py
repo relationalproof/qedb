@@ -28,15 +28,19 @@ def check_frame_trace():
     seek = 'lseek(3, 8192, SEEK_SET) = 8192 <0.000004>'
     sync = 'fsync(3) = 0 <0.001234>'
     body = 'write(3, ""..., 8192) = 8192 <0.000005>'
-    header = 'pwrite64(3, ""..., 4096, 0) = 4096 <0.000007>'
+    header = 'pwrite64(3, ""..., 32, 0) = 32 <0.000007>'
+    old = header.replace("32", "4096")
+    assert parse_trace([sync, body, old, sync], barriers("QW03", 1, 1, full=True))[
+        "bytes_between_syncs"] == [0, 12288]
+    assert barriers("QD04", 1, 2) == barriers("QP05", 1, 2) == [0, 4128, 4128]
     lines = [seek, sync, body, header, sync]
     expected = barriers("QW03", 1, 1)
     assert parse_trace(lines, expected) == dict(
         calls=dict(lseek=1, write=1, pwrite64=1, fsync=2),
-        bytes_between_syncs=[0, 12288], write_us=12, sync_us=[1234, 1234])
+        bytes_between_syncs=[0, 8224], write_us=12, sync_us=[1234, 1234])
     assert parse_trace([body, sync, header, sync], barriers("QH02", 1, 1))[
-        "bytes_between_syncs"] == [8192, 4096]
-    for bad in (lines[:-1], lines + [header], [body, sync, header, sync],
+        "bytes_between_syncs"] == [8192, 32]
+    for bad in ([sync, body, old, sync], lines[:-1], lines + [header], [body, sync, header, sync],
                 lines + ["truncated"], [sync, body.replace("= 8192", "= 1"), header, sync],
                 [sync, body, header, sync.replace("= 0", "= -1 EIO")]):
         try:
@@ -79,7 +83,7 @@ def compare_barriers():
         order.append((runner, mode))
         if corrupt and runner == "data":
             db.write_bytes(b"X" + db.read_bytes()[1:])
-        return CompletedProcess(cmd, 0, "20 4096", "2 8192 15")
+        return CompletedProcess(cmd, 0, "20 4096", "2 4128 15" if mode == "packed" else "2 8192 15")
 
     with tempfile.TemporaryDirectory() as tmp, patch.object(inline_probe.subprocess, "run", run), \
             patch.object(inline_probe, "inline_sizes", return_value=[45, 8192]), \

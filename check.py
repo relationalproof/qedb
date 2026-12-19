@@ -40,6 +40,37 @@ def compare(statements):
     assert run("\n".join(statements), "--check") == expected
 
 
+def test_header_reuse(folder):
+    # A valid short prefix over a damaged suffix would be rejected on
+    # reopen. Require a full rewrite for that slot and canonical bytes.
+    db = folder / "reuse.qedb"
+    for flag in ("", "--wal", "--wal-delta", "--wal-packed", "--wal-inline"):
+        args = ["--db", db, "--check"] + ([flag] if flag else [])
+        db.unlink(missing_ok=True)
+        run(CREATE + "INSERT INTO kv VALUES(0,0);", *args)
+        for i in (1, 2):
+            prior = db.read_bytes()
+            run(f"UPDATE kv SET value={i} WHERE id=0;", *args)
+            current = db.read_bytes()
+            changed, = [s for s in (0, 1) if current[s*4096:(s+1)*4096] != prior[s*4096:(s+1)*4096]]
+            for slot in (0, 1):
+                clean, value = (prior, i-1) if slot == changed else (current, i)
+                retry = "UPDATE kv SET value=value+10 WHERE id=0;"
+                db.write_bytes(clean)
+                run(retry, *args)
+                reference = db.read_bytes()
+                for offset in (512, 4095):
+                    damaged = bytearray(current)
+                    damaged[slot*4096 + offset] = 123
+                    db.write_bytes(damaged)
+                    assert run(SCAN, *args, "--read-only") == f"0|{value}\n"
+                    run(retry, *args)
+                    assert db.read_bytes() == reference
+                    assert run(SCAN, *args, "--read-only") == f"0|{value+10}\n"
+            db.write_bytes(current)
+    print("PASS both header slots, damaged padding, canonical retry and reopen in all formats")
+
+
 def test_prepared():
     setup = f"prepare 0 {CREATE}\nrun 0\nprepare 255 INSERT INTO kv VALUES(?,?)\n"
     source = setup + "run 255 +3 -4\nprepare 255 SELECT value FROM kv WHERE id=?;\nrun 255 3"
@@ -1412,6 +1443,7 @@ if __name__ == "__main__":
     test_prepared()
     test_range_matrix()
     with tempfile.TemporaryDirectory() as tmp:
+        test_header_reuse(Path(tmp))
         folder = Path(tmp)
         test_files(folder)
         test_pager(folder)

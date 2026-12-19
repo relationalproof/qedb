@@ -92,7 +92,7 @@ def compare(exe, folder, rows, txns, batch, repeats, alternate=None):
                                     text=True, check=True, timeout=120)
             ns, growth = map(int, result.stdout.split())
             calls, written, *syncs = map(int, result.stderr.split())
-            expected_bytes = 4096*txns + growth
+            expected_bytes = 32*txns + growth
             if mode == "inline":
                 expected_bytes = sum(inline_sizes(db, (folder / mode).stat().st_size, groups)[1:])
             if (len(syncs) != txns or min(syncs) <= 0 or sum(syncs) > ns or

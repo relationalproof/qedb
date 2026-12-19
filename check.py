@@ -1264,8 +1264,9 @@ def test_image_batches(folder):
 
     db = folder / "image-batches.qedb"
     args = ("--db", db, "--wal")
-    run("BEGIN;" + CREATE + "".join(f"INSERT INTO kv VALUES({i},0);" for i in range(16384))
-        + "COMMIT;", *args)
+    load = ("BEGIN;" + CREATE + "".join(f"INSERT INTO kv VALUES({i},0);" for i in range(16384))
+            + "COMMIT;")
+    run(load, *args)
     seed = db.read_bytes()
     # One edit per leaf forces exactly the requested number of QW03
     # images regardless of how the tree split during construction.
@@ -1305,6 +1306,25 @@ def test_image_batches(folder):
         assert run("SELECT sum(value) FROM kv;", *args, "--check") == "0\n"
         run(sql, *args)
         assert db.read_bytes() == data
+    # The failed image batch borrows the delta buffer after flushing
+    # the first transaction. Only that earlier update may be published.
+    update = "UPDATE kv SET value=9 WHERE id=1;"
+    dense = "BEGIN;" + "".join(f"UPDATE kv SET value=1 WHERE id={i};"
+                               for i in range(0, 16384, 2)) + "COMMIT;"
+    for mode in ("--wal-delta", "--wal-packed", "--wal-inline"):
+        db = folder / f"mixed{mode}.qedb"
+        args = ("--db", db, mode)
+        run(load, *args)
+        limit = db.stat().st_size + (1 + 32)*4096 + 1
+        child = subprocess.run([ENGINE, *args, "--group-commit", "8"], input=update + dense,
+                               text=True, capture_output=True, timeout=10, preexec_fn=restrict_writer)
+        assert child.returncode == 1 and "I/O error" in child.stderr, child
+        assert db.stat().st_size == limit
+        assert run(SCAN, *args, "--check") == "".join(f"{i}|{9 if i == 1 else 0}\n" for i in range(16384))
+        run(dense, *args)
+        assert run(SCAN, *args, "--check") == "".join(
+            f"{i}|{9 if i == 1 else int(i%2 == 0)}\n" for i in range(16384))
+    print("PASS pending deltas survive failed page batches and retry in all delta formats")
     print("PASS image batch boundaries, write counts, short writes and byte-identical retries")
 
 

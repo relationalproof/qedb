@@ -22,8 +22,41 @@ def summary(values, count, reciprocal=None, *, allow_zero=False):
     return [low, mid, high]
 
 
+def reply_studies(data, path, label, revision):
+    repeats, rows, ops = data["repeats"], data["rows"], data["operations"]
+    directory = data["directory"]
+    if (not data["pipelined"] or "adaptive_us" in data or repeats < 2 or repeats % 2
+            or min(rows, ops) < 1 or not data["samples"]):
+        raise ValueError("invalid paired pipeline study")
+    for case in data["samples"]:
+        workers, limit = case["workers"], case["limit"]
+        if (not 1 <= workers <= 256 or not 1 <= limit <= 65536 or ops % workers
+                or set(case["results"]) != {"prior", "current"}):
+            raise ValueError("invalid pipeline comparison")
+        series = {}
+        for key, name in (("prior", "Publisher only"), ("current", "Parallel replies")):
+            runs = case["results"][key]
+            if any(not r["p50_ns"] <= r["p99_ns"] <= r["ns"] or
+                   not r["groups"] <= ops <= r["groups"] * min(workers, limit) for r in runs):
+                raise ValueError("invalid pipeline latency or group count")
+            def metric(field, reciprocal=None):
+                return summary([r[field] for r in runs], repeats, reciprocal)
+            series[name] = dict(rate=metric("ns", ops * 1e9), p50=metric("p50_ns"),
+                                p99=metric("p99_ns"), group=metric("groups", ops),
+                                cpu=[v / ops for v in metric("cpu_us")], rss=metric("rss_kib"))
+        title = f"{workers} client{'s' if workers != 1 else ''} · Parallel replies · {directory}"
+        yield dict(kind="Mixed", title=title, detail=f"QI06 · Group limit {limit} · 0% reads",
+                   label=label, revision=revision, file=path.name, rows=rows, ops=ops,
+                   repeats=repeats, env=[data["platform"], None, None],
+                   key=["Replies", directory, workers, limit, rows, ops, data["platform"]],
+                   series=series)
+
+
 def study(path, label, revision):
     data = json.loads(path.read_text())
+    if data.get("parallel_replies"):
+        yield from reply_studies(data, path, label, revision)
+        return
     if "contention" in data:
         repeats, rows, writes = data["repeats"], data["rows"], data["writes"]
         batch = data["batch_size"]

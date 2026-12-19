@@ -678,6 +678,12 @@ def test_inline_wal(folder):
     assert len(spill) == base + 4096 and spill[:4096] == full[:4096]
     assert struct.unpack_from("<II", spill, base+4) == (5, 4092)
     assert run(SCAN, *args) == "1|2\n"
+    # A header-only write can cross the checkpoint policy on reopen
+    # when earlier batches already left reclaimable physical history.
+    assert run(SCAN, *args, "--auto-checkpoint", "1") == "1|2\n"
+    assert db.read_bytes() == spill
+    run(inc, *args, "--auto-checkpoint", "1")
+    assert db.stat().st_size == base and run(SCAN, *args) == "1|3\n"
     short_write(full, inc, base+4000, "1|1\n")
     db.write_bytes(full)
     run(inc, *args, "--auto-checkpoint", "1")

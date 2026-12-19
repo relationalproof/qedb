@@ -168,7 +168,7 @@ pub struct Store {
     active: usize,
     legacy: bool,
     format: Format,
-    opened_at: usize,
+    published_since_open: bool,
     published: usize,
     digest: u64,
     sync_before_reuse: bool,
@@ -500,7 +500,7 @@ impl Store {
                 active,
                 legacy,
                 format,
-                opened_at: blocks,
+                published_since_open: false,
                 published: blocks,
                 digest: 0,
                 sync_before_reuse: format != Format::Default && length != 0,
@@ -665,7 +665,8 @@ impl Store {
     }
 
     pub fn should_checkpoint(&self, pager: &Pager, threshold: usize) -> bool {
-        self.published > self.opened_at
+        // A QI06 publication can leave the physical block count unchanged.
+        self.published_since_open
             && self.published.saturating_sub(pager.compact_blocks()) >= threshold
     }
 
@@ -972,6 +973,7 @@ impl Store {
         self.file.sync_all().map_err(|_| IO)?;
         self.active = target;
         self.published = self.blocks;
+        self.published_since_open = true;
         self.digest = 0;
         Ok(())
     }

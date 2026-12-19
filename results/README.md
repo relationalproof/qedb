@@ -1,5 +1,10 @@
 # QEDB benchmarks
 
+See the [range sums and grouped commit study](study.md) for comparisons
+with prepared SQLite, including where QEDB exceeds 20× and where it is
+slower. The [study runner](../study.py) also measures the effect of
+changing the number of rows in each disk transaction.
+
 [Turso's concurrent write benchmarks](turso.md) compare SQLite and Turso
 using the upstream programs. The separate comparison below runs the same
 SQL transactions through all three batch interfaces.

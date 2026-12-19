@@ -104,3 +104,30 @@ pub fn add_summary(start: i64, low: i128, high: i128, total: i128) -> Option<i64
     }
     Some((initial + total) as i64)
 }
+
+// Concatenate ordered summaries. A prefix of the right child is shifted
+// by the entire sum of the left child, including when that sum is negative.
+// Each tuple is (total, minimum prefix, maximum prefix).
+#[total]
+pub fn concatenate(a: (i128, i128, i128), b: (i128, i128, i128)) -> Option<(i128, i128, i128)>
+    ensures sum { elim result [ Some s ↦ s.0 ≡ a.0 +ℤ b.0 | None ↦ ⊤ ] }
+    ensures lower {
+        elim result [ Some s ↦
+            (s.1 ≤ℤ a.1) × (s.1 ≤ℤ a.0 +ℤ b.1) ×
+            ((s.1 ≡ a.1) ⊎ (s.1 ≡ a.0 +ℤ b.1)) | None ↦ ⊤ ]
+    }
+    ensures upper {
+        elim result [ Some s ↦
+            (a.2 ≤ℤ s.2) × (a.0 +ℤ b.2 ≤ℤ s.2) ×
+            ((s.2 ≡ a.2) ⊎ (s.2 ≡ a.0 +ℤ b.2)) | None ↦ ⊤ ]
+    }
+    ensures complete {
+        pos 0 ≤ℤ a.0 +ℤ b.1 +ℤ pos (2 ^ 127) → a.0 +ℤ b.2 <ℤ pos (2 ^ 127) →
+        b.1 ≤ℤ b.0 → b.0 ≤ℤ b.2 → result ≢ None
+    }
+{
+    let low = a.0.checked_add(b.1)?;
+    let high = a.0.checked_add(b.2)?;
+    let total = a.0.checked_add(b.0)?;
+    Some((total, if low < a.1 { low } else { a.1 }, if high > a.2 { high } else { a.2 }))
+}

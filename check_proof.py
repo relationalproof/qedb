@@ -34,6 +34,8 @@ def main():
         reject(layout, package, "high > (i64::MAX as i128) - initial",
                "total > (i64::MAX as i128) - initial", "goal returns-clause-safe")
         print("PASS Rattle rejects a SUM guard that misses prefix overflow")
+        reject(layout, package, "a.0.checked_add(b.2)?", "b.2", "goal returns-clause-upper")
+        print("PASS Rattle rejects merging a right prefix without the left sum")
 
 
 if __name__ == "__main__":

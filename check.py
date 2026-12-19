@@ -434,6 +434,64 @@ def test_delta_stream(folder):
     print("PASS 3,200 mixed delta transactions, barriers, rollback and automatic checkpoints")
 
 
+def test_update_batches(folder):
+    db = folder / "batches.qedb"
+    args = ("--db", db, "--wal-delta", "--check")
+    seed = "BEGIN;" + CREATE + "".join(f"INSERT INTO kv VALUES({k},0);" for k in range(600)) + "COMMIT;"
+    run(seed, *args)
+    original = db.read_bytes()
+    previous = run(SCAN, *args)
+    ref = sqlite3.connect(":memory:")
+
+    def batch(n):
+        # Include duplicate slots and multiple leaves in the same transaction.
+        return "BEGIN;" + "".join(
+            f"UPDATE kv SET value=value+1 WHERE id={i*13 % 100 * 6};" for i in range(n)) + "COMMIT;"
+
+    def check(sql, blocks=None, group=1):
+        db.write_bytes(original)
+        ref.executescript("DROP TABLE IF EXISTS kv;" + seed + sql)
+        run(sql, *args, "--group-commit", str(group))
+        if blocks is not None:
+            assert db.stat().st_size == len(original) + blocks*4096
+        assert run(SCAN, *args) == display(ref.execute(SCAN))
+
+    for n in (2, 32, 168, 169):
+        check(batch(n), 1)
+    check(batch(170))
+    assert db.stat().st_size > len(original) + 4096
+    check(batch(169).replace("COMMIT;", "ROLLBACK;"), 0)
+    check(batch(100) + batch(69), 1, 2)
+    check(batch(168) + batch(169), 2, 2)
+    published = db.read_bytes()
+    for cut in (1, 4096, 4097, 8192):
+        db.write_bytes(published[:-cut])
+        assert run(SCAN, *args) == previous
+    for frame in (0, 1):
+        damaged = bytearray(published)
+        damaged[len(original) + frame*4096 + 48] ^= 1
+        db.write_bytes(damaged)
+        assert run(SCAN, *args) == previous
+
+    # A structural edit invalidates earlier slots and all later updates
+    # must stay on the full-image path until this transaction ends.
+    check(batch(80).replace("COMMIT;", "DELETE FROM kv WHERE id=0;"
+                            "INSERT INTO kv VALUES(-1,9);UPDATE kv SET value=77 WHERE id=6;COMMIT;"))
+    assert db.stat().st_size > len(original) + 4096
+    # Force a short write while filling the first frame inside batch two.
+    for limit in (len(original)+512, len(original)+4096+512):
+        def fail():
+            signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+            resource.setrlimit(resource.RLIMIT_FSIZE, (limit, limit))
+        db.write_bytes(original)
+        proc = subprocess.run([ENGINE, *args, "--group-commit", "2"], input=batch(168)+batch(169),
+                              capture_output=True, text=True, timeout=10, preexec_fn=fail)
+        assert proc.returncode == 1 and "I/O error" in proc.stderr
+        assert run(SCAN, *args) == previous
+    ref.close()
+    print("PASS multi-update WAL frames, group boundaries, rollback, corruption and partial writes")
+
+
 def test_delta(folder):
     db = folder / "changes.qedb"
     args = ("--db", db, "--wal-delta")
@@ -832,6 +890,7 @@ if __name__ == "__main__":
         test_auto_checkpoint(delta, "--wal-delta")
         test_delta_stream(delta)
         test_delta(delta)
+        test_update_batches(delta)
         test_checkpoint(delta, "--wal-delta")
         test_churn(delta, "--wal-delta")
         test_deep_checkpoint(folder)

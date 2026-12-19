@@ -38,7 +38,7 @@ struct Change {
 pub struct Record {
     root: usize,
     len: usize,
-    change: Option<Change>,
+    changes: Vec<Change>,
     dirty: Vec<(usize, Arc<Page>)>,
 }
 
@@ -53,33 +53,33 @@ impl Log {
         root: usize,
         pages: &[Arc<Page>],
         dirty: &[usize],
-        single: Option<usize>,
+        slots: &[(usize, usize)],
     ) -> DbResult<()> {
         let format = match self {
             Log::Direct(store) => store.format,
             Log::Staged(format, _) => *format,
         };
-        let change = match (format, dirty, single) {
-            (Format::Delta, [page], Some(index)) => {
-                let (key, value) = pages[*page].entries[index];
-                Some(Change {
-                    page: *page,
-                    index,
-                    key,
-                    value,
-                })
+        // A transaction containing only value updates preserves every
+        // leaf slot. Repeated keys may safely log their final value twice.
+        let slots = if format == Format::Delta { slots } else { &[] };
+        let changes = slots.iter().map(|&(page, index)| {
+            let (key, value) = pages[page].entries[index];
+            Change {
+                page,
+                index,
+                key,
+                value,
             }
-            _ => None,
-        };
+        });
         match self {
             Log::Direct(store) => store.append(
                 root,
                 pages.len(),
-                change,
+                changes,
                 dirty.iter().map(|&id| (id, pages[id].as_ref())),
             ),
             Log::Staged(_, batch) => {
-                let images = if change.is_some() {
+                let images = if !slots.is_empty() {
                     Vec::new()
                 } else {
                     dirty.iter().map(|&id| (id, pages[id].clone())).collect()
@@ -87,7 +87,7 @@ impl Log {
                 batch.push(Record {
                     root,
                     len: pages.len(),
-                    change,
+                    changes: changes.collect(),
                     dirty: images,
                 });
                 Ok(())
@@ -463,8 +463,8 @@ impl Store {
             let next = get(&data, 12);
             let count = get(&data, 16);
             if kind == DELTA {
-                // Each change is one committed transaction. The enclosing
-                // publication digest covers their order and every frame.
+                // Only a whole publication may be recovered. One transaction
+                // can span two frames inside the same checksummed group.
                 if format != Format::Delta
                     || root == 0
                     || pending != 0
@@ -701,7 +701,7 @@ impl Store {
             self.append(
                 record.root,
                 record.len,
-                record.change,
+                record.changes.into_iter(),
                 record.dirty.iter().map(|(id, page)| (*id, page.as_ref())),
             )?;
         }
@@ -712,7 +712,7 @@ impl Store {
         &mut self,
         root: usize,
         len: usize,
-        change: Option<Change>,
+        changes: impl ExactSizeIterator<Item = Change>,
         dirty: impl ExactSizeIterator<Item = (usize, &'a Page)>,
     ) -> DbResult<()> {
         if self.legacy {
@@ -735,13 +735,19 @@ impl Store {
             self.sync_before_reuse = false;
             self.repair = None;
         }
-        if let Some(change) = change {
-            if self.blocks == u32::MAX as usize {
+        if changes.len() != 0 {
+            // Reserve the whole transaction before appending any of it.
+            // pending counts transactions, including when a frame fills
+            // halfway through one. Only publish at the end of this call.
+            let frames = layout::delta_frames(self.changes.len(), changes.len()).ok_or(BAD)?;
+            if self.blocks + frames > u32::MAX as usize {
                 return Err("database block limit reached");
             }
-            self.changes.push(change);
-            if layout::delta_offset(self.changes.len()).is_none() {
-                self.flush_changes()?;
+            for change in changes {
+                self.changes.push(change);
+                if layout::delta_offset(self.changes.len()).is_none() {
+                    self.flush_changes()?;
+                }
             }
         } else {
             // Preserve order across updates, splits, merges and page reuse.

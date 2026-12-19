@@ -100,6 +100,26 @@ def reject(c, sql, message):
     raise AssertionError(f"unexpected success: {sql}")
 
 
+def staged_updates(exe, db):
+    cmd = [exe, "--db", db, "--wal-delta"]
+    seed = "BEGIN;" + CREATE + ";" + "".join(
+        f"INSERT INTO kv VALUES({k},0);" for k in range(512)) + "COMMIT;"
+    subprocess.run(cmd, input=seed, text=True, check=True)
+    before = db.stat().st_size
+    with server(exe, db, "--wal-delta", "--overlap", "--check") as ((a, reader), _, _):
+        a.execute("BEGIN")
+        for i in range(169):
+            a.execute(f"UPDATE kv SET value=value+1 WHERE id={i%3 * 255}")
+        assert reader.execute("SELECT sum(value) FROM kv") == "0\n"
+        a.execute("COMMIT")
+        assert reader.execute("SELECT sum(value) FROM kv") == "169\n"
+    assert db.stat().st_size == before + 4096
+    changes = {0: 57, 255: 56, 510: 56}
+    expected = "".join(f"{k}|{changes.get(k, 0)}\n" for k in range(512))
+    assert subprocess.check_output(cmd, input=SCAN, text=True) == expected
+    print("PASS staged update transaction preserves repeated keys and fits one frame")
+
+
 def lazy_snapshot(exe, db):
     with server(exe, db, "--wal-delta", "--overlap", "--serializable", "--check") as ((a, b), _, _):
         reject(a, SCAN, "no table")
@@ -623,6 +643,7 @@ if __name__ == "__main__":
         assert p.returncode == 1 and "--overlap requires" in p.stderr
         for test in (grouped, mixed_pipeline, interleaved):
             test(exe, Path(tmp) / f"overlap-{test.__name__}", "--overlap")
+        staged_updates(exe, Path(tmp) / "staged")
         lazy_snapshot(exe, Path(tmp) / "lazy")
         adaptive(exe, Path(tmp) / "adaptive")
         counters(exe, Path(tmp) / "counters")

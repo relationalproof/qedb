@@ -560,10 +560,12 @@ fn staged_edits(writer: Writer, pipeline: bool) {
             vec![Edit::Increment(0, 1)],
             vec![Edit::Increment(0, 2), Edit::Increment(0, 3)],
             vec![Edit::Increment(0, 4), Edit::Increment(1, 5)],
-            vec![Edit::Insert(254, 100)],
-            vec![Edit::Increment(254, 1)],
+            // The split leaves 127 entries on the left and 128 on
+            // the right. Removing the leftmost key forces a merge.
+            vec![Edit::Insert(-1, 100)],
+            vec![Edit::Increment(-1, 1)],
             vec![Edit::Increment(0, 99), Edit::Insert(1, 0)],
-            vec![Edit::Delete(254)],
+            vec![Edit::Delete(-1)],
             vec![Edit::Increment(253, 7)],
             vec![Edit::Increment(0, 8)],
         ]).unwrap();
@@ -574,7 +576,7 @@ fn staged_edits(writer: Writer, pipeline: bool) {
         assert_eq!(db.get(0), Ok(Some(18 * round)));
         assert_eq!(db.get(1), Ok(Some(5 * round)));
         assert_eq!(db.get(253), Ok(Some(7 * round)));
-        assert_eq!(db.get(254), Ok(None));
+        assert_eq!(db.get(-1), Ok(None));
     }
 }
 

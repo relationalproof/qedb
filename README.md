@@ -93,7 +93,8 @@ syncs. The first write after reopening also syncs the recovered prefix before
 reusing the other header. Reads alone leave an existing file unchanged.
 
 A new header can reach disk before its frames. Recovery checks the newest
-group's frame checksums and combined digest before replay. If incomplete,
+group's frame checksums and combined digest while replaying into a private
+pager. Only a validated pager becomes visible. If incomplete,
 QEDB warns and uses the previous header only if its length matches the
 group start and its group validates. A retry first replaces the rejected
 header to prevent stale frames from reviving a discarded group. A torn

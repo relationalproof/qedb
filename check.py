@@ -273,6 +273,15 @@ def test_pager(folder):
     print("PASS 66,000-row tree, transactions, page reuse, reopen, lock and damaged files")
 
 
+def checksum(frame):
+    frame = bytearray(frame)
+    frame[24:32] = bytes(8)
+    value = 14695981039346656037
+    for b in frame:
+        value = ((value ^ b) * 1099511628211) % (1 << 64)
+    return value
+
+
 def test_checksums(folder, *mode):
     db = folder / "padding.qedb"
     args = ("--db", db, *mode)
@@ -283,11 +292,7 @@ def test_checksums(folder, *mode):
     for start in range(0, len(data), 4096):
         frame = bytearray(data[start:start+4096])
         expected = int.from_bytes(frame[24:32], "little")
-        frame[24:32] = bytes(8)
-        value = 14695981039346656037
-        for b in frame:
-            value = ((value ^ b) * 1099511628211) % (1 << 64)
-        assert value == expected, start
+        assert checksum(frame) == expected, start
     for block in (2, 3):
         damaged = bytearray(data)
         damaged[(block + 1) * 4096 - 1] ^= 1
@@ -413,6 +418,22 @@ def test_wal_reordering(folder):
     assert run(SCAN, *args) == "0|1\n"
     run("UPDATE kv SET value=4 WHERE id=0;", *args)
     assert run(SCAN, *args) == "0|4\n"
+
+    # An invalid marker with a matching group digest is structural damage.
+    # With a mismatched digest the very same bytes indicate a stale tail.
+    broken = bytearray(new)
+    last = len(new) - 4096
+    broken[last+8:last+12] = bytes(4)
+    broken[last+24:last+32] = checksum(broken[last:]).to_bytes(8, "little")
+    db.write_bytes(broken)
+    assert run(SCAN, *args) == "0|1\n"
+    digest = 0
+    for pos in offsets[1:]:
+        digest = ((digest ^ checksum(broken[pos:pos+4096])) * 1099511628211) % (1 << 64)
+    broken[16:24] = digest.to_bytes(8, "little")
+    broken[24:32] = checksum(broken[:4096]).to_bytes(8, "little")
+    db.write_bytes(broken)
+    run(SCAN, *args, fail=True)
 
     damaged = bytearray(new)
     damaged[8192 + 40] ^= 1

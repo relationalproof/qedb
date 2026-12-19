@@ -1,6 +1,6 @@
 // Two alternating 4 KiB headers publish a prefix of the append-only log.
 // QH02 syncs before and after publication. QW03 binds the new header
-// to all appended frames and validates the entire group before replay.
+// to all appended frames and validates the entire group during replay.
 use crate::{
     DbResult, layout,
     pager::{Page, Pager},
@@ -126,8 +126,8 @@ impl Head {
         }
     }
 
-    // With a single sync, a valid new header can reach disk before its
-    // pages. Even a stale, individually valid frame must match this group.
+    // On failed replay distinguish an incomplete group from invalid page
+    // structure in a complete group. Only the former permits fallback.
     fn complete(&self, file: &mut File, length: u64) -> DbResult<bool> {
         if length < (self.blocks as u64 + 2) * 4096 {
             return Ok(false);
@@ -205,6 +205,7 @@ impl Store {
         let mut legacy = false;
         let mut active = 0;
         let mut repair = None;
+        let mut recovered = None;
         let mut blocks = 0;
         if length == 0 {
             let empty = Head {
@@ -232,17 +233,22 @@ impl Store {
                 active = slot;
                 blocks = newest.blocks;
                 if wal {
-                    let complete = newest.complete(&mut file, length)?;
-                    let (prior, prior_ok) = match previous {
-                        Some(h) if !complete => (h.blocks, h.complete(&mut file, length)?),
-                        _ => (0, false),
-                    };
+                    // Decode privately and expose the pager only after validation.
+                    recovered = Self::candidate(&mut file, newest, length)?;
+                    let complete = recovered.is_some();
+                    let mut prior = 0;
+                    if !complete {
+                        if let Some(h) = previous {
+                            prior = h.blocks;
+                            recovered = Self::candidate(&mut file, h, length)?;
+                        }
+                    }
                     blocks = layout::recovery_end(
                         newest.start,
                         newest.blocks,
                         complete,
                         prior,
-                        prior_ok,
+                        !complete && recovered.is_some(),
                     )
                     .ok_or(BAD)?;
                     if !complete {
@@ -250,7 +256,6 @@ impl Store {
                         active = 1 - slot;
                         repair = previous;
                     }
-                    seek(&mut file, 2)?;
                 }
             } else {
                 if wal
@@ -271,6 +276,46 @@ impl Store {
                 return Err(BAD);
             }
         }
+        let pager = match recovered {
+            Some(pager) => pager,
+            None => Self::replay(&mut file, blocks, None)?,
+        };
+        Ok((
+            Store {
+                file,
+                blocks,
+                active,
+                legacy,
+                wal,
+                published: blocks,
+                digest: 0,
+                sync_before_reuse: wal && length != 0,
+                repair,
+                group_size,
+                pending: 0,
+            },
+            pager,
+        ))
+    }
+
+    fn candidate(file: &mut File, head: Head, length: u64) -> DbResult<Option<Pager>> {
+        if length < (head.blocks as u64 + 2) * 4096 {
+            return Ok(None);
+        }
+        seek(file, 2)?;
+        match Self::replay(file, head.blocks, Some(head)) {
+            Ok(pager) => Ok(Some(pager)),
+            Err(BAD) if !head.complete(file, length)? => Ok(None),
+            Err(err) => Err(err),
+        }
+    }
+
+    fn replay(file: &mut File, blocks: usize, group: Option<Head>) -> DbResult<Pager> {
+        let mut digest = 0;
+        let start = match group {
+            Some(h) => h.start,
+            None => blocks,
+        };
         let mut pages = vec![Page::empty(false)];
         let mut root = 0;
         let mut pending = 0;
@@ -281,6 +326,9 @@ impl Store {
             data[24..32].fill(0);
             if &data[..4] != b"QED1" || get(&data, 20) != block || frame_checksum(&data) != sum {
                 return Err(BAD);
+            }
+            if block >= start {
+                digest = extend(digest, sum);
             }
             let kind = get(&data, 4);
             let id = get(&data, 8);
@@ -322,22 +370,12 @@ impl Store {
         if pending != 0 {
             return Err(BAD);
         }
-        Ok((
-            Store {
-                file,
-                blocks,
-                active,
-                legacy,
-                wal,
-                published: blocks,
-                digest: 0,
-                sync_before_reuse: wal && length != 0,
-                repair,
-                group_size,
-                pending: 0,
-            },
-            Pager::from_pages(root, pages),
-        ))
+        if let Some(h) = group {
+            if digest != h.digest {
+                return Err(BAD);
+            }
+        }
+        Ok(Pager::from_pages(root, pages))
     }
 
     // Called once, at batch end, with no pending group or active SQL transaction.

@@ -138,7 +138,7 @@ def test_subtrees(folder):
     db = folder / "deep.qedb"
     args = ("--db", db)
     rng = random.Random(9927)
-    values = [(2*k-66000, rng.randrange(-500, 501)) for k in range(n)]
+    values = [(2 * k - 66000, rng.randrange(-500, 501)) for k in range(n)]
     ref = sqlite3.connect(":memory:", isolation_level=None)
     ref.execute(CREATE)
     ref.executemany("INSERT INTO kv VALUES(?,?)", values)
@@ -162,7 +162,7 @@ def test_subtrees(folder):
     assert db.stat().st_size == size
     verify(all_rows + ["UPDATE kv SET value=777 WHERE id=0;"] + all_rows)
     assert db.stat().st_size == size + 8192  # one image and one marker only
-    bounds = [(-(1 << 63), (1 << 63)-1), (-65999, 65997), (-65000, 65000),
+    bounds = [(-(1 << 63), (1 << 63) - 1), (-65999, 65997), (-65000, 65000),
               (-33742, -1485), (-33741, 30773), (0, 0), (1, 1), (42, -42)]
     bounds += [(rng.randrange(-70000, 0), rng.randrange(1, 70000)) for _ in range(40)]
     reads = [s for a, b in bounds for s in aggregates(f" WHERE id BETWEEN {a} AND {b}")]
@@ -174,6 +174,39 @@ def test_subtrees(folder):
     verify(all_rows + reads)
     ref.close()
     print("PASS deep subtree sums and counts, sparse keys, in-transaction cache and one-page update")
+
+
+def test_branch_overflow(folder):
+    # The second internal child starts at 127 * 127. Its local running sum
+    # crosses an i64 limit, but a preceding offset makes the whole scan safe.
+    n = 66000
+    first = 127 * 127
+    args = ("--db", folder / "overflow.qedb")
+    run("BEGIN;" + CREATE + "".join(f"INSERT INTO kv VALUES({k},0);" for k in range(n)) +
+        "COMMIT;", *args)
+    ref = sqlite3.connect(":memory:", isolation_level=None)
+    ref.execute(CREATE)
+    ref.executemany("INSERT INTO kv VALUES(?,0)", ((k,) for k in range(n)))
+    total = "SELECT sum(value) FROM kv;"
+    for sign, limit in [(1, (1 << 63) - 1), (-1, -(1 << 63))]:
+        edits = [(0, -sign), (first, limit), (first + 1, sign), (first + 2, -sign)]
+        setup = ["BEGIN;"] + [f"UPDATE kv SET value={v} WHERE id={k};" for k, v in edits] + ["COMMIT;"]
+        count = "SELECT count(*) FROM kv;"
+        safe = setup + [count, total, total]
+        assert run("".join(safe), *args) == "".join(display(ref.execute(s)) for s in safe)
+        # Drop the offset by starting in the first child, retaining the
+        # entire second child. A later cancellation cannot undo overflow.
+        sql = f"SELECT sum(value) FROM kv WHERE id BETWEEN 1 AND {3 * first - 1};"
+        try:
+            ref.execute(sql).fetchall()
+        except sqlite3.OperationalError as err:
+            assert "overflow" in str(err)
+        else:
+            raise AssertionError("SQLite accepted an overflowing prefix")
+        run(total + sql, *args, fail=True)
+        assert run(total, *args) == display(ref.execute(total))
+    ref.close()
+    print("PASS cached internal prefixes at both signed overflow boundaries")
 
 
 def test_pager(folder):
@@ -193,7 +226,10 @@ def test_pager(folder):
     order = list(range(n))
     random.Random(77).shuffle(order)
     deletes = "".join(f"DELETE FROM kv WHERE id={k};" for k in order)
-    assert run("BEGIN;" + deletes + "SELECT count(*) FROM kv;ROLLBACK;" + SCAN, *args) == "0\n" + expected
+    totals = "SELECT count(*) FROM kv;SELECT sum(value) FROM kv;"
+    full = f"{n}\n{-n * (n - 1) // 2}\n"
+    undo = totals + "BEGIN;" + deletes + totals + "ROLLBACK;" + totals + SCAN
+    assert run(undo, *args) == full + "0\n\n" + full + expected
     assert db.read_bytes() == baseline
     run("BEGIN;UPDATE kv SET value=-9 WHERE id=1;INSERT INTO kv VALUES(0,1);", *args, fail=True)
     assert db.read_bytes() == baseline
@@ -201,7 +237,7 @@ def test_pager(folder):
     assert run(SCAN, *args) == ""
     # Reuse freed logical page IDs, including in a transaction that rolls back.
     empty = db.read_bytes()
-    run("BEGIN;" + inserts + "ROLLBACK;", *args)
+    assert run("BEGIN;" + inserts + totals + "ROLLBACK;" + totals, *args) == full + "0\n\n"
     assert db.read_bytes() == empty
     run("BEGIN;" + inserts + "COMMIT;", *args)
     assert run(SCAN, *args) == expected
@@ -370,6 +406,7 @@ if __name__ == "__main__":
         test_files(folder)
         test_pager(folder)
         test_subtrees(folder)
+        test_branch_overflow(folder)
         test_churn(folder)
         test_publication(folder)
         test_write_failure(folder)

@@ -53,6 +53,7 @@ The query prints `42`. Rollback restored the deleted row.
 | Persist pages with the default two-sync protocol | [`--db FILE`](docs/cli.md#storage) |
 | Pack single-row updates into WAL frames | [`--db FILE --wal-delta`](docs/cli.md#packed-wal-updates) |
 | Reclaim log space after a batch | [`--checkpoint` or `--auto-checkpoint N`](docs/cli.md#reclaiming-log-space) |
+| Add to an existing counter in one statement | [`UPDATE kv SET value=value+1 WHERE id=7`](docs/sessions.md#atomic-counters) |
 | Share a database across local connections | [`--db FILE --serve SOCKET`](docs/sessions.md) |
 | Exchange compatible SQLite snapshots | [`--import FILE` or `--export NEW_FILE`](docs/cli.md#sqlite-snapshots) |
 
@@ -99,10 +100,14 @@ update individually. A SQLite writer that combined multiple requests into
 one transaction reached **9,909 updates/s**. QEDB kept a separate logical
 transaction per request while sharing the sync.
 
-These are local medians for independent updates on 64 keys. When eight
-clients competed for each counter, QEDB reached 1,125 updates/s and
-p99 rose to 330 ms including retries. See the [shorter concurrency
-study](results/sessions.md) for results at other client counts.
+These are local medians for independent updates on 64 keys. See the
+[shorter concurrency study](results/sessions.md) for other client counts.
+
+With eight clients competing for each of eight counters, a single
+[atomic increment](results/counters.md) raised QEDB throughput from
+**1,049 to 9,816 updates/s** compared with explicit read-modify-write
+transactions. The p99 fell from 339 to 13 ms. Application-batched SQLite
+and Turso handled 9,863 and 9,655 increments/s respectively.
 
 The [benchmark index](results/README.md) also covers prepared statements,
 range sums, WAL replay, checkpoint costs and separate upstream Turso runs.

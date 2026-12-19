@@ -1,5 +1,8 @@
 # QEDB benchmarks
 
+The [contended counter study](counters.md) compares explicit read-modify-write
+transactions with atomic increments and includes SQLite and Turso controls.
+
 The [64-client latency study](sustained.md) compares individual and
 grouped writes against SQLite autocommit and application-side batching.
 It also measures retries under point and range contention.

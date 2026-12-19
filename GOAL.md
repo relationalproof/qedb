@@ -41,3 +41,17 @@ format, locking, pager and CLI. A SQLite snapshot is an explicit exchange
 format. SQLite's C ABI, WAL, recovery guarantees and concurrency are separate
 compatibility targets. See [SQLite's testing overview](https://www.sqlite.org/testing.html)
 for the difference between differential testing, failure tests and coverage.
+
+## Prepared batches
+
+`--prepared` accepts one `prepare SLOT SQL` or `run SLOT [ARG ...]` command
+per line. Slots 0 through 255 belong to the current process. Preparing again
+replaces a slot. A template can have one optional trailing semicolon and
+anonymous `?` parameters in any supported numeric operand. Bind signed
+decimal i64 values in SQL order with exact arity. Bare SQL mode rejects
+unbound parameters. Errors abort the batch with the usual rollback rules.
+
+This line protocol is specific to QEDB. SQL result, binding error and
+reopened-state comparisons use SQLite parameter binding. QEDB resolves
+table existence at execution. Slot management, parsing error timing and
+SQLite parameter forms such as `?1` or `:name` are outside the contract.

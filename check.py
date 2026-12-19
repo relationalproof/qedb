@@ -37,6 +37,19 @@ def compare(statements):
     assert run("\n".join(statements), "--check") == expected
 
 
+def test_prepared():
+    setup = f"prepare 0 {CREATE}\nrun 0\nprepare 255 INSERT INTO kv VALUES(?,?)\n"
+    source = setup + "run 255 +3 -4\nprepare 255 SELECT value FROM kv WHERE id=?;\nrun 255 3"
+    assert run(source, "--prepared", "--check") == "-4\n"
+    for bad in ("run 17", "run 256", "run -1", "run 255 1 2 3", "run 255 4 1.5",
+                "run 255 3 9223372036854775808", "run 255 3 -9223372036854775809",
+                "run 255 3 1;DELETE FROM kv WHERE id=3;", "prepare 0 SELECT * FROM kv;DROP TABLE kv",
+                "prepare 0 DELETE FROM kv WHERE id=?1", "prepare 0 SELECT ? FROM kv"):
+        run(setup + bad, "--prepared", fail=True)
+    run(CREATE + "INSERT INTO kv VALUES(?,?);", fail=True)
+    print("PASS prepared slot reuse, malformed parameters, bounds and trailing SQL")
+
+
 def test_sql():
     compare([CREATE, "BEGIN TRANSACTION;", "INSERT INTO kv VALUES(-8,7);",
              "COMMIT;", "UPDATE kv SET value=4 WHERE id=-8;",
@@ -400,6 +413,7 @@ def test_churn(folder):
 
 if __name__ == "__main__":
     test_sql()
+    test_prepared()
     test_range_matrix()
     with tempfile.TemporaryDirectory() as tmp:
         folder = Path(tmp)

@@ -3,6 +3,7 @@ use crate::DbResult;
 
 pub const SCHEMA: &str = "CREATE TABLE kv(id INTEGER PRIMARY KEY, value INTEGER NOT NULL)";
 
+#[derive(Clone, Copy)]
 pub enum Projection {
     Both,
     Id,
@@ -11,18 +12,63 @@ pub enum Projection {
     Count,
 }
 
-pub enum Statement {
+#[derive(Clone, Copy)]
+pub enum Statement<T> {
     Create,
     Begin,
     Commit,
     Rollback,
-    Insert(i64, i64, bool),
-    Update(i64, i64),
-    Delete(i64),
-    Select(Projection, i64, i64),
+    Insert(T, T, bool),
+    Update(T, T),
+    Delete(T),
+    Select(Projection, T, T),
+}
+
+#[derive(Clone, Copy)]
+enum Operand {
+    Literal(i64),
+    Parameter(usize),
+}
+
+impl Operand {
+    fn resolve(self, args: &[i64]) -> i64 {
+        match self {
+            Operand::Literal(value) => value,
+            Operand::Parameter(index) => args[index],
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub struct Prepared {
+    plan: Statement<Operand>,
+    arity: usize,
+}
+
+impl Prepared {
+    pub fn bind(&self, args: &[i64]) -> DbResult<Statement<i64>> {
+        if args.len() != self.arity {
+            return Err("wrong parameter count");
+        }
+        Ok(match self.plan {
+            Statement::Begin => Statement::Begin,
+            Statement::Commit => Statement::Commit,
+            Statement::Rollback => Statement::Rollback,
+            Statement::Create => Statement::Create,
+            Statement::Insert(k, v, replace) => {
+                Statement::Insert(k.resolve(args), v.resolve(args), replace)
+            }
+            Statement::Update(k, v) => Statement::Update(k.resolve(args), v.resolve(args)),
+            Statement::Delete(k) => Statement::Delete(k.resolve(args)),
+            Statement::Select(projection, low, high) => {
+                Statement::Select(projection, low.resolve(args), high.resolve(args))
+            }
+        })
+    }
 }
 
 struct Parser<'a> {
+    arity: usize,
     rest: &'a str,
 }
 
@@ -52,7 +98,12 @@ impl<'a> Parser<'a> {
         }
     }
 
-    fn number(&mut self) -> DbResult<i64> {
+    fn number(&mut self) -> DbResult<Operand> {
+        if self.take("?") {
+            let index = self.arity;
+            self.arity += 1;
+            return Ok(Operand::Parameter(index));
+        }
         let s = self.rest.trim_ascii_start();
         let bytes = s.as_bytes();
         let mut n = 0;
@@ -69,17 +120,17 @@ impl<'a> Parser<'a> {
             .parse::<i64>()
             .map_err(|_| "expected signed integer")?;
         self.rest = &s[n..];
-        Ok(value)
+        Ok(Operand::Literal(value))
     }
 
-    fn key(&mut self) -> DbResult<i64> {
+    fn key(&mut self) -> DbResult<Operand> {
         self.need("where")?;
         self.need("id")?;
         self.need("=")?;
         self.number()
     }
 
-    fn select(&mut self) -> DbResult<Statement> {
+    fn select(&mut self) -> DbResult<Statement<Operand>> {
         let projection = if self.take("*") {
             Projection::Both
         } else if self.take("id") {
@@ -105,8 +156,8 @@ impl<'a> Parser<'a> {
         };
         self.need("from")?;
         self.need("kv")?;
-        let mut low = i64::MIN;
-        let mut high = i64::MAX;
+        let mut low = Operand::Literal(i64::MIN);
+        let mut high = Operand::Literal(i64::MAX);
         if self.take("where") {
             self.need("id")?;
             if self.take("=") {
@@ -127,7 +178,7 @@ impl<'a> Parser<'a> {
         Ok(Statement::Select(projection, low, high))
     }
 
-    fn statement(&mut self) -> DbResult<Statement> {
+    fn statement(&mut self) -> DbResult<Statement<Operand>> {
         if self.take("select") {
             self.select()
         } else if self.take("insert") {
@@ -176,14 +227,24 @@ impl<'a> Parser<'a> {
     }
 }
 
-pub fn parse(text: &str) -> DbResult<Statement> {
+pub fn parse(text: &str) -> DbResult<Statement<i64>> {
+    prepare(text)?.bind(&[])
+}
+
+pub fn prepare(text: &str) -> DbResult<Prepared> {
     if !text.is_ascii() {
         return Err("only ASCII SQL is supported");
     }
-    let mut parser = Parser { rest: text };
+    let mut parser = Parser {
+        rest: text,
+        arity: 0,
+    };
     let statement = parser.statement()?;
     if !parser.rest.trim_ascii().is_empty() {
         return Err("trailing SQL tokens");
     }
-    Ok(statement)
+    Ok(Prepared {
+        plan: statement,
+        arity: parser.arity,
+    })
 }

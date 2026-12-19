@@ -34,6 +34,28 @@ SQL
 
 The query returns `42` because the rollback restores the deleted row.
 
+## Prepared statements
+
+Use `--prepared` for repeated SQL with integer parameters. Each `prepare`
+parses a template once and stores it in a numbered slot. Each `run`
+supplies new arguments for all the anonymous `?` placeholders, in order.
+Commands use one line each. The example prints `42`.
+
+```sh
+./bazel-bin/qedb --prepared <<'END'
+prepare 0 CREATE TABLE kv(id INTEGER PRIMARY KEY, value INTEGER NOT NULL)
+prepare 1 INSERT INTO kv VALUES(?,?)
+prepare 2 SELECT SUM(value) FROM kv WHERE id BETWEEN ? AND ?
+run 0
+run 1 1 40
+run 1 2 2
+run 2 1 2
+END
+```
+
+Slots 0 through 255 can be replaced and live only for the current batch.
+See the [parameter and error contract](GOAL.md#prepared-batches).
+
 ## Storage
 
 By default, the database lives in memory. Use `--db FILE` for a native file.

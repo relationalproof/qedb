@@ -20,6 +20,13 @@ def set_value(key, value):
     return f"UPDATE kv SET value={value} WHERE id={key}"
 
 
+INSERT = "INSERT INTO kv VALUES(?,?)"
+GET = "SELECT value FROM kv WHERE id=?"
+RANGE = "SELECT sum(value) FROM kv WHERE id BETWEEN ? AND ?"
+UPDATE = "UPDATE kv SET value=? WHERE id=?"
+DELETE = "DELETE FROM kv WHERE id=?"
+
+
 # Every case starts in a new database. Entries in this manifest must run.
 CASES = {
     "schema": {
@@ -54,6 +61,19 @@ CASES = {
                               set_value(128, -1), TOTAL, TOTAL),
         "sum-all": (*SEED, "SELECT sum(value) FROM kv"),
         "sum-range": (*SEED, "SELECT sum(value) FROM kv WHERE id BETWEEN -2 AND 1"),
+    },
+    "bindings": {
+        "rebind-limits": (CREATE, (INSERT, MIN, MAX), (INSERT, MAX, MIN),
+                          (GET, MIN), (GET, MAX), (GET, 0), (GET, MIN), SCAN),
+        "mixed-literal": (CREATE, ("INSERT INTO kv VALUES(?,42)", -4),
+                          ("UPDATE kv SET value=? WHERE id=-4", 75), (GET, -4)),
+        "range": (*SEED, (RANGE, MIN, MAX), (RANGE, 2, -1), (RANGE, -1, -1),
+                  ("SELECT count(*) FROM kv WHERE id BETWEEN ? AND 2", -1)),
+        "update-order": (*SEED, (UPDATE, 42, -1), (GET, -1), (UPDATE, 99, 2), (GET, 2), SCAN),
+        "replace-delete": (*SEED, ("INSERT OR REPLACE INTO kv VALUES(?,?)", -1, 50),
+                           (DELETE, 2), (DELETE, 2), SCAN),
+        "reuse-after-rollback": (CREATE, "BEGIN", (INSERT, 1, -1), (GET, 1), "ROLLBACK",
+                                 (GET, 1), "BEGIN", (INSERT, 1, 40), "COMMIT", (GET, 1)),
     },
     "transactions": {
         "aggregate-rollback": (*LEAVES, TOTAL, "BEGIN", set_value(130, 10), TOTAL,
@@ -92,6 +112,10 @@ ERRORS = {
                         set_value(0, 1), TOTAL),
     "prefix-underflow": (*LEAVES, set_value(127, MIN), set_value(128, 1), TOTAL,
                          set_value(0, -1), TOTAL),
+    "binding-missing": (CREATE, (INSERT, 1, 2), (INSERT, 3)),
+    "binding-extra": (*SEED, (GET, 1, 2)),
+    "binding-duplicate": (CREATE, (INSERT, 1, 2), "BEGIN", (INSERT, 2, 3), (INSERT, 1, 4)),
+    "binding-overflow": (CREATE, (INSERT, 1, MAX), (INSERT, 2, 1), (RANGE, 1, 2)),
     "aborted-batch": (*SEED, "BEGIN", "DELETE FROM kv WHERE id=-1", "INSERT INTO kv VALUES(2,1)"),
 }
 # Run these as boundary checks, outside the compatibility pass count.
@@ -116,7 +140,8 @@ def rows(cursor):
 def oracle(path, statements):
     db = sqlite3.connect(path, isolation_level=None)
     try:
-        return 0, "".join(rows(db.execute(s)) for s in statements)
+        return 0, "".join(rows(db.execute(s[0], s[1:]) if isinstance(s, tuple) else db.execute(s))
+                          for s in statements)
     except sqlite3.Error:
         return 1, ""
     finally:
@@ -124,7 +149,20 @@ def oracle(path, statements):
 
 
 def execute(cmd, statements):
-    p = subprocess.run(cmd, input=";\n".join(statements) + ";\n", text=True,
+    if any(isinstance(s, tuple) for s in statements):
+        cmd = [*cmd, "--prepared"]
+        slots = {}
+        lines = []
+        for item in statements:
+            sql, *args = item if isinstance(item, tuple) else (item,)
+            if sql not in slots:
+                slots[sql] = len(slots)
+                lines.append(f"prepare {slots[sql]} {sql}")
+            lines.append(" ".join(map(str, ("run", slots[sql], *args))))
+        source = "\n".join(lines)
+    else:
+        source = ";\n".join(statements) + ";\n"
+    p = subprocess.run(cmd, input=source, text=True,
                        capture_output=True, timeout=10)
     if p.returncode not in (0, 1):
         raise RuntimeError(f"unexpected process exit {p.returncode}: {p.stderr}")

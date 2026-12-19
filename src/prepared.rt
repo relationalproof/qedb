@@ -1,0 +1,52 @@
+// Line-oriented CLI transport. Only prepare parses SQL. Each run binds
+// fresh integer values to the immutable plan, in SQL source order.
+use crate::{Database, DbResult, sql};
+use std::io;
+
+fn slot(token: &str) -> DbResult<usize> {
+    Ok(token.parse::<u8>().map_err(|_| "invalid statement slot")? as usize)
+}
+
+pub fn batch(
+    db: &mut Database,
+    text: &str,
+    check: bool,
+    out: &mut io::BufWriter<io::Stdout>,
+) -> DbResult<()> {
+    let mut plans = vec![None; 256];
+    for line in text.lines() {
+        let line = line.trim_ascii();
+        if line.is_empty() {
+            continue;
+        }
+        if let Some(rest) = line.strip_prefix("prepare ") {
+            let (index, sql) = rest
+                .trim_ascii_start()
+                .split_once(' ')
+                .ok_or("missing SQL")?;
+            let index = slot(index)?;
+            let sql = sql.strip_suffix(';').unwrap_or(sql);
+            plans[index] = Some(sql::prepare(sql)?);
+        } else if let Some(rest) = line.strip_prefix("run ") {
+            let mut args = rest.split_ascii_whitespace();
+            let index = slot(args.next().ok_or("missing statement slot")?)?;
+            let plan = plans[index].as_ref().ok_or("unknown statement slot")?;
+            // The fixed grammar has at most two numeric operands.
+            let mut values = [0i64; 2];
+            let mut count = 0;
+            for token in args {
+                if count == values.len() {
+                    return Err("too many parameters");
+                }
+                values[count] = token
+                    .parse::<i64>()
+                    .map_err(|_| "invalid integer parameter")?;
+                count += 1;
+            }
+            db.execute(plan.bind(&values[..count])?, check, out)?;
+        } else {
+            return Err("expected prepare or run");
+        }
+    }
+    Ok(())
+}

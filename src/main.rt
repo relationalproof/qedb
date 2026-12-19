@@ -3,6 +3,7 @@
 mod disk;
 mod layout;
 mod pager;
+mod prepared;
 mod snapshot;
 mod sql;
 mod tree;
@@ -35,15 +36,7 @@ impl Database {
     ) -> DbResult<()> {
         for part in text.split(';') {
             if !part.trim().is_empty() {
-                let statement = sql::parse(part)?;
-                // A read can expose prior commits outside the batch.
-                if let Statement::Select(_, _, _) = statement {
-                    self.publish()?;
-                }
-                self.execute(statement, out)?;
-                if check {
-                    self.rows.validate()?;
-                }
+                self.execute(sql::parse(part)?, check, out)?;
             }
         }
         Ok(())
@@ -51,7 +44,24 @@ impl Database {
 
     fn execute(
         &mut self,
-        statement: Statement,
+        statement: Statement<i64>,
+        check: bool,
+        out: &mut io::BufWriter<io::Stdout>,
+    ) -> DbResult<()> {
+        // Results can expose earlier writes. Both frontends share this barrier.
+        if let Statement::Select(_, _, _) = statement {
+            self.publish()?;
+        }
+        self.apply(statement, out)?;
+        if check {
+            self.rows.validate()?;
+        }
+        Ok(())
+    }
+
+    fn apply(
+        &mut self,
+        statement: Statement<i64>,
         out: &mut io::BufWriter<io::Stdout>,
     ) -> DbResult<()> {
         let rows = &mut self.rows;
@@ -110,8 +120,13 @@ fn run() -> DbResult<()> {
     let mut group_size = None;
     let mut export = None;
     let mut check = false;
+    let mut prepared = false;
     let mut args = std::env::args().skip(1);
     while let Some(flag) = args.next() {
+        if flag == "--prepared" {
+            prepared = true;
+            continue;
+        }
         if flag == "--check" {
             check = true;
             continue;
@@ -137,7 +152,7 @@ fn run() -> DbResult<()> {
             "--export" if export.is_none() => export = Some(path),
             _ => {
                 return Err(
-                    "usage: qedb [--db FILE [--group-commit N] | --import FILE] [--export NEW_FILE] [--check]",
+                    "usage: qedb [--db FILE [--group-commit N] | --import FILE] [--export NEW_FILE] [--check] [--prepared]",
                 );
             }
         }
@@ -153,7 +168,11 @@ fn run() -> DbResult<()> {
     let mut text = String::new();
     io::stdin().read_to_string(&mut text).map_err(|_| "stdin")?;
     let mut out = io::BufWriter::new(io::stdout());
-    let result = db.batch(&text, check, &mut out);
+    let result = if prepared {
+        prepared::batch(&mut db, &text, check, &mut out)
+    } else {
+        db.batch(&text, check, &mut out)
+    };
     // Even a failed SQL statement must preserve earlier completed commits.
     db.publish()?;
     result?;

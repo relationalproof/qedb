@@ -56,6 +56,8 @@ def producer_studies(data, path, label, revision):
     rows, rounds, repeats = data["rows"], data["rounds"], data["repeats"]
     directory, limit = data["directory"], data["limit"]
     modes = {"Shared", "Separate", "Shared pipeline", "Separate pipeline"}
+    if data.get("split_batches"):
+        modes.update({"Batch", "Batch pipeline"})
     if (not 1 <= limit <= 169 or min(rows, rounds, repeats) < 1 or repeats % len(modes)
             or not data["samples"]):
         raise ValueError("invalid producer study")

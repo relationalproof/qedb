@@ -244,7 +244,28 @@ def producer_dashboard():
             except ValueError:
                 continue
             raise AssertionError("accepted inconsistent producer study")
-    print("PASS per-round latency and whole-group capacity in producer studies")
+        data.update(split_batches=True, repeats=6)
+        for mode in ("Batch", "Batch pipeline"):
+            results[mode] = [r.copy() for r in results["Separate"]]
+        for runs in results.values():
+            runs.extend(r.copy() for r in runs[:2])
+        path.write_text(json.dumps(data))
+        split, = dashboard.study(path, "split", "local")
+        assert split["series"]["Batch pipeline"]["group"] == [4, 4, 4]
+        assert split["series"]["Shared pipeline"]["group"] == [3, 3, 3]
+        assert split["key"] == study["key"]
+        for obj, key, bad in [(results["Batch"][0], "groups", 2),
+                              (results["Batch pipeline"][0], "groups", 13),
+                              (data, "split_batches", False), (data, "repeats", 4)]:
+            old, obj[key] = obj[key], bad
+            path.write_text(json.dumps(data))
+            obj[key] = old
+            try:
+                list(dashboard.study(path, "invalid", "local"))
+            except ValueError:
+                continue
+            raise AssertionError("accepted inconsistent split batch study")
+    print("PASS per-round latency, whole-group and split batch capacity in producer studies")
 
 
 def main():

@@ -18,5 +18,9 @@
   ["directory-irregular-1m.json", "Irregular keys", "f7ebf6b"],
   ["directory-long-regular-1m.json", "Long trace", "f7ebf6b"],
   ["directory-long-irregular-1m.json", "Long irregular trace", "f7ebf6b"],
-  ["directory-repeat-1m.json", "Repeat", "f7ebf6b"]
+  ["directory-repeat-1m.json", "Repeat", "f7ebf6b"],
+  ["rank-reads-1m.json", "Rank masks", "1941eb0"],
+  ["rank-repeat-1m.json", "Rank repeat", "52498be"],
+  ["rank-mixed-1m.json", "Grouped directory", "52498be"],
+  ["rank-writes-64k.json", "Compact writes", "1fae338"]
 ]

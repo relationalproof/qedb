@@ -102,6 +102,8 @@ def study(path, label, revision):
             ops, results = int(case) * data["transactions"], samples[case]
             settings = [int(case)]
             title = f"{case} update{'s' if case != '1' else ''} per transaction"
+            if rows != 4096:
+                title += f" · {rows:,} rows"
             detail = f"{data['transactions']} synchronous commits"
         if ops < 1 or "QEDB" not in results:
             raise ValueError("missing QEDB control")

@@ -113,6 +113,14 @@ file in a browser to compare throughput, write latency and group sizes
 across runs. The [benchmark index](results/README.md) includes the
 commands for adding local measurements.
 
+The [ticket queue study](results/queue.md) compares QEDB before and
+after changing how concurrent writers submit requests. At 256 clients
+on disk, QD04 reached **43,821 writes/s**, QI06 41,205, SQLite 41,162
+and Turso 39,619. QI06 throughput was flat against the previous version.
+QEDB used typed edits and the controls used prepared SQL. Trial ranges
+overlap. On tmpfs with 256 clients sharing 64 slots, QI06 gained 40%
+in throughput. One client using the grouped writer lost 17–20%.
+
 With 64 independent clients, [single-use write receipts](results/receipts.md)
 reduced QI06 CPU time per write from 25.06 to **19.85 µs** on disk.
 Median throughput rose from 8,104 to 8,469 writes/s. SQLite handled

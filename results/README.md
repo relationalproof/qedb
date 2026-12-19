@@ -32,6 +32,13 @@ Commit the samples, manifest and refreshed dashboard together.
 
 ## Studies
 
+The [ticket queue study](queue.md) covers admission under contention,
+single-client latency, disk throughput and idle memory by queue capacity.
+Under **Mixed**, select a write-only workload and the **Ticket queue**
+run. Use **Receipt waits** to see the earlier study at the same settings.
+The report includes a direct comparison against the previous executable
+on the same host and traces.
+
 The [write receipt study](receipts.md) compares two QI06 revisions,
 QD04, SQLite and Turso with 1 to 256 clients. Under **Mixed** select
 **Receipt waits** and **CPU per operation** to compare whole-process

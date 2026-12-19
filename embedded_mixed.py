@@ -92,6 +92,8 @@ def main():
     parser.add_argument("--repeats", type=int, default=4)
     parser.add_argument("--limit", type=int, default=64)
     parser.add_argument("--prior", type=Path, help="also run an older embedded mixed executable")
+    parser.add_argument("--prior-adaptive", action="store_true",
+                        help="compare the prior runner with the same adaptive wait cap")
     parser.add_argument("--prior-compact", action="append", type=Path, default=[],
                         help="also measure this prior mixed executable in compact mode, repeatable")
     parser.add_argument("--compact", action="store_true", help="compare column compression and time both native opens")
@@ -103,6 +105,8 @@ def main():
     if (min(args.repeats, args.writes, args.limit, *args.workers) < 1 or args.limit > 169
             or max(args.workers) > min(args.rows, 256)):
         parser.error("need positive sizes, up to 169 writes/group, 256 clients and one row/client")
+    if args.prior_adaptive and not (args.prior and args.adaptive_us):
+        parser.error("--prior-adaptive requires --prior and --adaptive-us")
     prior_compact = {"Compact " + exe.name.removeprefix("mixed-"): exe.resolve()
                      for exe in args.prior_compact}
     if len(prior_compact) != len(args.prior_compact):
@@ -133,6 +137,8 @@ def main():
             parser.error("--adaptive-us must be in 1..1000")
         data["adaptive_us"] = args.adaptive_us
         engines["Adaptive"] = ([MIXED], "native")
+        if args.prior_adaptive:
+            engines["Prior adaptive"] = ([args.prior.resolve()], "native")
     if args.serial:
         engines["Serial"] = ([MIXED], "native")
     with tempfile.TemporaryDirectory(dir=BUILD) as tmp:
@@ -163,7 +169,7 @@ def main():
                             invocation = [*cmd, path, trace, str(n), str(limit)]
                             if name == "Indexed":
                                 invocation.append("index")
-                            if name == "Adaptive":
+                            if name in ("Adaptive", "Prior adaptive"):
                                 invocation.extend(["adaptive", str(args.adaptive_us)])
                             compact = name == "Compact" or name in prior_compact
                             profiled = args.compact and (name == "QEDB" or compact)

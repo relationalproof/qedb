@@ -31,5 +31,7 @@
   ["pipelined-writes.json", "Pipelined", "026efe6"],
   ["multiframe-writes.json", "Multi-frame WAL", "a082527"],
   ["coalesced-spread.json", "Sorted slots", "286e24c"],
-  ["coalesced-active.json", "Sorted slots", "286e24c"]
+  ["coalesced-active.json", "Sorted slots", "286e24c"],
+  ["bitmap-spread.json", "Bitmap WAL", "ecd9a0e"],
+  ["bitmap-active.json", "Bitmap WAL", "ecd9a0e"]
 ]

@@ -13,6 +13,7 @@ import tempfile
 from pathlib import Path
 
 from embedded_writes import BASE, BUILD, seed_native, verify
+from frame_io import inline_sizes
 from reader_bench import instrument_sync
 
 
@@ -67,11 +68,14 @@ def compare(exe, folder, rows, txns, batch, repeats, alternate=None):
     values = [-i for i in range(rows)]
     values[0] += 1
     rng = random.Random(4711)
+    groups = [1]  # Include the warmup when reconstructing the alternate slots.
     with trace.open("wb") as out:
-        for _ in range(txns * batch):
-            i = rng.randrange(rows)
-            out.write(struct.pack("<q", 2*i))
-            values[i] += 1
+        for _ in range(txns):
+            keys = [rng.randrange(rows) for _ in range(batch)]
+            groups.append(len(set(keys)))
+            for i in keys:
+                out.write(struct.pack("<q", 2*i))
+                values[i] += 1
     expected = "".join(f"{i*2}|{v}\n" for i, v in enumerate(values))
     variants = {"packed": (exe, "packed"), "inline": (exe, "inline")}
     if alternate:
@@ -88,8 +92,11 @@ def compare(exe, folder, rows, txns, batch, repeats, alternate=None):
                                     text=True, check=True, timeout=120)
             ns, growth = map(int, result.stdout.split())
             calls, written, *syncs = map(int, result.stderr.split())
+            expected_bytes = 4096*txns + growth
+            if mode == "inline":
+                expected_bytes = sum(inline_sizes(db, (folder / mode).stat().st_size, groups)[1:])
             if (len(syncs) != txns or min(syncs) <= 0 or sum(syncs) > ns or
-                    not txns <= calls <= 2*txns or written != 4096*txns + growth or
+                    not txns <= calls <= 2*txns or written != expected_bytes or
                     growth < 0 or growth % 4096 or (mode == "packed" and calls != 2*txns)):
                 raise ValueError("inconsistent write or sync counters")
             verify(mode.title(), db, expected, None)

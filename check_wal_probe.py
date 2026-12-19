@@ -63,6 +63,7 @@ def compare_barriers():
         return CompletedProcess(cmd, 0, "20 4096", "2 8192 15")
 
     with tempfile.TemporaryDirectory() as tmp, patch.object(inline_probe.subprocess, "run", run), \
+            patch.object(inline_probe, "inline_sizes", return_value=[45, 8192]), \
             patch.object(inline_probe, "verify"), redirect_stdout(io.StringIO()):
         folder = Path(tmp)
         for mode in ("packed", "inline"):

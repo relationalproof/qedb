@@ -604,6 +604,7 @@ def test_update_batches(folder):
 
 
 def test_inline_wal(folder):
+    from frame_io import inline_sizes
     from wal_io import measure
 
     db = folder / "inline.qedb"
@@ -690,6 +691,8 @@ def test_inline_wal(folder):
     db.write_bytes(full)
     assert measure([ENGINE, *args], inc * 2) == (3, 4096 + 32 + 4096)
     assert db.read_bytes() == cleared
+    assert inline_sizes(db, base, [1013, 1, 1]) == [4096, 4096+32, 4096]
+    assert inline_sizes(db, base, [1013, 1, 1], full=True) == [4096, 8192, 4096]
     db.write_bytes(spill)
     # A header-only write can cross the checkpoint policy on reopen
     # when earlier batches already left reclaimable physical history.
@@ -707,6 +710,7 @@ def test_inline_wal(folder):
     db.write_bytes(full)
     run(inc * 3, *args, "--group-commit", "3")
     both = db.read_bytes()
+    assert inline_sizes(db, base, [1013, 3]) == [4096, 4096+45]
     assert len(both) == base+4096 and struct.unpack_from("<II", both, 4096+32) == (37, 1)
     assert run(SCAN, *args) == "1|4\n"
     for cut in (1, 32, 2048, 4096):

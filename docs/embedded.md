@@ -524,6 +524,29 @@ recoverable changes. For all-or-nothing edits use a single
 transaction. For independent outcomes that must become visible
 together use `submit_group`.
 
+### Sizing a QD04 publication across frames
+
+The request limit counts transactions. A QD04 frame holds up to 169
+change records. A single publication can span many frames, with one
+final file sync. Reopening a writer can require an additional sync
+before reusing a header. The limit also allocates queue slots and
+bounds the number of transactions that can share a publication.
+It does not set a byte limit or make the worker wait for a full queue.
+
+For example, when each request increments one existing key, eight
+`submit_group` calls of 128 requests can fill a limit of 1,024.
+A full publication writes seven frames, with just ten records in the
+last frame. A limit of 1,014 could fill six frames exactly with split
+batches, but only seven whole groups of 128 fit. Pick a limit based
+on the visibility guarantee and how many requests can be outstanding.
+
+The writer buffers at most 32 QD04 frames at once. Writing a full
+buffer to the file does not make the changes visible. Readers see the
+new snapshot after the whole publication syncs. Empty and rejected
+requests still occupy queue positions, even though they add no
+records. Structural edits and transactions with several changes can
+have different growth. See the [storage guide](cli.md).
+
 ### Preparing a group during sync
 
 Use `writer.into_pipelined(limit)?` when a second transaction can run

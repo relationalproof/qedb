@@ -379,6 +379,17 @@ Four additional schedules fail the first sync there. Both receipts
 must fail and the second frame must never reach the file. Reopening
 can recover zero or five.
 
+The same schedule runs at widths 170, 172 and 5,411 on the
+regular pipeline. The first publication has one increment per request.
+The second has two fewer records because one request rolls back
+and another is empty. The test checks the exact file length before
+each sync and verifies receipt order. At width 170 the groups write
+two frames then one. At 172 both write two. At 5,411 both write 33
+frames and cross the 32-frame buffer boundary. Success and failure
+at either sync cover 18 schedules across both submission methods.
+A failed sync allows the old or the entire next publication on reopen.
+The reader must never observe an intermediate frame prefix.
+
 The publisher sends one readiness token before each receive. An
 incomplete group takes that token before its final drain. A full
 group in immediate mode can instead block on the unbuffered send.

@@ -123,11 +123,16 @@ impl Pager {
         count
     }
 
+    #[inline]
     fn summarize(&mut self, id: usize) -> DbResult<Summary> {
-        let page = &self.pages[id];
-        if let Some(cached) = page.summary {
-            return Ok(cached);
+        match self.pages[id].summary {
+            Some(cached) => Ok(cached),
+            None => self.build_summary(id),
         }
+    }
+
+    fn build_summary(&mut self, id: usize) -> DbResult<Summary> {
+        let page = &self.pages[id];
         let mut summary = (0i128, 0i128, 0i128);
         let mut count = 0;
         if page.leaf {

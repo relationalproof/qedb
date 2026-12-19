@@ -15,6 +15,7 @@ import inline_probe
 import pipeline_order
 import pipeline_probe
 import shared_bench
+import stage_probe
 from burst_probe import observations
 from direct_io import sync_count
 from frame_io import barriers, parse_trace
@@ -366,6 +367,42 @@ def producer_frames():
     print("PASS QD04 warmup, frame counts, forced boundaries and whole SQL producer rounds")
 
 
+def staging():
+    # A repeated page on either side of the QD04 frame boundary must
+    # count once within each group, and count again in the next group.
+    def frame(n, ids):
+        data = bytearray(BLOCK)
+        struct.pack_into("<4s5I", data, 0, b"QED1", 4, 0, 0, len(ids), n)
+        for i, page in enumerate(ids):
+            struct.pack_into("<I", data, 32 + 24*i, page)
+        return data
+
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "db"
+        seed = bytes(2 * BLOCK) + frame(0, [1])
+        path.write_bytes(seed + frame(1, [3]*169) + frame(2, [3]) +
+                         frame(3, [3]*169) + frame(4, [4]))
+        pages = stage_probe.unique_pages(path, 2 * BLOCK, 2, 170)
+        assert pages == [1, 2]
+        path.write_bytes(seed + frame(1, [3]*168) + frame(2, [3, 4]))
+        try:
+            stage_probe.unique_pages(path, 2 * BLOCK, 1, 170)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("accepted a partial interior QD04 frame")
+    data = "170 0 0 14336 1 90\n170 0 0 14336 2 120"
+    assert stage_probe.observations(data, 170, pages, True, True)[1]["pinned"] == 2
+    for bad in (data.splitlines()[0], data.replace("1 90", "2 90"), data.replace("0 0", "1 128"),
+                data.replace("0 0", "0 128"), data.replace("2 120", "2 0")):
+        try:
+            stage_probe.observations(bad, 170, pages, True, True)
+        except ValueError:
+            continue
+        raise AssertionError("accepted invalid staging counters")
+    print("PASS distinct pages across QD04 frames, missing samples, pins and change buffers")
+
+
 def producer_dashboard():
     # With three transactions per producer, a five-slot publication
     # cannot hold two whole submissions. Separate receipts can split.
@@ -467,6 +504,7 @@ def producer_dashboard():
 def main():
     paired_producers()
     producer_frames()
+    staging()
     producer_dashboard()
     inline_dashboard()
     ready_dashboard()

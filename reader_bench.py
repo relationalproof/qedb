@@ -13,7 +13,7 @@ from check_overlap import ANCHOR
 from embedded_mixed import BASE, BUILD, MIXED, save_oracle, seed
 
 
-def instrument(folder, mixed=False):
+def instrument_sync(folder):
     package = folder.relative_to(BASE)
     shutil.copy(BASE / "BUILD.bazel", folder)
     for subdir in ("src", "proofs", "embedded"):
@@ -36,6 +36,11 @@ def instrument(folder, mixed=False):
         self.active = target;""")
     patch("disk.rt", "pending: usize,", "pending: usize, pub sync_ns: u128,")
     patch("disk.rt", "pending: 0,", "pending: 0, sync_ns: 0,")
+    return package, patch
+
+
+def instrument(folder, mixed=False):
+    package, patch = instrument_sync(folder)
     target = "mixed" if mixed else "readers"
     state = "let mut timings = Vec::new();"
     fields = "sync, acquired.duration_since(wait).as_nanos(), refresh.as_nanos()"

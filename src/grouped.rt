@@ -11,7 +11,12 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 const CLOSED: &str = "group writer closed, reopen database";
-type Published = Arc<RwLock<Option<Snapshot>>>;
+struct Committed {
+    snapshot: Snapshot,
+    groups: u64,
+}
+
+type Published = Arc<RwLock<Option<Committed>>>;
 
 struct Request {
     edits: Vec<Edit>,
@@ -74,7 +79,10 @@ impl Writer {
             index: self.view.index.take(),
             directory,
         };
-        let view = Arc::new(RwLock::new(Some(snapshot)));
+        let view = Arc::new(RwLock::new(Some(Committed {
+            snapshot,
+            groups: 0,
+        })));
         let published = view.clone();
         let (queue, rx) = mpsc::sync_channel(limit);
         let (worker, publisher) = if pipelined {
@@ -177,7 +185,11 @@ impl Writer {
             }
             if changed {
                 let mut guard = published.write().unwrap();
-                let snapshot = guard.as_mut().unwrap();
+                let committed = guard.as_mut().unwrap();
+                if !pages.is_empty() {
+                    committed.groups = committed.groups.saturating_add(1);
+                }
+                let snapshot = &mut committed.snapshot;
                 pages.install(&self.view.rows.pager, &mut snapshot.rows.pager);
                 for (req, result) in &batch {
                     if result.is_ok() {
@@ -205,9 +217,16 @@ impl Writer {
 }
 
 impl GroupedWriter {
+    // Count successful, nonempty WAL publications since this worker
+    // started. Readers observe the count and the view under one lock.
+    pub fn published_groups(&self) -> DbResult<u64> {
+        let guard = self.view.read().map_err(|_| CLOSED)?;
+        Ok(guard.as_ref().ok_or(CLOSED)?.groups)
+    }
+
     pub fn get(&self, key: i64) -> DbResult<Option<i64>> {
         let guard = self.view.read().map_err(|_| CLOSED)?;
-        Ok(guard.as_ref().ok_or(CLOSED)?.get(key))
+        Ok(guard.as_ref().ok_or(CLOSED)?.snapshot.get(key))
     }
 
     // Read one committed version. Keep the guard internal so callers
@@ -217,7 +236,7 @@ impl GroupedWriter {
             return Err("point result length mismatch");
         }
         let guard = self.view.read().map_err(|_| CLOSED)?;
-        let snapshot = guard.as_ref().ok_or(CLOSED)?;
+        let snapshot = &guard.as_ref().ok_or(CLOSED)?.snapshot;
         for (&key, slot) in keys.iter().zip(out) {
             *slot = snapshot.get(key);
         }

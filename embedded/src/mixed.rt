@@ -62,6 +62,10 @@ fn main() {
             })
         })
     });
-    // One 4 KiB delta frame per group for limit <= 169 and single edits.
-    println!("{}", (size() - before) / 4096);
+    let groups = db.published_groups().unwrap();
+    // Cross-check the independent counter on one-frame QD04 groups.
+    if limit <= 169 {
+        assert_eq!(size() - before, groups * 4096);
+    }
+    println!("{}", groups);
 }

@@ -354,6 +354,11 @@ if __name__ == "__main__":
         raise RuntimeError("writer tests require assertions")
     with tempfile.TemporaryDirectory() as tmp:
         for mode, flags in [("default", []), ("wal", ["--wal"]), ("delta", ["--wal-delta"]), ("packed", ["--wal-packed"]), ("inline", ["--wal-inline"])]:
+            for policy in ("direct", "pipeline"):
+                db = Path(tmp) / f"counts-{mode}-{policy}"
+                subprocess.run([ROOT / "bazel-bin/embedded/group_check", db, mode, "counts", policy],
+                               check=True, timeout=10)
+                assert subprocess.check_output([ENGINE, "--db", db, *flags], input=SCAN+";", text=True) == "7|12\n"
             plain = Path(tmp) / mode
             compact = Path(tmp) / (mode + "-compact")
             check(plain, mode, flags)

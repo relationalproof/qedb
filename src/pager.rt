@@ -345,6 +345,10 @@ impl FrozenPages {
 }
 
 impl Publication {
+    pub fn is_empty(&self) -> bool {
+        self.ids.is_empty()
+    }
+
     pub fn freeze(self, source: &Pager, base: usize) -> FrozenPages {
         FrozenPages {
             root: source.root,

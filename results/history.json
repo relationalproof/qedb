@@ -41,5 +41,6 @@
   ["group-sync.json", "Shared syncs", "3a26107"],
   ["group-cap-64.json", "Limit 64", "6d9058f"],
   ["group-cap-256.json", "Limit 256", "6d9058f"],
-  ["group-256-repeat.json", "Longer run", "6d9058f"]
+  ["group-256-repeat.json", "Longer run", "6d9058f"],
+  ["receipts-disk.json", "Receipt waits", "9c6fcb0"]
 ]

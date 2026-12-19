@@ -9,6 +9,8 @@ from subprocess import CompletedProcess
 from unittest.mock import patch
 
 import adaptive_io
+import barrier_bench
+import barrier_faults
 import dashboard
 import handoff_probe
 import inline_probe
@@ -22,6 +24,36 @@ from direct_io import sync_count
 from frame_io import barriers, parse_trace
 from producer_frames import BLOCK, frame_counts
 from wal_probe import counters
+
+
+def check_publications():
+    sample = barrier_bench.sample
+    run = sample("groups 2 100 16384", "4 16448 15 20", 170, 2, "fsync-reserve", 8)
+    assert run["sync_ns"] == [15, 20]
+    assert sample("groups 2 100 0", "4 16448 15 20", 170, 2, "fdatasync-extend", 8)["growth"] == 0
+    assert barrier_bench.frames(169) == [169]
+    assert barrier_bench.frames(2048) == [169]*12 + [20]
+    for field, bad in (("sync_ns", [12]), ("sync_ns", [0, 1]), ("sync_ns", [90, 30]),
+                       ("calls", 5), ("bytes", 24576), ("growth", 0), ("setup_ns", 0)):
+        try:
+            barrier_bench.validate({**run, field: bad}, 170, 2, "fsync-reserve")
+        except ValueError:
+            continue
+        raise AssertionError(f"accepted invalid {field}")
+    trace = ["fsync(3) = 0"]
+    for i in range(3):
+        trace.extend([f'pwrite64(3, ""..., 4096, {8192+i*4096}) = 4096',
+                      f'pwrite64(3, ""..., 32, {i%2*4096}) = 32', "fdatasync(3) = 0"])
+    trace[-1] = "fdatasync(3) = -1 EIO (Input/output error) (INJECTED)"
+    barrier_faults.check_trace(trace, "fdatasync", 1, 8192, "sync")
+    for bad in (trace[:-1], trace + ["fsync(3) = 0"], trace[1:],
+                trace[:2] + [trace[5]] + trace[3:], trace[:-1] + ["fdatasync(3) = 0"]):
+        try:
+            barrier_faults.check_trace(bad, "fdatasync", 1, 8192, "sync")
+        except ValueError:
+            continue
+        raise AssertionError("accepted invalid barrier trace")
+    print("PASS QD04 grouped counters, allocation sizes, alternating headers and sync failure")
 
 
 def check_frame_trace():
@@ -577,6 +609,7 @@ def main():
     full_pipeline_handoffs()
     check_bursts()
     compare_barriers()
+    check_publications()
     check_frame_trace()
     # Each submission can wait through the same sync. Queue totals can
     # exceed wall time, unlike non-overlapping phases on the writer.

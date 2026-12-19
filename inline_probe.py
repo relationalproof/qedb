@@ -17,7 +17,7 @@ from frame_io import inline_sizes
 from reader_bench import instrument_sync
 
 
-def instrument(folder, data_sync=False):
+def instrument(folder, data_sync=False, *, grouped=False):
     package, patch = instrument_sync(folder)
     if data_sync:
         # Change only the measured publication barrier in the temporary
@@ -40,16 +40,32 @@ def instrument(folder, data_sync=False):
 }
 
 fn main() {""")
+    body = "            db.write(group).unwrap();"
+    end = "start.elapsed()"
+    measured = body
+    if grouped:
+        body = """            let requests: Vec<_> = group.chunks_exact(1).collect();
+            for result in db.write_group(&requests).unwrap() {
+                result.unwrap();
+            }"""
+        end = "let elapsed = start.elapsed();"
+        measured = body.replace("for result in db.write_group(&requests).unwrap() {", """let results = db.write_group(&requests);
+            if results.is_err() {
+                assert!(db.view().is_err());
+                assert!(db.write_group(&requests).is_err());
+                std::process::exit(3);
+            }
+            for result in results.unwrap() {""")
     patch(runner, """        let start = Instant::now();
         for group in edits.chunks_exact(batch) {
-            db.write(group).unwrap();
+%s
         }
-        start.elapsed()""", """        let mut samples = Vec::with_capacity(edits.len() / batch);
+        %s""" % (body, end), """        let mut samples = Vec::with_capacity(edits.len() / batch);
         db.take_sync();
         let (calls, bytes) = counters();
         let start = Instant::now();
         for group in edits.chunks_exact(batch) {
-            db.write(group).unwrap();
+%s
             samples.push(db.take_sync());
         }
         let elapsed = start.elapsed();
@@ -58,7 +74,7 @@ fn main() {""")
         for ns in samples {
             eprintln!("{}", ns);
         }
-        elapsed""")
+        %s""" % (measured, "" if grouped else "elapsed"))
     subprocess.run(["./build.sh", f"//{package}/embedded:write_bench"], cwd=BASE, check=True)
     return BASE / "bazel-bin" / package / "embedded/write_bench"
 

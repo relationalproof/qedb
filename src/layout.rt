@@ -25,6 +25,26 @@ pub fn fanout(remaining: usize) -> usize
 pub const CAPACITY: usize = 254;
 pub const MINIMUM: usize = 127;
 
+// Fill a native page without leaving an undersized final sibling.
+// The last page can be smaller only when it is the root.
+#[total]
+pub fn packed_count(remaining: usize) -> usize
+    ensures available { result ≤ remaining }
+    ensures capacity { result ≤ 254 }
+    ensures full { 381 ≤ remaining → result ≡ 254 }
+    ensures fits { remaining ≤ 254 → result ≡ remaining }
+    ensures minimum { 127 ≤ remaining → 127 ≤ result }
+    ensures tail { 254 < remaining → 127 ≤ remaining - result }
+{
+    if remaining <= CAPACITY {
+        return remaining;
+    }
+    if remaining < 381 {
+        return remaining - MINIMUM;
+    }
+    CAPACITY
+}
+
 #[total]
 pub fn split_point(n: usize) -> usize
     ensures within { result ≤ n }

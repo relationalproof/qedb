@@ -1,5 +1,9 @@
 # QEDB benchmarks
 
+The [subtree study](subtrees.md) compares leaf-only caching with caching
+at every level. It includes small and wide ranges, full-table queries,
+updates and rollbacks with a separate SQLite and Turso comparison.
+
 See the [range sums and grouped commit study](study.md) for comparisons
 with prepared SQLite, including where QEDB exceeds 20× and where it is
 slower. The [study runner](../study.py) also measures the effect of

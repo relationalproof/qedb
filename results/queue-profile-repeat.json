@@ -1,0 +1,140 @@
+{
+  "platform": "Linux-7.2.15-1-omarchy-x86_64-with-glibc2.44",
+  "prior": "mixed-fa8eeab",
+  "probe": "cycles",
+  "rows": 4096,
+  "operations": 32768,
+  "repeats": 4,
+  "runs": [
+    {
+      "workers": 32,
+      "limit": 32,
+      "runner": "prior",
+      "repeat": 0,
+      "samples": 1200,
+      "contended": 339
+    },
+    {
+      "workers": 32,
+      "limit": 32,
+      "runner": "current",
+      "repeat": 0,
+      "samples": 935,
+      "contended": 24
+    },
+    {
+      "workers": 32,
+      "limit": 32,
+      "runner": "current",
+      "repeat": 1,
+      "samples": 831,
+      "contended": 17
+    },
+    {
+      "workers": 32,
+      "limit": 32,
+      "runner": "prior",
+      "repeat": 1,
+      "samples": 1406,
+      "contended": 802
+    },
+    {
+      "workers": 32,
+      "limit": 32,
+      "runner": "prior",
+      "repeat": 2,
+      "samples": 1550,
+      "contended": 688
+    },
+    {
+      "workers": 32,
+      "limit": 32,
+      "runner": "current",
+      "repeat": 2,
+      "samples": 834,
+      "contended": 18
+    },
+    {
+      "workers": 32,
+      "limit": 32,
+      "runner": "current",
+      "repeat": 3,
+      "samples": 831,
+      "contended": 21
+    },
+    {
+      "workers": 32,
+      "limit": 32,
+      "runner": "prior",
+      "repeat": 3,
+      "samples": 871,
+      "contended": 254
+    },
+    {
+      "workers": 256,
+      "limit": 256,
+      "runner": "prior",
+      "repeat": 0,
+      "samples": 2431,
+      "contended": 1198
+    },
+    {
+      "workers": 256,
+      "limit": 256,
+      "runner": "current",
+      "repeat": 0,
+      "samples": 1062,
+      "contended": 4
+    },
+    {
+      "workers": 256,
+      "limit": 256,
+      "runner": "current",
+      "repeat": 1,
+      "samples": 1134,
+      "contended": 15
+    },
+    {
+      "workers": 256,
+      "limit": 256,
+      "runner": "prior",
+      "repeat": 1,
+      "samples": 4923,
+      "contended": 3411
+    },
+    {
+      "workers": 256,
+      "limit": 256,
+      "runner": "prior",
+      "repeat": 2,
+      "samples": 4338,
+      "contended": 2760
+    },
+    {
+      "workers": 256,
+      "limit": 256,
+      "runner": "current",
+      "repeat": 2,
+      "samples": 824,
+      "contended": 3
+    },
+    {
+      "workers": 256,
+      "limit": 256,
+      "runner": "current",
+      "repeat": 3,
+      "samples": 1021,
+      "contended": 7
+    },
+    {
+      "workers": 256,
+      "limit": 256,
+      "runner": "prior",
+      "repeat": 3,
+      "samples": 3718,
+      "contended": 2249
+    }
+  ],
+  "event": "cycles:u",
+  "period": 200003
+}

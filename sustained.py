@@ -8,9 +8,10 @@ import statistics
 import subprocess
 import tempfile
 import threading
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import ExitStack, closing
 from pathlib import Path
+from queue import Empty, Queue
 from time import perf_counter_ns
 
 from compat import CREATE, SCAN, rows
@@ -18,7 +19,66 @@ from sessions import SqlError, server
 
 BASE = Path(__file__).resolve().parent
 EXE = BASE / "bazel-bin/qedb"
-MODES = ("SQLite", "Single", "Grouped", "Pairs", "Hot")
+MODES = ("SQLite", "Single", "Grouped", "SQLiteBatch", "Pairs", "Hot")
+
+
+class SQLiteBatch:
+    """One SQLite transaction per group of independent application requests."""
+
+    def __init__(self, db, limit, wait_us):
+        self.db = db
+        self.limit = limit
+        self.wait_ns = wait_us * 1000
+        self.requests = Queue()
+        self.writes = self.groups = 0
+        self.thread = threading.Thread(target=self.run)
+        self.thread.start()
+
+    def execute(self, statement):
+        reply = Future()
+        self.requests.put((statement, reply))
+        reply.result(timeout=15)
+
+    def close(self):
+        self.requests.put(None)
+        self.thread.join()
+
+    def run(self):
+        while (first := self.requests.get()) is not None:
+            deadline = perf_counter_ns() + self.wait_ns
+            batch = [first]
+            stopping = False
+            while len(batch) < self.limit:
+                try:
+                    req = self.requests.get(timeout=max(0, deadline - perf_counter_ns()) / 1e9)
+                except Empty:
+                    break
+                if req is None:
+                    stopping = True
+                    break
+                batch.append(req)
+            try:
+                with self.db:
+                    self.db.execute("BEGIN")
+                    for sql, _ in batch:
+                        self.db.execute(sql)
+                    self.db.execute("COMMIT")
+            except sqlite3.Error as err:
+                for _, response in batch:
+                    response.set_exception(err)
+            else:
+                self.writes += len(batch)
+                self.groups += 1
+                for _, response in batch:
+                    response.set_result(None)
+            if stopping:
+                break
+
+
+def stats(mode, client):
+    if mode == "SQLiteBatch":
+        return client.writes, client.groups
+    return tuple(map(int, client.execute("STATS").split("|")))
 
 
 def measure(connections, mode, seconds, counts, tickets):
@@ -89,9 +149,9 @@ def trial(mode, n, seconds, warmup, wait_us, db):
     counts, tickets = [0]*n, [[] for _ in range(n)]
     cmd = [EXE, "--db", db, "--wal-delta"]
     with ExitStack() as stack:
-        if mode == "SQLite":
+        if mode in ("SQLite", "SQLiteBatch"):
             clients = []
-            for i in range(n):
+            for i in range(n if mode == "SQLite" else 1):
                 c = stack.enter_context(closing(sqlite3.connect(db, isolation_level=None, check_same_thread=False)))
                 if c.execute("PRAGMA journal_mode=WAL").fetchone() != ("wal",):
                     raise ValueError("WAL unavailable")
@@ -101,6 +161,9 @@ def trial(mode, n, seconds, warmup, wait_us, db):
                 if i == 0:
                     c.executescript(seed)
                 clients.append(c)
+            if mode == "SQLiteBatch":
+                writer = stack.enter_context(closing(SQLiteBatch(clients[0], n, wait_us)))
+                clients = [writer] * n
         else:
             subprocess.run(cmd, input=seed, text=True, check=True)
             flags = [] if mode == "Single" else ["--group-commit", str(n), "--group-wait-us", str(wait_us)]
@@ -110,10 +173,10 @@ def trial(mode, n, seconds, warmup, wait_us, db):
         if warmup:
             measure(clients, mode, warmup, counts, tickets)
         if mode != "SQLite":
-            prev = list(map(int, clients[0].execute("STATS").split("|")))
+            prev = stats(mode, clients[0])
         result = measure(clients, mode, seconds, counts, tickets)
         if mode != "SQLite":
-            writes, groups = map(int, clients[0].execute("STATS").split("|"))
+            writes, groups = stats(mode, clients[0])
             result["groups"] = groups - prev[1]
             if writes != sum(counts) or writes - prev[0] != result["commits"]:
                 raise ValueError("acknowledgement mismatch")
@@ -123,7 +186,7 @@ def trial(mode, n, seconds, warmup, wait_us, db):
                 raise ValueError("missing or duplicate ticket")
     if mode == "Hot":
         counts = [sum(counts[i:i+8]) for i in range(0, n, 8)]
-    if mode == "SQLite":
+    if mode in ("SQLite", "SQLiteBatch"):
         with closing(sqlite3.connect(db)) as reopened:
             actual = rows(reopened.execute(SCAN))
     else:
@@ -157,7 +220,7 @@ def main():
             samples[mode].append(record)
             print(i, mode, *(round(record[k], 2) for k in ("tps", "p50_ms", "p99_ms", "retries")), flush=True)
     for mode, records in samples.items():
-        print(mode, "median TPS", round(statistics.median(r["tps"] for r in records), 2))
+        print(mode, "median acknowledged updates/s", round(statistics.median(r["tps"] for r in records), 2))
     if args.json:
         args.json.write_text(json.dumps(data, indent=2) + "\n")
 

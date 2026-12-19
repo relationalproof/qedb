@@ -131,3 +131,27 @@ pub fn concatenate(a: (i128, i128, i128), b: (i128, i128, i128)) -> Option<(i128
     let total = a.0.checked_add(b.0)?;
     Some((total, if low < a.1 { low } else { a.1 }, if high > a.2 { high } else { a.2 }))
 }
+
+// Given the results of frame validation, select only a whole group boundary.
+// An absent or unreadable previous header is represented by prior_ok = false.
+#[total]
+pub fn recovery_end(start: usize, end: usize, complete: bool, prior: usize, prior_ok: bool) -> Option<usize>
+    ensures latest { complete ≡ true → result ≡ Some end }
+    ensures fallback {
+        complete ≡ false → (n : ℕ) → result ≡ Some n →
+        (prior_ok ≡ true) × (n ≡ prior) × (n ≡ start) × (n < end)
+    }
+    ensures recoverable {
+        complete ≡ false → prior_ok ≡ true → prior ≡ start → start < end →
+        result ≡ Some start
+    }
+    ensures atomic { (n : ℕ) → result ≡ Some n → (n ≡ start) ⊎ (n ≡ end) }
+{
+    if complete {
+        return Some(end);
+    }
+    if prior_ok && prior == start && start < end {
+        return Some(prior);
+    }
+    None
+}

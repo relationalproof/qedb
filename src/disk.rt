@@ -174,15 +174,23 @@ impl Store {
                 active = slot;
                 blocks = newest.blocks;
                 if wal {
-                    if !newest.complete(&mut file, length)? {
-                        let older = previous.ok_or(BAD)?;
-                        if older.blocks != newest.start || !older.complete(&mut file, length)? {
-                            return Err(BAD);
-                        }
+                    let complete = newest.complete(&mut file, length)?;
+                    let (prior, prior_ok) = match previous {
+                        Some(h) if !complete => (h.blocks, h.complete(&mut file, length)?),
+                        _ => (0, false),
+                    };
+                    blocks = layout::recovery_end(
+                        newest.start,
+                        newest.blocks,
+                        complete,
+                        prior,
+                        prior_ok,
+                    )
+                    .ok_or(BAD)?;
+                    if !complete {
                         eprintln!("qedb: incomplete or damaged WAL group, using previous commit");
                         active = 1 - slot;
-                        blocks = older.blocks;
-                        repair = Some(older);
+                        repair = previous;
                     }
                     seek(&mut file, 2)?;
                 }

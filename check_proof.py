@@ -36,6 +36,9 @@ def main():
         print("PASS Rattle rejects a SUM guard that misses prefix overflow")
         reject(layout, package, "a.0.checked_add(b.2)?", "b.2", "goal returns-clause-upper")
         print("PASS Rattle rejects merging a right prefix without the left sum")
+        reject(layout, package, "prior_ok && prior == start", "prior == start",
+               "goal returns-then-start-end-clause-fallback")
+        print("PASS Rattle rejects fallback to an unvalidated WAL group")
 
 
 if __name__ == "__main__":

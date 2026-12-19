@@ -158,8 +158,14 @@ snapshot interchange, randomized transactions and simulated interruptions
 during page and header writes. We force short writes on initialized files
 to check recovery. These tests do not establish power-loss safety.
 
-The [proof test](check_proof.py) checks three deliberately broken builds.
+The [proof test](check_proof.py) checks four deliberately broken builds.
 Rattle must reject a split that drops an entry, an overflow check that
-ignores an earlier maximum and a merge that omits the left prefix offset.
+ignores an earlier maximum, a merge that omits the left prefix offset and
+a recovery decision that accepts an unvalidated previous group.
+
+The [recovery contract](src/layout.rt) proves that, given frame validation
+results, recovery chooses the complete latest group or a validated predecessor
+ending exactly at the group start. Otherwise it rejects the file. Reading
+the headers, computing checksums and persisting data remain outside the proof.
 
 See the [benchmark results](results/README.md) for commands, versions and samples.

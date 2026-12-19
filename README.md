@@ -95,8 +95,8 @@ bounds, delta record layout, recovery decisions, key versions,
 read interval merging, signed counter arithmetic, point index offsets,
 adaptive wait budgets, repack sizes, compact column offsets, leaf
 directory distances, rank table capacity, WAL record offsets, inline
-header bounds and publication ordering. Nineteen deliberately broken
-variants must fail verification.
+header bounds, publication ordering and queue ticket arithmetic.
+Twenty deliberately broken variants must fail verification.
 The proofs cover specific
 properties. They do not establish correctness of the entire engine.
 

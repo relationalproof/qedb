@@ -72,6 +72,8 @@ def main():
         print("PASS Rattle rejects inline data overlapping the next header")
         reject(layout, package, "return x >= y;", "return x <= y;", "clause-first")
         print("PASS Rattle rejects selecting the shorter inline prefix")
+        reject(layout, package, "ticket - (last - step) - 1", "ticket - (last - step)", "clause-wrap")
+        print("PASS Rattle rejects skipping ticket zero when the queue wraps")
 
 
 if __name__ == "__main__":

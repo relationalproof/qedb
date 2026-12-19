@@ -343,6 +343,23 @@ pub fn delta_frames(buffered: usize, added: usize) -> Option<usize>
     Some((buffered + added - 1) / 169 + 1)
 }
 
+// The queue uses one step for a reservation and a whole lap for reuse.
+// The inclusive bound can equal u64::MAX, so never form last + 1.
+#[total]
+pub fn advance_ticket(ticket: u64, step: u64, last: u64) -> u64
+    ensures bounded { result ≤ last }
+    ensures forward { ticket + step ≤ last → result ≡ ticket + step }
+    ensures wrap { ticket ≤ last → step ≤ last → last < ticket + step → result + last + 1 ≡ ticket + step }
+{
+    if ticket > last || step > last {
+        return 0;
+    }
+    if ticket > last - step {
+        return ticket - (last - step) - 1;
+    }
+    ticket + step
+}
+
 // Budget in microseconds. An isolated request never starts a timer.
 // Only a live burst can spend up to 1/16 of the last publication time.
 #[total]

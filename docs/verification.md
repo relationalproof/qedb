@@ -73,7 +73,7 @@ still leave its own complete group recoverable. The tests require all
 previously acknowledged groups to survive, and exclude later staged
 groups from recovery. Background publication has no end-to-end proof.
 
-The [proof test](../check_proof.py) checks nineteen deliberately broken builds.
+The [proof test](../check_proof.py) checks twenty deliberately broken builds.
 Rattle must reject a split that drops an entry, an overflow check that
 ignores an earlier maximum, a merge that omits the left prefix offset and
 a recovery decision that accepts an unvalidated previous group. It must
@@ -100,7 +100,7 @@ outside the arithmetic contract. The publication tests below exercise
 both immediate and adaptive collection. The adaptive pipeline reuses
 `collection_budget` with the previous publisher's service time. It
 subtracts elapsed time since the prior view was installed before asking
-the channel to wait. The channel and system clock are outside the proof.
+the queue to wait. The queue and system clock are outside the proof.
 
 The twelfth mutant strands 126 entries on the last native page during
 repacking. The thirteenth rejects a column span of exactly 4,294,967,295.
@@ -149,6 +149,15 @@ for the extra eight bytes and that `prefer_first` orders two positions
 by physical block count, then by packed length. The caller must provide
 validated positions. The proofs do not establish that every publication
 advances that position or that a storage device persists a sync.
+
+The twentieth mutant skips ticket zero after wraparound. The
+`advance_ticket` contract checks that the result stays within the
+inclusive bound. For a ticket and step within that bound it proves
+ordinary addition up to the bound and exact wraparound beyond it,
+even with the maximum 64-bit bound. The queue uses one step for the
+next ticket and a full lap for slot reuse. The contract covers the
+arithmetic. Choosing a complete lap, atomic reservation and interleavings
+are checked separately by execution tests.
 
 [Inline recovery tests](../check.py) cut a header write at each byte of
 a short publication and simulate short writes to either slot. They check

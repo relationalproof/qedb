@@ -56,5 +56,6 @@
   ["frame-repeat.json", "Page batches repeat", "0e6f968"],
   ["direct-load.json", "Ready groups under load", "e5b5341"],
   ["direct-disk.json", "Ready groups", "e5b5341"],
-  ["shared-precheck.json", "Before failure check", "3cb92a3"]
+  ["shared-precheck.json", "Before failure check", "3cb92a3"],
+  ["shared-tmpfs.json", "Producer groups", "76dbe4e"]
 ]

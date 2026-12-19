@@ -38,5 +38,7 @@
   ["qp05-active.json", "Variable width", "909b37a"],
   ["qp05-repeat.json", "128 repeat", "909b37a"],
   ["qi06-writes.json", "Inline WAL", "a2943f6"],
-  ["group-sync.json", "Shared syncs", "3a26107"]
+  ["group-sync.json", "Shared syncs", "3a26107"],
+  ["group-cap-64.json", "Limit 64", "6d9058f"],
+  ["group-cap-256.json", "Limit 256", "6d9058f"]
 ]

@@ -9,7 +9,7 @@ mod snapshot;
 mod sql;
 mod tree;
 
-use disk::{Format, Store};
+use disk::{Format, Log, Store};
 use sql::{Projection, Statement};
 use std::io::{self, Read, Write};
 use tree::Rows;
@@ -18,13 +18,13 @@ type DbResult<T> = Result<T, &'static str>;
 
 struct Database {
     rows: Rows,
-    store: Option<Store>,
+    store: Option<Log>,
     read_only: bool,
 }
 
 impl Database {
     fn publish(&mut self) -> DbResult<()> {
-        if let Some(file) = &mut self.store {
+        if let Some(Log::Direct(file)) = &mut self.store {
             file.publish()?;
         }
         Ok(())
@@ -278,7 +278,7 @@ fn run() -> DbResult<()> {
         // A snapshot owns its pages. Release the shared lock before waiting
         // for input so a writer can advance or replace the native file.
         if !db.read_only {
-            db.store = Some(store);
+            db.store = Some(Log::Direct(store));
         }
         db.rows = Rows { pager };
     } else if checkpoint {
@@ -320,13 +320,13 @@ fn run() -> DbResult<()> {
         db.rows.pager.rollback()?;
     }
     db.rows.validate()?;
-    if let (Some(n), Some(store)) = (threshold, &db.store) {
+    if let (Some(n), Some(Log::Direct(store))) = (threshold, &db.store) {
         checkpoint = store.should_checkpoint(&db.rows.pager, n);
     }
     if checkpoint {
         db.rows.pager = db.rows.pager.compact();
         db.rows.validate()?;
-        if let (Some(store), Some(path)) = (db.store, native) {
+        if let (Some(Log::Direct(store)), Some(path)) = (db.store, native) {
             store.checkpoint(&path, &db.rows.pager)?;
         }
     }

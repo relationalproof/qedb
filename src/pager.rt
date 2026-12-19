@@ -1,6 +1,6 @@
 // Logical page 0 is the null link. A free page is an empty non-leaf.
 // A transaction saves a before-image on the first write to an existing page.
-use crate::{DbResult, disk::Store};
+use crate::{DbResult, disk::Log};
 use std::sync::Arc;
 
 // (sum, minimum prefix, maximum prefix), in ascending key order.
@@ -311,7 +311,7 @@ impl Pager {
         Ok(())
     }
 
-    pub fn commit(&mut self, store: &mut Option<Store>) -> DbResult<()> {
+    pub fn commit(&mut self, store: &mut Option<Log>) -> DbResult<()> {
         if !self.dirty.is_empty() {
             if let Some(file) = store {
                 file.append(self.root, &self.pages, &self.dirty, self.single_update)?;

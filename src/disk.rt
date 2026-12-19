@@ -33,6 +33,87 @@ struct Change {
     value: i64,
 }
 
+// Staging retains only the edited page versions. A packed delta owns its
+// new value, so later edits of the same slot cannot change the pending log.
+pub struct Record {
+    root: usize,
+    len: usize,
+    change: Option<Change>,
+    dirty: Vec<(usize, Arc<Page>)>,
+}
+
+pub enum Log {
+    Direct(Store),
+    Staged(Format, Vec<Record>),
+}
+
+impl Log {
+    pub fn append(
+        &mut self,
+        root: usize,
+        pages: &[Arc<Page>],
+        dirty: &[usize],
+        single: Option<usize>,
+    ) -> DbResult<()> {
+        let format = match self {
+            Log::Direct(store) => store.format,
+            Log::Staged(format, _) => *format,
+        };
+        let change = match (format, dirty, single) {
+            (Format::Delta, [page], Some(index)) => {
+                let (key, value) = pages[*page].entries[index];
+                Some(Change {
+                    page: *page,
+                    index,
+                    key,
+                    value,
+                })
+            }
+            _ => None,
+        };
+        match self {
+            Log::Direct(store) => store.append(
+                root,
+                pages.len(),
+                change,
+                dirty.iter().map(|&id| (id, pages[id].as_ref())),
+            ),
+            Log::Staged(_, batch) => {
+                let images = if change.is_some() {
+                    Vec::new()
+                } else {
+                    dirty.iter().map(|&id| (id, pages[id].clone())).collect()
+                };
+                batch.push(Record {
+                    root,
+                    len: pages.len(),
+                    change,
+                    dirty: images,
+                });
+                Ok(())
+            }
+        }
+    }
+
+    pub fn stage(&mut self) -> DbResult<Store> {
+        let Log::Direct(file) = self else {
+            return Err("log already staged");
+        };
+        let staged = Log::Staged(file.format, Vec::new());
+        let Log::Direct(store) = std::mem::replace(self, staged) else {
+            unreachable!()
+        };
+        Ok(store)
+    }
+
+    pub fn take_batch(&mut self) -> DbResult<Vec<Record>> {
+        let Log::Staged(_, records) = self else {
+            return Err("log not staged");
+        };
+        Ok(std::mem::take(records))
+    }
+}
+
 pub struct Store {
     file: File,
     blocks: usize,
@@ -484,8 +565,14 @@ impl Store {
         let (blocks, digest) = if pager.root == 0 {
             (0, 0)
         } else {
-            let ids: Vec<usize> = (1..pager.len()).collect();
-            Self::frames(file, 0, 0, pager.root, &pager.pages, &ids)?
+            Self::frames(
+                file,
+                0,
+                0,
+                pager.root,
+                pager.len(),
+                (1..pager.len()).map(|id| (id, pager.read(id))),
+            )?
         };
         // Both slots must point to the full snapshot. A damaged snapshot
         // must never look like an interrupted first commit to an empty file.
@@ -509,20 +596,20 @@ impl Store {
         fs::rename(temp, path).map_err(|_| IO)
     }
 
-    fn frames(
+    fn frames<'a>(
         file: &mut File,
         first: usize,
         mut digest: u64,
         root: usize,
-        pages: &[Arc<Page>],
-        dirty: &[usize],
+        len: usize,
+        dirty: impl ExactSizeIterator<Item = (usize, &'a Page)>,
     ) -> DbResult<(usize, u64)> {
         // Overwrite any incomplete tail without touching the committed prefix.
         seek(file, 2 + first)?;
         let mut buf = vec![0; BLOCK];
         let mut block = first;
-        for &id in dirty {
-            let page = &pages[id];
+        let count = dirty.len();
+        for (id, page) in dirty {
             let kind = if page.unused() {
                 FREE
             } else if page.leaf {
@@ -552,15 +639,7 @@ impl Store {
             block += 1;
         }
         buf.fill(0);
-        let sum = Self::write(
-            file,
-            &mut buf,
-            block,
-            COMMIT,
-            root,
-            pages.len(),
-            dirty.len(),
-        )?;
+        let sum = Self::write(file, &mut buf, block, COMMIT, root, len, count)?;
         Ok((block + 1, extend(digest, sum)))
     }
 
@@ -617,12 +696,24 @@ impl Store {
         Ok(())
     }
 
-    pub fn append(
+    pub fn publish_batch(&mut self, batch: Vec<Record>) -> DbResult<()> {
+        for record in batch {
+            self.append(
+                record.root,
+                record.len,
+                record.change,
+                record.dirty.iter().map(|(id, page)| (*id, page.as_ref())),
+            )?;
+        }
+        self.publish()
+    }
+
+    fn append<'a>(
         &mut self,
         root: usize,
-        pages: &[Arc<Page>],
-        dirty: &[usize],
-        single: Option<usize>,
+        len: usize,
+        change: Option<Change>,
+        dirty: impl ExactSizeIterator<Item = (usize, &'a Page)>,
     ) -> DbResult<()> {
         if self.legacy {
             return Err("legacy QED1 file is read-only, use --export");
@@ -644,19 +735,11 @@ impl Store {
             self.sync_before_reuse = false;
             self.repair = None;
         }
-        if self.format == Format::Delta && dirty.len() == 1 && single.is_some() {
+        if let Some(change) = change {
             if self.blocks == u32::MAX as usize {
                 return Err("database block limit reached");
             }
-            let page = dirty[0];
-            let index = single.ok_or(BAD)?;
-            let (key, value) = pages[page].entries[index];
-            self.changes.push(Change {
-                page,
-                index,
-                key,
-                value,
-            });
+            self.changes.push(change);
             if layout::delta_offset(self.changes.len()).is_none() {
                 self.flush_changes()?;
             }
@@ -667,7 +750,7 @@ impl Store {
                 return Err("database block limit reached");
             }
             let (blocks, digest) =
-                Self::frames(&mut self.file, self.blocks, self.digest, root, pages, dirty)?;
+                Self::frames(&mut self.file, self.blocks, self.digest, root, len, dirty)?;
             self.blocks = blocks;
             self.digest = digest;
         }

@@ -273,6 +273,29 @@ def test_pager(folder):
     print("PASS 66,000-row tree, transactions, page reuse, reopen, lock and damaged files")
 
 
+def test_checksums(folder, *mode):
+    db = folder / "padding.qedb"
+    args = ("--db", db, *mode)
+    # Include every leaf occupancy through a full page and then a split.
+    run(CREATE + "".join(f"INSERT INTO kv VALUES({i},{-i});" for i in range(255)),
+        *args, "--group-commit", "128")
+    data = db.read_bytes()
+    for start in range(0, len(data), 4096):
+        frame = bytearray(data[start:start+4096])
+        expected = int.from_bytes(frame[24:32], "little")
+        frame[24:32] = bytes(8)
+        value = 14695981039346656037
+        for b in frame:
+            value = ((value ^ b) * 1099511628211) % (1 << 64)
+        assert value == expected, start
+    for block in (2, 3):
+        damaged = bytearray(data)
+        damaged[(block + 1) * 4096 - 1] ^= 1
+        db.write_bytes(damaged)
+        run(SCAN, *args, fail=True)
+    print("PASS full-block checksum oracle and damaged page and marker padding")
+
+
 def test_checkpoint(folder, *mode):
     db = folder / "compact.qedb"
     stage = folder / "compact.qedb.checkpoint"
@@ -555,6 +578,7 @@ if __name__ == "__main__":
         test_branch_overflow(folder)
         for directory, flags in [(folder, ()), (folder / "wal", ("--wal",))]:
             directory.mkdir(exist_ok=True)
+            test_checksums(directory, *flags)
             test_checkpoint(directory, *flags)
             test_churn(directory, *flags)
             test_publication(directory, *flags)

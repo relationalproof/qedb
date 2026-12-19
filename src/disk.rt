@@ -47,12 +47,44 @@ fn integer(bytes: &[u8], at: usize) -> i64 {
 
 // Non-cryptographic checksum for accidental damage. Bytes 24..32 are zero
 // while computing it, and the physical block number is part of the input.
-fn checksum(bytes: &[u8]) -> i64 {
+// Each zero byte only multiplies the accumulator. Fold the known zero
+// suffix into a single factor, keeping the exact on-disk FNV-1a value.
+fn padded_checksum(bytes: &[u8]) -> i64 {
     let mut hash = 14695981039346656037u64;
     for &b in bytes {
         hash = (hash ^ b as u64).wrapping_mul(1099511628211);
     }
+    let mut zeros = BLOCK - bytes.len();
+    let mut factor = 1099511628211u64;
+    while zeros != 0 {
+        if zeros & 1 == 1 {
+            hash = hash.wrapping_mul(factor);
+        }
+        factor = factor.wrapping_mul(factor);
+        zeros >>= 1;
+    }
     hash as i64
+}
+
+fn frame_size(kind: usize, count: usize) -> usize {
+    if kind == COMMIT {
+        32
+    } else if layout::fits(count) {
+        32 + count * 16
+    } else {
+        BLOCK
+    }
+}
+
+fn frame_checksum(bytes: &[u8]) -> i64 {
+    let size = frame_size(get(bytes, 4), get(bytes, 16));
+    // Disk padding is untrusted. Hash every byte if any padding is nonzero.
+    const ZERO: [u8; BLOCK] = [0; BLOCK];
+    if bytes[size..] == ZERO[size..] {
+        padded_checksum(&bytes[..size])
+    } else {
+        padded_checksum(bytes)
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -74,7 +106,7 @@ impl Head {
         }
         put(&mut buf, 4, slot);
         put(&mut buf, 8, self.blocks);
-        let sum = checksum(&buf);
+        let sum = padded_checksum(&buf[..32]);
         buf[24..32].copy_from_slice(&sum.to_le_bytes());
         buf
     }
@@ -107,7 +139,7 @@ impl Head {
             file.read_exact(&mut data).map_err(|_| IO)?;
             let sum = integer(&data, 24);
             data[24..32].fill(0);
-            if &data[..4] != b"QED1" || get(&data, 20) != block || checksum(&data) != sum {
+            if &data[..4] != b"QED1" || get(&data, 20) != block || frame_checksum(&data) != sum {
                 return Ok(false);
             }
             digest = extend(digest, sum);
@@ -247,7 +279,7 @@ impl Store {
             file.read_exact(&mut data).map_err(|_| IO)?;
             let sum = integer(&data, 24);
             data[24..32].fill(0);
-            if &data[..4] != b"QED1" || get(&data, 20) != block || checksum(&data) != sum {
+            if &data[..4] != b"QED1" || get(&data, 20) != block || frame_checksum(&data) != sum {
                 return Err(BAD);
             }
             let kind = get(&data, 4);
@@ -429,7 +461,7 @@ impl Store {
         put(bytes, 12, next);
         put(bytes, 16, count);
         put(bytes, 20, block);
-        let sum = checksum(bytes);
+        let sum = padded_checksum(&bytes[..frame_size(kind, count)]);
         bytes[24..32].copy_from_slice(&sum.to_le_bytes());
         file.write_all(bytes).map_err(|_| IO)?;
         Ok(sum)

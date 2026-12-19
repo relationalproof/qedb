@@ -93,15 +93,6 @@ def embedded_test(package):
     reserve = "let slot = self.slot(ticket);"
     wait = "if state.ticket != ticket {"
     assert source.count(start) == source.count(reserve) == source.count(wait) == 1
-    # Report only the first actual sleep per queue gap. A spurious
-    # condition variable wakeup must not count as a new gap.
-    sleep = "while state.request.is_none() && !state.closed && !granted() {"
-    assert source.count(sleep) == 1
-    source = source.replace(sleep, "let mut reported = false; " + sleep + """
-            if !reported {
-                eprintln!("waiting");
-                reported = true;
-            }""")
     closing = "self.close(false);"
     assert source.count(closing) == 1
     source = source.replace(closing, closing + """
@@ -131,12 +122,16 @@ def embedded_test(package):
             if std::env::var("QEDB_HANDOFF").is_ok() {
                 eprintln!("blocked");
             }"""))
-    # Report every completed application, including rolled-back edits.
+    # Signal after the first transaction of each group has run, even
+    # when the publisher is still waiting at its previous sync.
     path = package / "src/grouped/pipeline.rt"
     source = path.read_text()
     applied = "replies.push((req, result));"
     assert source.count(applied) == 1
-    path.write_text(source.replace(applied, applied + ' eprintln!("staged");'))
+    path.write_text(source.replace(applied, applied + """
+                if replies.len() == 1 {
+                    eprintln!("staged");
+                }"""))
     folder = package / "embedded"
     shutil.copytree("embedded", folder)
     build = folder / "BUILD.bazel"
@@ -311,22 +306,9 @@ def grouped_writer(exe, test, tmp, flags, fail, policy, options, drain=False):
                 with closing(listener.accept()[0]) as first:
                     first_size = db.stat().st_size
                     child.stdin.write(b"go\n")
-                    if pipeline:
-                        expect(b"staged", child.stderr)
-                        for i in range(3):
-                            expect(b"gap")
-                            # The first group may have waited for the
-                            # publisher thread to start before its sync.
-                            assert select.select([child.stderr], [], [], 5)[0]
-                            marker = child.stderr.readline()
-                            if i == 0 and marker == b"waiting\n":
-                                expect(b"staged", child.stderr)
-                            else:
-                                assert marker == b"staged\n", marker
-                            expect(b"waiting", child.stderr)
-                            child.stdin.write(b"go\n")
                     expect(b"queued")
                     if pipeline:
+                        expect(b"staged", child.stderr)
                         expect(b"staged", child.stderr)
                         child.stdin.write(b"go\n")
                         expect(b"isolated")
@@ -346,7 +328,6 @@ def grouped_writer(exe, test, tmp, flags, fail, policy, options, drain=False):
                     expect(b"pinned")
                     if pipeline:
                         expect(b"staged", child.stderr)
-                        expect(b"waiting", child.stderr)
                         child.stdin.write(b"go\n")
                         expect(b"isolated")
                     assert not select.select([child.stdout, listener], [], [], .03)[0]

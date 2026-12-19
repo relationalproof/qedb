@@ -1,15 +1,11 @@
 // The preparation thread owns the candidate tree. Only the publisher
 // can touch the file, change the reader view or complete receipts.
-use super::queue::Wake;
-use super::{
-    Arc, CLOSED, DbResult, Inbox, Published, Receiver, Request, SyncSender, Writer, mpsc, thread,
-};
+use super::{CLOSED, DbResult, Inbox, Published, Receiver, Request, SyncSender, Writer, mpsc, thread};
 use crate::{
     disk::{Record, Store},
     pager::{FrozenPages, Publication},
 };
 
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 // Only a successful, nonempty publication can grant a wait budget.
@@ -33,22 +29,6 @@ impl Window {
     }
 }
 
-#[derive(Default)]
-struct PublisherState {
-    writing: AtomicBool,
-    wake: Wake,
-}
-
-// Drop the channel sender before waking a preparer on disconnect,
-// including an early exit from the publisher after a failed sync.
-struct PublisherWake(Arc<PublisherState>);
-
-impl Drop for PublisherWake {
-    fn drop(&mut self) {
-        self.0.wake.notify();
-    }
-}
-
 struct Group {
     records: Vec<Record>,
     pages: FrozenPages,
@@ -67,13 +47,11 @@ pub(super) fn start(
     // failure prevents even a completely prepared successor from writing.
     let (ready, permit) = mpsc::sync_channel(1);
     let (send, groups) = mpsc::sync_channel(0);
-    let state = Arc::new(PublisherState::default());
-    let notifier = PublisherWake(state.clone());
     let publisher = thread::Builder::new()
-        .spawn(move || publish(store, view, ready, groups, cap, &notifier.0))
+        .spawn(move || publish(store, view, ready, groups, cap))
         .map_err(|_| "cannot start WAL publisher")?;
     let worker =
-        thread::Builder::new().spawn(move || prepare(writer, requests, limit, permit, send, state));
+        thread::Builder::new().spawn(move || prepare(writer, requests, limit, permit, send));
     match worker {
         Ok(handle) => Ok((handle, publisher)),
         Err(_) => {
@@ -83,54 +61,27 @@ pub(super) fn start(
     }
 }
 
-enum Event {
-    Work,
-    Granted(Option<Window>),
-    Closed,
-}
-
-fn wait_for_turn(requests: &Inbox, state: &PublisherState, permit: &Receiver<Option<Window>>) -> Event {
-    let mut event = None;
-    // During receipt delivery many clients return at once. Let them
-    // queue until the permit arrives instead of waking on each gap.
-    // This is only a scheduling hint. The channel still gates every
-    // handoff, even if we observe a stale value.
-    if state.writing.load(Ordering::Relaxed) && requests.wait_either(&state.wake, || {
-        event = Some(match permit.try_recv() {
-            Ok(window) => Event::Granted(window),
-            Err(mpsc::TryRecvError::Disconnected) => Event::Closed,
-            Err(mpsc::TryRecvError::Empty) => return false,
-        });
-        true
-    }) {
-        return Event::Work;
-    }
-    // If shutdown closed the queue, drain the accepted group once
-    // the publisher grants the handoff or disconnects.
-    event.unwrap_or_else(|| match permit.recv() {
-        Ok(window) => Event::Granted(window),
-        Err(_) => Event::Closed,
-    })
-}
-
 fn prepare(
     mut writer: Writer,
     mut requests: Inbox,
     limit: usize,
     permit: Receiver<Option<Window>>,
     send: SyncSender<Group>,
-    state: Arc<PublisherState>,
 ) {
     while let Some(first) = requests.recv() {
         let base = writer.view.rows.pager.len();
         let mut pages = Publication::default();
         let mut replies = Vec::new();
         let mut next = Some(first);
-        // A gap in the queue need not idle the preparer through
-        // the preceding WAL write and sync.
-        let mut granted = false;
-        let mut window: Option<Window> = None;
-        loop {
+        // Drain available work while the publisher syncs. After handoff
+        // permission, drain again and optionally wait for stragglers.
+        for pass in 0..2 {
+            let window = if pass == 0 {
+                None
+            } else {
+                let Ok(grant) = permit.recv() else { return };
+                grant
+            };
             while replies.len() < limit {
                 let request = next
                     .take()
@@ -139,23 +90,6 @@ fn prepare(
                 let Some(req) = request else { break };
                 let result = writer.apply_batch(&req.edits, Some(&mut pages));
                 replies.push((req, result));
-            }
-            if granted {
-                break;
-            }
-            if replies.len() == limit {
-                if permit.recv().is_err() {
-                    return;
-                }
-                break;
-            }
-            match wait_for_turn(&requests, &state, &permit) {
-                Event::Work => continue,
-                Event::Closed => return,
-                Event::Granted(budget) => {
-                    granted = true;
-                    window = budget;
-                }
             }
         }
         let records = writer.log.as_mut().unwrap().take_batch().unwrap();
@@ -179,11 +113,9 @@ fn publish(
     ready: SyncSender<Option<Window>>,
     groups: Receiver<Group>,
     cap: usize,
-    state: &PublisherState,
 ) {
     let mut window = None;
     while ready.send(window.take()).is_ok() {
-        state.wake.notify();
         let Ok(group) = groups.recv() else { return };
         let Group {
             records,
@@ -192,10 +124,7 @@ fn publish(
         } = group;
         if !records.is_empty() {
             let started = (cap != 0).then(Instant::now);
-            state.writing.store(true, Ordering::Relaxed);
-            let result = store.publish_batch(records);
-            state.writing.store(false, Ordering::Relaxed);
-            if let Err(error) = result {
+            if let Err(error) = store.publish_batch(records) {
                 *view.write().unwrap() = None;
                 for (req, _) in replies {
                     req.reply.send(Err(error));

@@ -417,20 +417,9 @@ fn main() {
         }
     }
     rollback.push(Edit::Insert(1, 7));
-    // The parent waits for preparation to run out of work before
-    // admitting each next edit, all during the same blocked sync.
     let b = db.submit(growth).unwrap();
-    if pipeline {
-        rendezvous("gap");
-    }
     let bad = db.submit(rollback).unwrap();
-    if pipeline {
-        rendezvous("gap");
-    }
     let overflow = db.submit(vec![Edit::Increment(1, 1)]).unwrap();
-    if pipeline {
-        rendezvous("gap");
-    }
     let c = db.submit(vec![Edit::Increment(0, 4)]).unwrap();
     assert!(!first.is_finished());
     if pipeline {

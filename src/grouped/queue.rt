@@ -35,27 +35,6 @@ pub(super) struct Inbox {
     head: u64,
 }
 
-// At most one preparer can be asleep on a ticket while also waiting
-// for the publisher. No producer needs to consult this registration.
-#[derive(Default)]
-pub(super) struct Wake {
-    ticket: Mutex<Option<(Arc<Queue>, u64)>>,
-}
-
-impl Wake {
-    pub(super) fn notify(&self) {
-        // Release the registration lock before taking the slot lock.
-        // A stale notification can only cause a predicate recheck.
-        let ticket = self.ticket.lock().unwrap().take();
-        if let Some((queue, head)) = ticket {
-            let slot = queue.slot(head);
-            let guard = slot.state.lock().unwrap();
-            drop(guard);
-            slot.changed.notify_one();
-        }
-    }
-}
-
 pub(super) fn bounded(limit: usize) -> (Arc<Queue>, Inbox) {
     // End the sequence on a complete lap, even at odd capacities.
     let width = limit as u64;
@@ -159,24 +138,6 @@ impl Inbox {
             state.waiting = true;
             state = slot.changed.wait(state).unwrap();
         }
-        state.request.is_some()
-    }
-
-    // Return true when another request is ready. Register before
-    // checking the permit so publication cannot race us into sleep.
-    pub(super) fn wait_either(&self, wake: &Wake, mut granted: impl FnMut() -> bool) -> bool {
-        let slot = self.queue.slot(self.head);
-        let mut state = slot.state.lock().unwrap();
-        if state.request.is_some() || state.closed {
-            return state.request.is_some();
-        }
-        *wake.ticket.lock().unwrap() = Some((self.queue.clone(), self.head));
-        while state.request.is_none() && !state.closed && !granted() {
-            state.waiting = true;
-            state = slot.changed.wait(state).unwrap();
-        }
-        wake.ticket.lock().unwrap().take();
-        state.waiting = false;
         state.request.is_some()
     }
 

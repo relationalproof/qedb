@@ -50,5 +50,6 @@
   ["pipeline-arrivals.json", "Pipeline arrivals", "b832aa2"],
   ["batch-disk.json", "Batch replies", "10aaeac"],
   ["replies-cpu.json", "Parallel replies", "118dd65"],
-  ["replies-disk.json", "Parallel replies", "118dd65"]
+  ["replies-disk.json", "Parallel replies", "118dd65"],
+  ["window-disk.json", "Pipeline waits", "16ecf46"]
 ]

@@ -138,6 +138,7 @@ struct Request {
 enum Message {
     Commit(Request),
     Stop(UnixStream),
+    Published(usize, Instant),
     Failed,
 }
 
@@ -345,7 +346,12 @@ fn respond(replies: Replies) {
 // This is the only thread with the file. The zero-capacity channel prevents
 // it from accepting another group before the prior one has finished. An
 // error drops this group's replies and disconnects any waiting coordinator.
-fn publish_loop(mut store: Store, shared: Shared, batches: Receiver<Publication>) -> DbResult<()> {
+fn publish_loop(
+    mut store: Store,
+    shared: Shared,
+    batches: Receiver<Publication>,
+    notify: &Sender<Message>,
+) -> DbResult<()> {
     for batch in batches {
         store.publish_batch(batch.records)?;
         if let Some((pages, version)) = batch.snapshot {
@@ -353,6 +359,8 @@ fn publish_loop(mut store: Store, shared: Shared, batches: Receiver<Publication>
             view.rows = Arc::new(Rows { pager: pages });
             view.version = version;
             view.groups += 1;
+            drop(view);
+            let _ = notify.send(Message::Published(version, Instant::now()));
         }
         respond(batch.replies);
     }
@@ -555,12 +563,13 @@ impl Coordinator {
         // The optional publisher holds one additional View handle.
         let owners = if writer.is_some() { 3 } else { 2 };
         let mut deferred = None;
+        let mut published = 0;
         loop {
             let mut message = match deferred.take() {
                 Some(message) => message,
                 None => receiver.recv().map_err(|_| CLOSED)?,
             };
-            let started = Instant::now();
+            let mut started = Instant::now();
             let mut replies = Vec::new();
             let mut slots = 0;
             let mut stop = None;
@@ -584,6 +593,15 @@ impl Coordinator {
                         };
                         replies.push((request.reply, outcome));
                     }
+                    Message::Published(version, at) => {
+                        published = version;
+                        if replies.is_empty() {
+                            break;
+                        }
+                        if published == prior {
+                            started = started.max(at);
+                        }
+                    }
                     Message::Failed => return Err(CLOSED),
                     Message::Stop(socket) => {
                         stop = Some(socket);
@@ -601,6 +619,14 @@ impl Coordinator {
                     && replies.len() >= Arc::strong_count(&self.shared).saturating_sub(owners)
                 {
                     break;
+                }
+                // The writer cannot accept a new group during sync. Keep
+                // collecting until it is available, then spend at most W
+                // extra time. Only the preceding publication can move the
+                // deadline. A full group still goes straight to handoff.
+                if writer.is_some() && published < prior && !wait.is_zero() {
+                    message = receiver.recv().map_err(|_| CLOSED)?;
+                    continue;
                 }
                 // Drain queued work immediately. Never restart the deadline
                 // on each arrival, or a slow stream could starve a waiter.
@@ -671,7 +697,7 @@ pub fn run(
         let view = shared.clone();
         let notify = queue.clone();
         let task = thread::spawn(move || {
-            let result = publish_loop(store, view, rx);
+            let result = publish_loop(store, view, rx, &notify);
             if result.is_err() {
                 let _ = notify.send(Message::Failed);
             }

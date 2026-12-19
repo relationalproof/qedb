@@ -122,11 +122,46 @@ def check(exe, test, tmp, flags, fail):
     assert actual in [f"1|{n}\n" for n in allowed[fail]], (fail, actual)
 
 
+def collect_during_sync(exe, test, tmp):
+    db = tmp / "collect"
+    cmd = [exe, "--db", db, "--wal-delta"]
+    subprocess.run(cmd, input=CREATE + ";INSERT INTO kv VALUES(1,0);", text=True, check=True)
+    gate = str(tmp / "gate")
+    env = dict(os.environ, QEDB_SYNC_GATE=gate)
+    with socket.socket(socket.AF_UNIX) as listener:
+        listener.settimeout(5)
+        listener.bind(gate)
+        listener.listen()
+        with server(test, db, "--wal-delta", "--overlap", "--pipeline", "--group-commit", "2",
+                    "--group-wait-us", "10000", clients=4, env=env) as ((a, b, c, reader), _, _):
+            add = "UPDATE kv SET value=value+1 WHERE id=1"
+            a.send(add + "\n" + add)
+            with closing(listener.accept()[0]) as first:
+                b.send(add)
+                # Exhaust the 10 ms budget while the publisher is unavailable.
+                # No partial group should have been sealed behind the gate.
+                time.sleep(.06)
+                assert reader.execute("WALSTATS") == "1|0|0\n"
+                c.send(add)
+                wait_prepared(reader)
+                first.sendall(b"Y")
+            with closing(listener.accept()[0]) as second:
+                assert a.receive() == a.receive() == ""
+                assert reader.execute(SCAN) == "1|2\n"
+                second.sendall(b"Y")
+            assert b.receive() == c.receive() == ""
+            assert reader.execute("WALSTATS") == "2|2|1\n"
+    assert subprocess.check_output(cmd, input=SCAN, text=True) == "1|4\n"
+    print("PASS an in-flight sync keeps spare group slots open for later arrivals")
+
+
 if __name__ == "__main__":
     if not __debug__:
         raise RuntimeError("overlap tests require assertions")
     with tempfile.TemporaryDirectory(dir="build", prefix="overlap_") as folder:
         test = instrument(Path(folder).resolve().relative_to(Path.cwd()))
+        with tempfile.TemporaryDirectory() as tmp:
+            collect_during_sync(Path(sys.argv[1]).resolve(), test, Path(tmp))
         for flags in [(), ("--wal",), ("--wal-delta",)]:
             for fail in (0, 1, 2):
                 with tempfile.TemporaryDirectory() as tmp:

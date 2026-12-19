@@ -77,7 +77,10 @@ disconnects, check the database after reopening before retrying a write.
 SHUTDOWN waits for the last publication before it replies.
 
 The writer accepts the next group only after completing its current
-one. A slow sync can delay both groups. The extra group retains a page
+one. With a positive wait budget the coordinator can fill spare slots
+during the preceding sync. The extra wait starts at the later of the
+first request and publication of the prior group. A full group needs
+no extra wait. A slow sync can delay both groups. The extra group retains a page
 directory and the dirty page versions or delta values needed for replay.
 A transaction may dirty many pages, so a group limit bounds request
 count but cannot bound memory in bytes. The default keeps disk work and

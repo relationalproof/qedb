@@ -7,6 +7,7 @@ from pathlib import Path
 from subprocess import CompletedProcess
 from unittest.mock import patch
 
+import dashboard
 import inline_probe
 import pipeline_order
 import pipeline_probe
@@ -169,7 +170,39 @@ def pipeline_variants():
     print("PASS named and legacy pipeline comparisons in six orders")
 
 
+def ready_dashboard():
+    with tempfile.TemporaryDirectory() as folder:
+        path = Path(folder) / "rounds.json"
+        control = dict(ns=100, growth=8192)
+        samples = {"QEDB": [control]}
+        data = dict(rows=256, transactions=2, repeats=1, sqlite="test",
+                    platform="test", samples={"8": samples})
+        path.write_text(json.dumps(data))
+        ordinary, = dashboard.study(path, "control", "local")
+        data["direct_groups"] = True
+        for name, count in [("Direct group", 2), ("Queued group", 4), ("Pipeline group", 3)]:
+            samples[name] = [dict(control, groups=count, growth=count * 4096)]
+        path.write_text(json.dumps(data))
+        ready, = dashboard.study(path, "ready", "local")
+        assert ready["key"] != ordinary["key"]
+        assert ready["series"]["Direct group"]["group"] == [8, 8, 8]
+        assert ready["series"]["Queued group"]["group"] == [4, 4, 4]
+        assert ready["series"]["QEDB"]["group"] == [8, 8, 8]
+        for name, bad in [("Queued group", 1), ("Pipeline group", 17), ("Direct group", 3)]:
+            trial = samples[name][0]
+            old, trial["groups"] = trial["groups"], bad
+            path.write_text(json.dumps(data))
+            trial["groups"] = old
+            try:
+                list(dashboard.study(path, "bad", "local"))
+            except ValueError:
+                continue
+            raise AssertionError("invalid dashboard publication count")
+    print("PASS separate ready transaction history and updates per publication")
+
+
 def main():
+    ready_dashboard()
     pipeline_variants()
     pipeline_waits()
     pipeline_phases()

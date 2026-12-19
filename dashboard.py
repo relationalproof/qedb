@@ -146,6 +146,9 @@ def study(path, label, revision):
             ops, results = int(case) * data["transactions"], samples[case]
             settings = [int(case)]
             title = f"{case} update{'s' if case != '1' else ''} per transaction"
+            if data.get("direct_groups"):
+                settings.append("direct_groups")
+                title = f"{int(case):,} ready update{'s' if case != '1' else ''} per round"
             if rows != 4096:
                 title += f" · {rows:,} rows"
             if "working_set" in data:
@@ -154,7 +157,8 @@ def study(path, label, revision):
                     raise ValueError("invalid write working set")
                 settings.append(active)
                 title += f" · {active:,} active keys"
-            detail = f"{data['transactions']} synchronous commits"
+            unit = "rounds" if data.get("direct_groups") else "synchronous commits"
+            detail = f"{data['transactions']} {unit}"
         if ops < 1 or "QEDB" not in results:
             raise ValueError("missing QEDB control")
         series = {}
@@ -191,6 +195,14 @@ def study(path, label, revision):
                     if v["p50_ns"] > v["p99_ns"] or not v["groups"] <= writes <= v["groups"] * limit:
                         raise ValueError("invalid group or latency counters")
             elif not reads:
+                if data.get("direct_groups"):
+                    rounds = data["transactions"]
+                    groups = [v["groups"] for v in runs] if name in (
+                        "Direct group", "Queued group", "Pipeline group") else [rounds] * repeats
+                    if any(not rounds <= n <= ops or name == "Direct group" and n != rounds
+                           for n in groups):
+                        raise ValueError("invalid ready group count")
+                    metrics["group"] = summary(groups, repeats, ops)
                 metrics["bytes"] = summary([v["growth"] for v in runs], repeats,
                                            allow_zero=name in ("Inline", "Inline pipeline"))
             if reads and "profiles" in data:

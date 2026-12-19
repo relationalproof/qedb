@@ -180,6 +180,21 @@ def encoded_updates(tmp, mode, flags):
     print("PASS encoded value bounds, rollback, widening and byte-identical replay", mode)
 
 
+def grouped_routes(tmp, mode, flags):
+    for change in ("insert", "replace", "delete"):
+        db = tmp / f"routes-{mode}-{change}"
+        subprocess.run([ROOT / "bazel-bin/embedded/group_check", db, mode, "routes", change, "--compact"],
+                       timeout=30, check=True)
+        with closing(sqlite3.connect(":memory:")) as ref:
+            ref.execute(CREATE)
+            ref.executemany(SQL["insert"], ((i-2000, i) for i in range(762)))
+            if change != "delete":
+                ref.execute(SQL["insert"], (-1, -2) if change == "insert" else (MAX, -3))
+            cmd = [ENGINE, "--db", db, *flags, "--check", "--read-only"]
+            assert subprocess.check_output(cmd, input=SCAN + ";", text=True) == rows(ref.execute(SCAN))
+    print("PASS grouped compact routing, rollback, publication and page reuse", mode)
+
+
 def compact_recovery(tmp):
     # A full 169-change frame, many visits to the same leaf and slot,
     # a widened column and a damaged next publication.
@@ -270,6 +285,7 @@ if __name__ == "__main__":
             assert plain.read_bytes() == compact.read_bytes()
             print("PASS byte-identical writer output with compact leaves", mode)
             encoded_updates(Path(tmp), mode, flags)
+            grouped_routes(Path(tmp), mode, flags)
         compact_recovery(Path(tmp))
         concurrent(Path(tmp))
         churn(Path(tmp))

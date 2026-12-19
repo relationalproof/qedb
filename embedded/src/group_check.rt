@@ -83,6 +83,57 @@ fn churn(mut writer: Writer, indexed: bool) {
     assert_eq!(values, [Some(99), Some(0), Some(8), None, Some(99)]);
 }
 
+// Start with several ranked leaves. Reads must see one whole version,
+// including while the worker detaches and changes two value columns.
+fn routes(mut writer: Writer, change: &str) {
+    let key = |i: i64| i * 5 + i % 3;
+    let seed: Vec<_> = (0..762).map(|i| Edit::Insert(key(i), i % 254)).collect();
+    writer.write(&seed).unwrap();
+    assert!(writer.view().unwrap().compact_leaf_count() >= 3);
+    let db = writer.into_grouped(8).unwrap();
+    let keys = [key(0), key(508), 1, key(0)];
+    let mut result = [None; 4];
+    for v in 1..=8 {
+        let ticket = db
+            .submit(vec![Edit::Update(keys[0], v), Edit::Update(keys[1], v)])
+            .unwrap();
+        db.get_many(&keys, &mut result).unwrap();
+        let seen = result[0].unwrap();
+        assert!(seen == v - 1 || seen == v);
+        assert_eq!(result, [Some(seen), Some(seen), None, Some(seen)]);
+        ticket.wait().unwrap();
+        assert_eq!(db.get(keys[1]), Ok(Some(v)));
+    }
+    assert_eq!(
+        db.write(vec![
+            Edit::Update(0, 42),
+            Edit::Delete(key(1)),
+            Edit::Insert(0, 0)
+        ]),
+        Err("duplicate primary key")
+    );
+    assert_eq!(db.get(0), Ok(Some(8)));
+    assert_eq!(db.get(key(1)), Ok(Some(1)));
+    let (edit, probe, expected) = match change {
+        "insert" => (Edit::Insert(-1, -2), -1, Some(-2)),
+        "replace" => (Edit::Replace(i64::MAX, -3), i64::MAX, Some(-3)),
+        "delete" => (Edit::Delete(key(508)), key(508), None),
+        _ => panic!(),
+    };
+    db.write(vec![edit, Edit::Increment(0, 1)]).unwrap();
+    assert_eq!(db.get(probe), Ok(expected));
+    assert_eq!(db.get(0), Ok(Some(9)));
+    // Retire the original leaves, then reuse IDs far outside their old range.
+    db.write((0..762).map(|i| Edit::Delete(key(i))).collect())
+        .unwrap();
+    db.write((0..762).map(|i| Edit::Insert(-2000 + i, i)).collect())
+        .unwrap();
+    for i in 0..762 {
+        assert_eq!(db.get(key(i)), Ok(None));
+        assert_eq!(db.get(-2000 + i), Ok(Some(i)));
+    }
+}
+
 fn main() {
     let mut args = std::env::args().skip(1);
     let path = args.next().unwrap();
@@ -101,6 +152,9 @@ fn main() {
         Writer::open(&path, format)
     }
     .unwrap();
+    if action == "routes" {
+        return routes(writer, &policy);
+    }
     if action == "churn" {
         return churn(writer, policy == "index");
     }

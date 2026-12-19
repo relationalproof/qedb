@@ -19,24 +19,31 @@ pub type DbResult<T> = Result<T, &'static str>;
 pub struct Snapshot {
     rows: Rows,
     index: Option<PointIndex>,
-    directory: Option<LeafDirectory>,
+    directory: Option<Directory>,
 }
 
-// Immutable compact snapshots only. Each bucket covers an equal part
+// A pinned snapshot holds the page directly. Group readers resolve
+// stable page IDs against the latest synced view under the read lock.
+enum Directory {
+    Pinned(LeafDirectory<std::sync::Arc<pager::Page>>),
+    Grouped(LeafDirectory<usize>),
+}
+
+// Each bucket covers an equal part
 // of the signed key range. Its two offsets delimit exactly the leaf
 // minima in that interval, even when many pages share a bucket.
-struct LeafDirectory {
+struct LeafDirectory<T> {
     first: i64,
     last: i64,
     width: u64,
     offsets: Vec<u32>,
-    leaves: Vec<(i64, std::sync::Arc<pager::Page>)>,
+    leaves: Vec<(i64, T)>,
 }
 
-impl LeafDirectory {
+impl<T> LeafDirectory<T> {
     // Build only after the tree, leaf links and key order are validated.
     // Allocation failure leaves ordinary tree routing available.
-    fn build(rows: &Rows) -> Option<Self> {
+    fn build(rows: &Rows, link: impl Fn(usize, &std::sync::Arc<pager::Page>) -> T) -> Option<Self> {
         let pages = &rows.pager.pages;
         let count = pages.iter().filter(|p| p.leaf).count();
         if count < 2 || count > u32::MAX as usize || !pages.iter().any(|p| p.is_compact()) {
@@ -57,7 +64,7 @@ impl LeafDirectory {
             while offsets.len() <= bucket {
                 offsets.push(leaves.len() as u32);
             }
-            leaves.push((low, page.clone()));
+            leaves.push((low, link(id, page)));
             id = page.next;
         }
         offsets.resize(count + 1, count as u32);
@@ -71,7 +78,7 @@ impl LeafDirectory {
     }
 
     #[inline]
-    fn get(&self, key: i64) -> Option<i64> {
+    fn lookup(&self, key: i64) -> Option<&T> {
         if key > self.last {
             return None;
         }
@@ -81,7 +88,7 @@ impl LeafDirectory {
         // The predecessor can precede this bucket, including when the
         // bucket has no minima at all. Check the actual key in the leaf.
         let rank = self.leaves[start..end].partition_point(|(low, _)| *low <= key);
-        self.leaves[(start + rank).checked_sub(1)?].1.point(key)
+        Some(&self.leaves[(start + rank).checked_sub(1)?].1)
     }
 }
 
@@ -123,7 +130,7 @@ impl Snapshot {
             return Err("no table");
         }
         let directory = if compact {
-            LeafDirectory::build(&rows)
+            LeafDirectory::build(&rows, |_, page| page.clone()).map(Directory::Pinned)
         } else {
             None
         };
@@ -201,7 +208,10 @@ impl Snapshot {
         match &self.index {
             Some(index) => index.get(id),
             None => match &self.directory {
-                Some(directory) => directory.get(id),
+                Some(Directory::Pinned(directory)) => directory.lookup(id)?.point(id),
+                Some(Directory::Grouped(directory)) => {
+                    self.rows.pager.read(*directory.lookup(id)?).point(id)
+                }
                 None => self.rows.point(id),
             },
         }
@@ -354,6 +364,16 @@ impl Writer {
 
 impl Snapshot {
     fn refresh(&mut self, edits: &[Edit]) {
+        // Value updates preserve every separator and page ID. Drop the
+        // directory on any successful operation that could move keys,
+        // before releasing the publication lock. Failed batches roll back.
+        if self.directory.is_some()
+            && edits
+                .iter()
+                .any(|e| matches!(e, Edit::Insert(..) | Edit::Replace(..) | Edit::Delete(..)))
+        {
+            self.directory = None;
+        }
         let rows = &self.rows;
         // Read final values only after publication. Repeated keys, deletes
         // and ignored updates need no undo log or extra index allocations.

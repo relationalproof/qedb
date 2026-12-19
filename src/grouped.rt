@@ -45,12 +45,17 @@ impl Writer {
             return Err("invalid group limit");
         }
         self.direct()?.set_group_limit(limit);
+        let directory = if self.compact && self.view.index.is_none() {
+            crate::LeafDirectory::build(&self.view.rows, |id, _| id).map(crate::Directory::Grouped)
+        } else {
+            None
+        };
         let snapshot = Snapshot {
             rows: Rows {
                 pager: self.view.rows.pager.clone(),
             },
             index: self.view.index.take(),
-            directory: None,
+            directory,
         };
         let view = Arc::new(RwLock::new(Some(snapshot)));
         let published = view.clone();

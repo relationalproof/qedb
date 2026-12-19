@@ -103,7 +103,8 @@ def check(path, mode, flags, compact=False):
     assert subprocess.check_output(cli, input=SCAN + ";", text=True) == final
     assert subprocess.check_output(writer, input="scan\n", text=True) == "READY\n" + final + "OK\n"
 
-    limit = path.stat().st_size + 512
+    # Inline commits can stay entirely within either header.
+    limit = 42 if mode == "inline" else path.stat().st_size + 512
 
     def short_write():
         signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
@@ -123,7 +124,7 @@ def churn(tmp):
         oracle.execute("INSERT INTO kv VALUES(-1,99)")
         oracle.execute("UPDATE kv SET value=8 WHERE id=34000")
         expected = rows(oracle.execute(SCAN))
-    for mode, flags in [("default", []), ("wal", ["--wal"]), ("delta", ["--wal-delta"]), ("packed", ["--wal-packed"])]:
+    for mode, flags in [("default", []), ("wal", ["--wal"]), ("delta", ["--wal-delta"]), ("packed", ["--wal-packed"]), ("inline", ["--wal-inline"])]:
         for action, index in product(("churn", "pipe-churn"), ("tree", "index")):
             for option in ([], ["--compact"]):
                 db = tmp / f"{action}-{mode}-{index}-{len(option)}"
@@ -348,7 +349,7 @@ if __name__ == "__main__":
     if not __debug__:
         raise RuntimeError("writer tests require assertions")
     with tempfile.TemporaryDirectory() as tmp:
-        for mode, flags in [("default", []), ("wal", ["--wal"]), ("delta", ["--wal-delta"]), ("packed", ["--wal-packed"])]:
+        for mode, flags in [("default", []), ("wal", ["--wal"]), ("delta", ["--wal-delta"]), ("packed", ["--wal-packed"]), ("inline", ["--wal-inline"])]:
             plain = Path(tmp) / mode
             compact = Path(tmp) / (mode + "-compact")
             check(plain, mode, flags)

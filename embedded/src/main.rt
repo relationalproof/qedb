@@ -11,7 +11,8 @@ fn run() -> DbResult<()> {
         Some("wal") => Format::Wal,
         Some("delta") => Format::Delta,
         Some("packed") => Format::Packed,
-        _ => return Err("expected default, wal, delta or packed"),
+        Some("inline") => Format::Inline,
+        _ => return Err("expected default, wal, delta, packed or inline"),
     };
     let mut args = args.peekable();
     let mut snapshot = if args.peek().map(String::as_str) == Some("--compact") {

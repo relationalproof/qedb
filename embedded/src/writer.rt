@@ -67,7 +67,8 @@ fn run() -> DbResult<()> {
         Some("wal") => Format::Wal,
         Some("delta") => Format::Delta,
         Some("packed") => Format::Packed,
-        _ => return Err("expected default, wal, delta or packed"),
+        Some("inline") => Format::Inline,
+        _ => return Err("expected default, wal, delta, packed or inline"),
     };
     let mut db = match args.next().as_deref() {
         Some("--compact") => Writer::open_compact(&path, format)?,

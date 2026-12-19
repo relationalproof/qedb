@@ -1259,6 +1259,55 @@ def test_group_commit(folder, *mode):
     print("PASS grouped commits, read barriers, partial groups, syntax errors and torn publication")
 
 
+def test_image_batches(folder):
+    from wal_io import measure
+
+    db = folder / "image-batches.qedb"
+    args = ("--db", db, "--wal")
+    run("BEGIN;" + CREATE + "".join(f"INSERT INTO kv VALUES({i},0);" for i in range(16384))
+        + "COMMIT;", *args)
+    seed = db.read_bytes()
+    # One edit per leaf forces exactly the requested number of QW03
+    # images regardless of how the tree split during construction.
+    keys = [struct.unpack_from("<q", seed, i+32)[0] for i in range(8192, len(seed), 4096)
+            if struct.unpack_from("<I", seed, i+4)[0] == 1]
+    assert len(set(keys)) >= 64
+    for pages in (1, 30, 31, 32, 33, 63, 64):
+        db.write_bytes(seed)
+        sql = "BEGIN;" + "".join(f"UPDATE kv SET value=1 WHERE id={k};" for k in keys[:pages]) + "COMMIT;"
+        calls, size = measure([ENGINE, *args], sql)
+        assert calls == (pages + 32) // 32 + 1, (pages, calls)
+        assert size == (pages + 2) * 4096
+        data = db.read_bytes()
+        assert len(data) == len(seed) + (pages + 1) * 4096
+        for j in range(pages + 1):
+            start = len(seed) + j * 4096
+            frame = data[start:start+4096]
+            kind, _, _, count, block, digest = struct.unpack_from("<IIIIIQ", frame, 4)
+            assert kind == (1 if j < pages else 3) and block == start // 4096 - 2
+            assert checksum(frame) == digest
+        assert count == pages
+        assert run("SELECT sum(value) FROM kv;", *args, "--check") == f"{pages}\n"
+
+    def restrict_writer():
+        signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+        resource.setrlimit(resource.RLIMIT_FSIZE, (limit, limit))
+
+    # Stop before, at and after the first boundary, then in the
+    # second batch and inside the final standalone commit marker.
+    for offset in (32*4096-1, 32*4096, 32*4096+1, 64*4096-1, 64*4096, 65*4096-1):
+        limit = len(seed) + offset
+        db.write_bytes(seed)
+        child = subprocess.run([ENGINE, *args], input=sql, text=True, capture_output=True,
+                               timeout=10, preexec_fn=restrict_writer)
+        assert child.returncode == 1 and "I/O error" in child.stderr, child
+        assert db.read_bytes() == seed + data[len(seed):limit]
+        assert run("SELECT sum(value) FROM kv;", *args, "--check") == "0\n"
+        run(sql, *args)
+        assert db.read_bytes() == data
+    print("PASS image batch boundaries, write counts, short writes and byte-identical retries")
+
+
 def test_write_failure(folder, *mode):
     # Let the OS cut off the page or marker append in the writer process.
     # A short write followed by EFBIG must fail the commit and leave the
@@ -1329,6 +1378,7 @@ if __name__ == "__main__":
         folder = Path(tmp)
         test_files(folder)
         test_pager(folder)
+        test_image_batches(folder)
         test_subtrees(folder)
         test_branch_overflow(folder)
         for directory, flags in [(folder, ()), (folder / "wal", ("--wal",))]:

@@ -77,6 +77,10 @@ def main():
         reject(layout, package, "older == last && last < limit", "older <= last && last < limit",
                "clause-learned")
         print("PASS Rattle rejects learning a wait target from different group sizes")
+        reject(layout, package, "if pages >= 32 { 32 } else { pages + 1 }",
+               "if pages >= 32 { 32 } else if pages == 31 { 31 } else { pages + 1 }",
+               "clause-final_batch")
+        print("PASS Rattle rejects omitting the commit marker after 31 page images")
 
 
 if __name__ == "__main__":

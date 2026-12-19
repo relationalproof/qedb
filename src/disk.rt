@@ -705,6 +705,7 @@ impl Store {
         } else {
             Self::frames(
                 file,
+                &mut Vec::new(),
                 0,
                 0,
                 pager.root,
@@ -735,45 +736,57 @@ impl Store {
     }
 
     fn frames<'a>(
-        file: &mut File,
+        file: &File,
+        scratch: &mut Vec<u8>,
         first: usize,
         mut digest: u64,
         root: usize,
         len: usize,
-        dirty: impl ExactSizeIterator<Item = (usize, &'a Page)>,
+        mut dirty: impl ExactSizeIterator<Item = (usize, &'a Page)>,
     ) -> DbResult<(usize, u64)> {
-        // Overwrite any incomplete tail without touching the committed prefix.
-        seek(file, 2 + first)?;
-        let mut buf = vec![0; BLOCK];
         let mut block = first;
         let count = dirty.len();
-        for (id, page) in dirty {
-            let kind = if page.unused() {
-                FREE
-            } else if page.leaf {
-                LEAF
-            } else {
-                BRANCH
-            };
-            buf.fill(0);
-            if !layout::fits(page.len()) {
-                return Err("page overflow");
+        loop {
+            let remaining = dirty.len();
+            let frames = layout::image_batch(remaining);
+            scratch.clear();
+            scratch.resize(frames * BLOCK, 0);
+            let offset = 2 + block;
+            for buf in scratch.chunks_exact_mut(BLOCK) {
+                let sum = if let Some((id, page)) = dirty.next() {
+                    Self::image(buf, block, id, page)?
+                } else {
+                    Self::stamp(buf, block, COMMIT, root, len, count)
+                };
+                digest = extend(digest, sum);
+                block += 1;
             }
-            for i in 0..page.len() {
-                let (k, v) = page.at(i);
-                let at = 32 + i * 16;
-                buf[at..at + 8].copy_from_slice(&k.to_le_bytes());
-                buf[at + 8..at + 16].copy_from_slice(&v.to_le_bytes());
+            // Only overwrite the uncommitted tail, one transaction at a time.
+            write_blocks(file, offset, scratch)?;
+            if frames > remaining {
+                return Ok((block, digest));
             }
-            let sum = Self::stamp(&mut buf, block, kind, id, page.next, page.len());
-            file.write_all(&buf).map_err(|_| IO)?;
-            digest = extend(digest, sum);
-            block += 1;
         }
-        buf.fill(0);
-        let sum = Self::stamp(&mut buf, block, COMMIT, root, len, count);
-        file.write_all(&buf).map_err(|_| IO)?;
-        Ok((block + 1, extend(digest, sum)))
+    }
+
+    fn image(buf: &mut [u8], block: usize, id: usize, page: &Page) -> DbResult<i64> {
+        let kind = if page.unused() {
+            FREE
+        } else if page.leaf {
+            LEAF
+        } else {
+            BRANCH
+        };
+        if !layout::fits(page.len()) {
+            return Err("page overflow");
+        }
+        for i in 0..page.len() {
+            let (k, v) = page.at(i);
+            let at = 32 + i * 16;
+            buf[at..at + 8].copy_from_slice(&k.to_le_bytes());
+            buf[at + 8..at + 16].copy_from_slice(&v.to_le_bytes());
+        }
+        Ok(Self::stamp(buf, block, kind, id, page.next, page.len()))
     }
 
     fn stamp(
@@ -941,8 +954,14 @@ impl Store {
             if self.blocks + dirty.len() + 1 > u32::MAX as usize {
                 return Err("database block limit reached");
             }
+            // The preceding flush emptied the delta buffer. Keep page
+            // bytes out of it on error so publishing a previous transaction
+            // cannot mistake a partially written image for a pending delta.
+            let mut scratch = std::mem::take(&mut self.delta);
             let (blocks, digest) =
-                Self::frames(&mut self.file, self.blocks, self.digest, root, len, dirty)?;
+                Self::frames(&self.file, &mut scratch, self.blocks, self.digest, root, len, dirty)?;
+            scratch.clear();
+            self.delta = scratch;
             self.blocks = blocks;
             self.digest = digest;
         }

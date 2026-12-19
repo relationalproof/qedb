@@ -176,6 +176,17 @@ pub fn recovery_end(start: usize, end: usize, complete: bool, prior: usize, prio
     None
 }
 
+// A page-image transaction ends in exactly one commit frame. Include
+// that frame in the final write even when it needs a batch of its own.
+#[total]
+pub fn image_batch(pages: usize) -> usize
+    ensures bounded { (1 ≤ result) × (result * 4096 ≤ 131072) }
+    ensures final_batch { pages < 32 → result ≡ pages + 1 }
+    ensures full_batch { 32 ≤ pages → result ≡ 32 }
+{
+    if pages >= 32 { 32 } else { pages + 1 }
+}
+
 // A delta block contains a 32-byte header and complete 24-byte changes.
 // The index names the next record to write or read.
 #[total]

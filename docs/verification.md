@@ -357,6 +357,24 @@ must report errors, and reopening can recover zero or two. For the
 single worker the test pauses cleanup after returning an error to
 verify that a new group is rejected even while slots remain open.
 
+To see why the worker can take the first ticket, number the tickets
+in consumption order across wraps. For a reservation of length `n`
+starting at `h` in a queue of capacity `q`, the previous occupant of
+the last slot has ticket `h + n - 1 - q`. Since `n <= q`, that ticket
+precedes `h`. The same holds for each earlier slot in the reservation.
+FIFO consumption therefore releases every required position before
+taking `h`. This argument assumes the queue follows ticket order.
+
+A [controlled schedule](../check_overlap.py) fills the five-slot
+queue twice. It holds the second producer inside submission after
+both ends of its reservation have been queued. The worker must reach
+the second QD04 sync before the producer resumes. At that sync a
+reader must still see five and one published group. Success exposes
+75. A failed sync must fail the receipt and allow only five or 75
+on reopen. Both submission methods run under all five policies.
+These tests cover specific schedules. The arithmetic proof does
+not verify thread synchronization.
+
 Four concurrent producers also send three requests at a time,
 including a duplicate-key rollback. With five slots, 32 submissions
 must yield 32 publications. The checks exercise empty requests,

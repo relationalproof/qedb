@@ -303,14 +303,15 @@ reservation, a later request may finish submitting first, but it cannot
 publish ahead of the missing ticket. Immediate grouping ends its current
 batch at a gap. The next batch waits for the missing request.
 
-A producer waiting for its slot leaves its request with the slot and
-blocks. When the consumer frees that slot it admits the exact next
-ticket, even if later tickets arrived first. This wakes just that
-producer. Admission lets `submit` return its receipt. Only publication
-can complete a successful write. The queue allocates one slot per
-configured position when opened. Additional blocked callers each
-retain a request and a private admission signal until admitted or
-disconnected. Choose the limit with both memory and concurrency in mind.
+When a slot is busy, the producer can leave work for a later lap
+with that slot. The consumer admits the exact next ticket on reuse,
+even if later tickets arrived first. Only the final ticket of a
+submission needs to wake a blocked caller. Admission lets `submit`
+return its receipt. Only publication can complete a successful write.
+
+The queue allocates one slot per configured position when opened.
+Blocked submissions also retain their edits and a private admission
+signal. Choose the limit with both memory and concurrency in mind.
 
 Call `shared.published_groups()?` to count groups installed since this
 `GroupedWriter` started. The count advances after the file sync succeeds,
@@ -438,10 +439,16 @@ fn enqueue(shared: &GroupedWriter) -> DbResult<()> {
 ```
 
 The writer reserves consecutive tickets in one atomic operation.
-It fills the slots in reverse order, exposing the first ticket only
-after the rest have entered the queue. Submission can block for
-capacity. A stalled producer can delay subsequent tickets. A
-successful return from `submit_group` confirms admission only.
+For two or more transactions the producer places the final request
+at the last ticket and hands the remaining vectors to the first
+ticket in input order. It then waits if the final slot was busy.
+The worker can drain the reservation without waiting for the
+producer to run again. A producer paused before handing over the
+first ticket can still delay subsequent tickets.
+
+Every transaction still occupies one position. The worker releases
+each position in ticket order, including those between the first and
+last. A successful return from `submit_group` confirms admission only.
 
 The worker preserves ticket order and keeps the whole reservation
 in one publication. If the remaining space is too small, the current
@@ -472,9 +479,9 @@ avoids the queue entirely.
 Use `GroupedWriter::submit_batch` for independent transactions when
 readers may see an earlier transaction before the last one commits.
 It accepts the same input and returns the same `GroupReceipt` as
-`submit_group`. Both reserve consecutive tickets and admit the head
-only once every member has a queue slot. No competing submission
-can interleave its tickets with the batch.
+`submit_group`. Both reserve consecutive tickets. By the time the worker takes
+the first transaction, every member has a queue slot. No competing
+submission can interleave its tickets with the batch.
 
 | Call | Atomic unit | Completion | Can readers see partial progress? |
 |---|---|---|---|

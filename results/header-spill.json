@@ -1,0 +1,117 @@
+{
+  "platform": "Linux-7.2.15-1-omarchy-x86_64-with-glibc2.44",
+  "prior": "qedb-fefcd2d",
+  "rows": 8192,
+  "samples": {
+    "1": {
+      "transactions": 1216,
+      "prior": {
+        "calls": {
+          "write": 0,
+          "pwrite64": 1218,
+          "lseek": 1,
+          "fsync": 1217
+        },
+        "written": 4988928
+      },
+      "current": {
+        "calls": {
+          "write": 0,
+          "pwrite64": 1218,
+          "lseek": 1,
+          "fsync": 1217
+        },
+        "written": 2447774
+      },
+      "growth": 8192
+    },
+    "32": {
+      "transactions": 96,
+      "prior": {
+        "calls": {
+          "write": 0,
+          "pwrite64": 100,
+          "lseek": 1,
+          "fsync": 97
+        },
+        "written": 409600
+      },
+      "current": {
+        "calls": {
+          "write": 0,
+          "pwrite64": 100,
+          "lseek": 1,
+          "fsync": 97
+        },
+        "written": 244820
+      },
+      "growth": 16384
+    },
+    "128": {
+      "transactions": 32,
+      "prior": {
+        "calls": {
+          "write": 0,
+          "pwrite64": 38,
+          "lseek": 1,
+          "fsync": 33
+        },
+        "written": 155648
+      },
+      "current": {
+        "calls": {
+          "write": 0,
+          "pwrite64": 38,
+          "lseek": 1,
+          "fsync": 33
+        },
+        "written": 120177
+      },
+      "growth": 24576
+    },
+    "1024": {
+      "transactions": 8,
+      "prior": {
+        "calls": {
+          "write": 0,
+          "pwrite64": 16,
+          "lseek": 1,
+          "fsync": 9
+        },
+        "written": 77824
+      },
+      "current": {
+        "calls": {
+          "write": 0,
+          "pwrite64": 16,
+          "lseek": 1,
+          "fsync": 9
+        },
+        "written": 65870
+      },
+      "growth": 45056
+    },
+    "4096": {
+      "transactions": 4,
+      "prior": {
+        "calls": {
+          "write": 0,
+          "pwrite64": 8,
+          "lseek": 1,
+          "fsync": 5
+        },
+        "written": 90112
+      },
+      "current": {
+        "calls": {
+          "write": 0,
+          "pwrite64": 8,
+          "lseek": 1,
+          "fsync": 5
+        },
+        "written": 85570
+      },
+      "growth": 73728
+    }
+  }
+}

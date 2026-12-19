@@ -1,0 +1,166 @@
+#!/usr/bin/env python3
+"""Closed-loop latency and throughput with warmup, drain and durable state checks."""
+import argparse
+import json
+import platform
+import sqlite3
+import statistics
+import subprocess
+import tempfile
+import threading
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack, closing
+from pathlib import Path
+from time import perf_counter_ns
+
+from compat import CREATE, SCAN, rows
+from sessions import SqlError, server
+
+BASE = Path(__file__).resolve().parent
+EXE = BASE / "bazel-bin/qedb"
+MODES = ("SQLite", "Single", "Grouped", "Pairs", "Hot")
+
+
+def measure(connections, mode, seconds, counts, tickets):
+    lock = threading.Lock()
+    ready = threading.Barrier(len(connections)+1, timeout=30)
+    start = threading.Event()
+    deadline = 0
+
+    def worker(i, c):
+        durations = []
+        conflicts = 0
+        key = i // 8 if mode == "Hot" else i
+        low = i // 2 * 2
+        ready.wait()
+        start.wait()
+        while (begin := perf_counter_ns()) < deadline:
+            # Retry a rejected transaction from BEGIN, including after the
+            # stop signal. Its entire latency belongs to one logical update.
+            while True:
+                try:
+                    value = counts[i] + 1
+                    if mode == "Pairs":
+                        c.execute("BEGIN")
+                        ticket = int(c.execute(f"SELECT sum(value) FROM kv WHERE id BETWEEN {low} AND {low+1}"))
+                    elif mode == "Hot":
+                        c.execute("BEGIN")
+                        value = int(c.execute(f"SELECT value FROM kv WHERE id={key}")) + 1
+                    update = f"UPDATE kv SET value={value} WHERE id={key}"
+                    if mode == "SQLite":
+                        with lock:
+                            c.execute(update)
+                    else:
+                        c.execute(update)
+                    if mode in ("Hot", "Pairs"):
+                        c.execute("COMMIT")
+                    break
+                except SqlError as err:
+                    if (mode, str(err)) not in (("Pairs", "read conflict"), ("Hot", "write conflict")):
+                        raise
+                    conflicts += 1
+            durations.append(perf_counter_ns() - begin)
+            counts[i] += 1
+            if mode == "Pairs":
+                tickets[i].append(ticket)
+        return perf_counter_ns(), conflicts, durations
+
+    with ThreadPoolExecutor(max_workers=len(connections)) as pool:
+        jobs = [pool.submit(worker, i, c) for i, c in enumerate(connections)]
+        ready.wait()
+        before = perf_counter_ns()
+        deadline = before + int(seconds * 1e9)
+        start.set()
+        samples = [job.result() for job in jobs]
+    elapsed = (max(x[0] for x in samples) - before) / 1e9
+    latencies = sorted(t for _, _, times in samples for t in times)
+    if not latencies:
+        raise ValueError("measurement too short")
+    result = dict(seconds=elapsed, commits=len(latencies), tps=len(latencies)/elapsed,
+                  retries=sum(x[1] for x in samples), by_client=[len(x[2]) for x in samples])
+    for p in (50, 95, 99, 100):
+        result[f"p{p}_ms"] = latencies[(len(latencies)*p-1)//100] / 1e6
+    return result
+
+
+def trial(mode, n, seconds, warmup, wait_us, db):
+    size = n // 8 if mode == "Hot" else n
+    seed = "BEGIN;" + CREATE + ";" + "".join(f"INSERT INTO kv VALUES({i},0);" for i in range(size)) + "COMMIT;"
+    counts, tickets = [0]*n, [[] for _ in range(n)]
+    cmd = [EXE, "--db", db, "--wal-delta"]
+    with ExitStack() as stack:
+        if mode == "SQLite":
+            clients = []
+            for i in range(n):
+                c = stack.enter_context(closing(sqlite3.connect(db, isolation_level=None, check_same_thread=False)))
+                if c.execute("PRAGMA journal_mode=WAL").fetchone() != ("wal",):
+                    raise ValueError("WAL unavailable")
+                c.execute("PRAGMA synchronous=FULL")
+                if c.execute("PRAGMA synchronous").fetchone() != (2,):
+                    raise ValueError("FULL unavailable")
+                if i == 0:
+                    c.executescript(seed)
+                clients.append(c)
+        else:
+            subprocess.run(cmd, input=seed, text=True, check=True)
+            flags = [] if mode == "Single" else ["--group-commit", str(n), "--group-wait-us", str(wait_us)]
+            if mode in ("Hot", "Pairs"):
+                flags.append("--serializable")
+            clients, _, _ = stack.enter_context(server(EXE, db, "--wal-delta", *flags, clients=n))
+        if warmup:
+            measure(clients, mode, warmup, counts, tickets)
+        if mode != "SQLite":
+            prev = list(map(int, clients[0].execute("STATS").split("|")))
+        result = measure(clients, mode, seconds, counts, tickets)
+        if mode != "SQLite":
+            writes, groups = map(int, clients[0].execute("STATS").split("|"))
+            result["groups"] = groups - prev[1]
+            if writes != sum(counts) or writes - prev[0] != result["commits"]:
+                raise ValueError("acknowledgement mismatch")
+    if mode == "Pairs":
+        for i in range(0, n, 2):
+            if sorted(tickets[i] + tickets[i+1]) != list(range(counts[i]+counts[i+1])):
+                raise ValueError("missing or duplicate ticket")
+    if mode == "Hot":
+        counts = [sum(counts[i:i+8]) for i in range(0, n, 8)]
+    if mode == "SQLite":
+        with closing(sqlite3.connect(db)) as reopened:
+            actual = rows(reopened.execute(SCAN))
+    else:
+        actual = subprocess.check_output(cmd + ["--read-only"], input=SCAN, text=True)
+    if actual != "".join(f"{k}|{v}\n" for k, v in enumerate(counts)):
+        raise ValueError("lost update or incorrect reopened contents")
+    return result
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--clients", type=int, default=64)
+    parser.add_argument("--seconds", type=float, default=6)
+    parser.add_argument("--warmup", type=float, default=1)
+    parser.add_argument("--repeats", type=int, default=3)
+    parser.add_argument("--wait-us", type=int, default=1000)
+    parser.add_argument("--modes", nargs="+", choices=MODES, default=MODES)
+    parser.add_argument("--json", type=Path)
+    args = parser.parse_args()
+    if args.clients < 8 or args.clients % 8 or args.seconds <= 0 or args.warmup < 0 or args.repeats < 1 or args.wait_us < 0:
+        parser.error("need a positive multiple of eight clients, positive duration and repeats, nonnegative warmup and wait")
+    samples = {k: [] for k in args.modes}
+    data = dict(platform=platform.platform(), sqlite=sqlite3.sqlite_version, clients=args.clients,
+                seconds=args.seconds, warmup=args.warmup, repeats=args.repeats, wait_us=args.wait_us, samples=samples)
+    (BASE / "build").mkdir(exist_ok=True)
+    for i in range(args.repeats):
+        shift = i % len(args.modes)
+        for mode in args.modes[shift:] + args.modes[:shift]:
+            with tempfile.TemporaryDirectory(dir=BASE / "build") as tmp:
+                record = trial(mode, args.clients, args.seconds, args.warmup, args.wait_us, Path(tmp)/"data")
+            samples[mode].append(record)
+            print(i, mode, *(round(record[k], 2) for k in ("tps", "p50_ms", "p99_ms", "retries")), flush=True)
+    for mode, records in samples.items():
+        print(mode, "median TPS", round(statistics.median(r["tps"] for r in records), 2))
+    if args.json:
+        args.json.write_text(json.dumps(data, indent=2) + "\n")
+
+
+if __name__ == "__main__":
+    main()

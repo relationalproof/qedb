@@ -21,20 +21,27 @@ BASE = Path(__file__).resolve().parent
 EXE = BASE / "bazel-bin/qedb"
 
 
-def seed(folder, n):
+def seed(folder, n, columns=None):
     # Even keys leave misses throughout the tree, including within leaves.
     with closing(sqlite3.connect(folder / "sqlite")) as db:
         db.execute(CREATE)
-        db.execute("WITH RECURSIVE seq(i) AS (SELECT 0 UNION ALL SELECT i+1 FROM seq WHERE i+1<?)"
-                   " INSERT INTO kv SELECT i*2,-i FROM seq", (n,))
+        if columns is None:
+            db.execute("WITH RECURSIVE seq(i) AS (SELECT 0 UNION ALL SELECT i+1 FROM seq WHERE i+1<?)"
+                       " INSERT INTO kv SELECT i*2,-i FROM seq", (n,))
+        else:
+            db.executemany("INSERT INTO kv VALUES(?,?)", zip(*columns, strict=True))
         db.commit()
     shutil.copyfile(folder / "sqlite", folder / "turso")
     with subprocess.Popen([EXE, "--db", folder / "native", "--wal-delta"],
                           stdin=subprocess.PIPE, text=True) as child:
         child.stdin.write(f"BEGIN;{CREATE};")
         for start in range(0, n, 5000):
-            child.stdin.write("".join(f"INSERT INTO kv VALUES({i*2},{-i});"
-                                      for i in range(start, min(start+5000, n))))
+            end = min(start + 5000, n)
+            if columns is None:
+                batch = ((i*2, -i) for i in range(start, end))
+            else:
+                batch = zip(columns[0][start:end], columns[1][start:end], strict=True)
+            child.stdin.write("".join(f"INSERT INTO kv VALUES({k},{v});" for k, v in batch))
         child.stdin.write("COMMIT;")
     if child.returncode:
         raise RuntimeError("native load failed")

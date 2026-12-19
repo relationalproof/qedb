@@ -10,6 +10,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+from array import array
 from pathlib import Path
 
 from bench import build_turso
@@ -22,7 +23,19 @@ POINT = BASE / "bazel-bin/embedded/point_bench"
 SQLITE = BUILD / "embedded-sqlite"
 
 
-def make_trace(path, count, n, random_hits):
+def irregular_columns(n):
+    # Random even gaps keep key+1 available as an independently chosen miss.
+    rng = random.Random(3181)
+    keys, values = array("q"), array("q")
+    key = -2 * n
+    for _ in range(n):
+        key += 2 * (1 + rng.getrandbits(2))
+        keys.append(key)
+        values.append(rng.getrandbits(32) - (1 << 31))
+    return keys, values
+
+
+def make_trace(path, count, n, random_hits, columns=None):
     rng = random.Random(4711)
     misses = random.Random(2026)
     hits = 0
@@ -32,7 +45,8 @@ def make_trace(path, count, n, random_hits):
             # The generated values never include MIN. Reserve it for misses.
             miss = misses.getrandbits(1) if random_hits else i & 1
             hits += 1 - miss
-            out.write(struct.pack("<qq", row*2 + miss, -(1 << 63) if miss else -row))
+            key, value = (row*2, -row) if columns is None else (columns[0][row], columns[1][row])
+            out.write(struct.pack("<qq", key + miss, -(1 << 63) if miss else value))
     return hits
 
 
@@ -46,6 +60,7 @@ def main():
     parser.add_argument("--skip-turso", action="store_true")
     parser.add_argument("--compact", action="store_true", help="include compact snapshots, RSS and native open times")
     parser.add_argument("--index", action="store_true", help="also test dense index with 1 GiB budget")
+    parser.add_argument("--irregular", action="store_true", help="random even gaps and signed 32-bit values")
     parser.add_argument("--random-hits", action="store_true", help="randomize hit order independently of row selection")
     parser.add_argument("--prior-compact", action="append", type=Path, default=[],
                         help="also measure this prior point_bench in compact mode, repeatable")
@@ -89,10 +104,16 @@ def main():
         engines["Prior"] = ([args.prior.resolve()], "native")
     with tempfile.TemporaryDirectory(dir=BUILD) as tmp:
         folder = Path(tmp)
-        seed(folder, args.rows)
+        columns = None
+        if args.irregular:
+            columns = irregular_columns(args.rows)
+            data["distribution"] = "irregular"
+            seed(folder, args.rows, columns)
+        else:
+            seed(folder, args.rows)
         trace = folder / "trace"
         data["hit_order"] = "random" if args.random_hits else "alternating"
-        data["hits"] = make_trace(trace, args.queries, args.rows, args.random_hits)
+        data["hits"] = make_trace(trace, args.queries, args.rows, args.random_hits, columns)
         for workers in args.workers:
             samples = data["samples"][str(workers)] = {k: [] for k in engines}
             if args.compact:
@@ -120,7 +141,7 @@ def main():
                         output = subprocess.check_output(invocation, timeout=120, text=True).split()
                     if name == "Indexed":
                         size, setup, elapsed = map(int, output)
-                        span = 2 * args.rows - 1
+                        span = 2 * args.rows - 1 if columns is None else columns[0][-1] - columns[0][0] + 1
                         if size != 8 * (span + (span + 63) // 64):
                             raise ValueError("unexpected index payload")
                         data["index_bytes"] = size

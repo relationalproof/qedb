@@ -95,6 +95,9 @@ def study(path, label, revision):
             workers = int(case)
             title = f"{rows:,} rows · {workers} thread{'s' if workers != 1 else ''} · {order}"
             detail = "Open snapshot · index setup excluded"
+            if "distribution" in data:
+                settings.append(data["distribution"])
+                title += " · " + data["distribution"]
         else:
             ops, results = int(case) * data["transactions"], samples[case]
             settings = [int(case)]

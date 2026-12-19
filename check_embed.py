@@ -8,7 +8,7 @@ import tempfile
 from contextlib import closing
 from pathlib import Path
 
-from embedded_bench import POINT, make_trace
+from embedded_bench import POINT, irregular_columns, make_trace, seed
 from compat import CREATE, GET, MAX, MIN, rows
 
 BASE = Path(__file__).resolve().parent
@@ -214,6 +214,28 @@ def check_directory(tmp, mode, flags):
     print("PASS compact leaf routing across skew, free pages, signed span and repack", mode)
 
 
+def check_irregular(tmp):
+    folder = tmp / "irregular"
+    folder.mkdir()
+    columns = irregular_columns(1200)
+    keys, values = columns
+    assert min(keys) < 0 < max(keys) and min(values) < 0 < max(values)
+    assert {b-a for a,b in zip(keys, keys[1:])} == {2, 4, 6, 8}
+    seed(folder, len(keys), columns)
+    trace = folder / "keys"
+    hits = make_trace(trace, 4096, len(keys), True, columns)
+    assert 0 < hits < 4096
+    with closing(sqlite3.connect(folder / "sqlite")) as ref:
+        for key, expected in struct.iter_unpack("<qq", trace.read_bytes()):
+            row = ref.execute(GET, (key,)).fetchone()
+            assert (row[0] if row else MIN) == expected
+    for mode in ("plain", "compact", str(1 << 20)):
+        cmd = [POINT, folder / "native", trace, "2", mode]
+        output = subprocess.check_output(cmd, text=True, timeout=10)
+        assert all(int(field) > 0 for field in output.split())
+    print("PASS irregular traces against SQLite, compact and indexed snapshots")
+
+
 def check_workers(tmp):
     db = tmp / "parallel"
     seed = CREATE + ";" + "".join(f"INSERT INTO kv VALUES({2*i},{-i});" for i in range(600))
@@ -246,3 +268,4 @@ if __name__ == "__main__":
             check_key_search(Path(tmp), label, flags)
             check_directory(Path(tmp), label, flags)
         check_workers(Path(tmp))
+        check_irregular(Path(tmp))

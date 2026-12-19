@@ -234,6 +234,14 @@ in order until the queue is empty or the group is full. Rejected
 requests count toward the limit. This step never waits for an arrival.
 Requests that arrive during sync can share the next sync.
 
+Call `shared.published_groups()?` to count groups installed since this
+`GroupedWriter` started. The count advances after the file sync succeeds,
+under the same lock that installs the new reader view. Failed requests,
+empty batches and edits that dirtied no pages do not advance it on
+their own. The count saturates at `u64::MAX`. A failed writer returns
+an error. This count works for QI06 header-only commits and groups
+spanning multiple frames. A subsequent read can see a newer publication.
+
 An early request may therefore wait for more edits in its group, even
 when the initial queue was short. Each request can contain many edits,
 so the request limit leaves total service time unbounded. A limit of
@@ -370,8 +378,33 @@ and refreshing the reader view. A single deadline starts when the worker
 takes the first request. Further arrivals never restart it. The first
 group and isolated requests after idle have no deliberate delay.
 
-With a nonzero cap the group closes before execution. Requests that
+With a nonzero cap `into_adaptive` closes the group before execution. Requests that
 arrive during execution wait for the next group. The budget bounds the
 requested wait. Queueing, operating system scheduling and file sync
 are separate costs. See the [adaptive results](../results/embedded-mixed-adaptive.md)
 for the throughput and write latency tradeoff.
+
+### Adaptive collection in the pipeline
+
+Use `writer.into_adaptive_pipeline(64, 250)?` to combine preparation
+during sync with a short wait for clients returning after publication.
+The arguments are a request limit and a cap in microseconds from 0 to
+1,000. Zero selects the regular pipeline. This mode keeps the same
+bounded queue, single publisher, failure handling and receipt order.
+
+The publisher times the preceding nonempty group's WAL publication and
+reader refresh. After installing the view it starts a window **before**
+sending replies. The budget is the smaller of one sixteenth of that
+service time and the configured cap. The preparer drains available
+requests first. When the previous publication succeeds, it can fill
+remaining slots with arrivals during the unused part of the window.
+Waiting requires at least two requests in the current group or multiple
+requests in the preceding published group. Rejected requests count
+toward the group limit. A group with no WAL records grants no window.
+
+Waking clients, processing late arrivals and time in the scheduler all
+consume that same window. Arrivals cannot extend it. The first group,
+a full group and a request after the window expires have no deliberate
+wait. Execution, scheduling and storage can still take longer than the
+budget. The [group commit comparison](../results/group-sync.md) reports
+throughput and write p99 for both policies.

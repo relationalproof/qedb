@@ -97,7 +97,10 @@ for an isolated request and the smaller of the caller cap and one
 sixteenth of the preceding service time during a burst. Deciding when
 a burst is active, measuring time and enforcing the deadline remain
 outside the arithmetic contract. The publication tests below exercise
-both immediate and adaptive collection.
+both immediate and adaptive collection. The adaptive pipeline reuses
+`collection_budget` with the previous publisher's service time. It
+subtracts elapsed time since the prior view was installed before asking
+the channel to wait. The channel and system clock are outside the proof.
 
 The twelfth mutant strands 126 entries on the last native page during
 repacking. The thirteenth rejects a column span of exactly 4,294,967,295.
@@ -232,6 +235,12 @@ unchanged file size. A third group starts during the second sync. Each
 of the first two syncs is failed in turn in separate runs. The test
 checks receipts and reopens the file to exclude every later edit.
 It runs on all five formats with indexed and compact tree readers.
+The same failure schedule covers the adaptive pipeline with an index.
+While sync is paused, the gate checks that the public group count has
+not advanced. A failed publication closes both reads and counter queries.
+The writer suite also checks empty edits, missing keys, rejected inserts
+and successful updates. With QI06 it checks receipts and a full reopened
+scan at group limits of 1, 3 and 64 without any file growth.
 At a group limit of one, the writer suite also compares whole files
 against direct writes at 169, 170 and 339 edits per transaction.
 

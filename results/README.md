@@ -32,6 +32,12 @@ Commit the samples, manifest and refreshed dashboard together.
 
 ## Studies
 
+The [shared sync study](group-sync.md) compares immediate, adaptive,
+pipelined and adaptive pipelined commits on QD04 and QI06. Under
+**Mixed** select **Shared syncs** for 32 or 64 clients with 0% or 50%
+reads. Switch between throughput, write p99 and writes per group.
+Each client has at most one outstanding request.
+
 The [inline WAL study](qi06.md) compares writes, file growth and time
 spent in sync for QI06 and QP05. Under **Writes**, choose **Inline WAL**
 on 65,536 rows with 96 commits. The report includes an independent

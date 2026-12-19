@@ -1,0 +1,144 @@
+#!/usr/bin/env python3
+"""QEDB's declared SQL surface, with SQLite as the independent oracle."""
+import sqlite3
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+CREATE = "CREATE TABLE kv(id INTEGER PRIMARY KEY, value INTEGER NOT NULL)"
+SCAN = "SELECT * FROM kv ORDER BY id"
+SEED = (CREATE, "INSERT INTO kv VALUES(-1,5)", "INSERT INTO kv VALUES(2,-7)")
+# Every case starts in a new database. Entries in this manifest must run.
+CASES = {
+    "schema": {
+        "empty": (CREATE, SCAN),
+        "ascii-case-space": ("cReAtE  tABLE KV (ID INTEGER PRIMARY KEY,VALUE INTEGER NOT NULL)", SCAN),
+        "create-in-rollback": ("BEGIN", CREATE, "ROLLBACK", CREATE, SCAN),
+    },
+    "writes": {
+        "integer-limits": (CREATE, "INSERT INTO kv VALUES(-9223372036854775808,9223372036854775807)",
+                           "INSERT INTO kv VALUES(9223372036854775807,-9223372036854775808)", SCAN),
+        "replace-existing": (*SEED, "INSERT OR REPLACE INTO kv VALUES(-1,99)", SCAN),
+        "replace-new": (*SEED, "INSERT OR REPLACE INTO kv VALUES(+3,-8)", SCAN),
+        "update-hit": (*SEED, "UPDATE kv SET value=55 WHERE id=-1", SCAN),
+        "update-miss": (*SEED, "UPDATE kv SET value=0 WHERE id=0", SCAN),
+        "delete-hit": (*SEED, "DELETE FROM kv WHERE id=2", SCAN),
+        "delete-miss": (*SEED, "DELETE FROM kv WHERE id=0", SCAN),
+    },
+    "reads": {
+        "point-hit": (*SEED, "SELECT value FROM kv WHERE id=2"),
+        "point-miss": (*SEED, "SELECT value FROM kv WHERE id=0"),
+        "project-id": (*SEED, "SELECT id FROM kv ORDER BY id ASC"),
+        "project-pair": (*SEED, "SELECT id,value FROM kv ORDER BY id"),
+        "closed-range": (*SEED, "SELECT * FROM kv WHERE id BETWEEN -1 AND 2 ORDER BY id"),
+        "singleton-range": (*SEED, "SELECT value FROM kv WHERE id BETWEEN 2 AND 2"),
+        "reversed-range": (*SEED, "SELECT * FROM kv WHERE id BETWEEN 2 AND -1"),
+        "count-empty": (CREATE, "SELECT count(*) FROM kv"),
+        "count-range": (*SEED, "SELECT count(*) FROM kv WHERE id BETWEEN 0 AND 2"),
+        "sum-empty": (CREATE, "SELECT sum(value) FROM kv"),
+        "sum-all": (*SEED, "SELECT sum(value) FROM kv"),
+        "sum-range": (*SEED, "SELECT sum(value) FROM kv WHERE id BETWEEN -2 AND 1"),
+    },
+    "transactions": {
+        "commit": (*SEED, "BEGIN TRANSACTION", "DELETE FROM kv WHERE id=-1", "COMMIT", SCAN),
+        "read-own-writes": (*SEED, "BEGIN", "UPDATE kv SET value=0 WHERE id=2", SCAN, "ROLLBACK", SCAN),
+        "undo-mixed": (*SEED, "BEGIN", "DELETE FROM kv WHERE id=2", "INSERT INTO kv VALUES(2,99)",
+                       "UPDATE kv SET value=10 WHERE id=-1", "ROLLBACK", SCAN),
+        "rollback-on-close": (*SEED, "BEGIN", "DELETE FROM kv WHERE id=2", SCAN),
+    },
+}
+# Rejection must match. Error numbers and diagnostic strings are outside the CLI contract.
+ERRORS = {
+    "unknown-table": (SCAN,),
+    "duplicate-table": (CREATE, CREATE),
+    "duplicate-key": (*SEED, "INSERT INTO kv VALUES(2,0)"),
+    "nested-begin": (*SEED, "BEGIN", "BEGIN"),
+    "commit-without-begin": ("COMMIT",),
+    "rollback-without-begin": ("ROLLBACK",),
+    "sum-overflow": (CREATE, "INSERT INTO kv VALUES(1,9223372036854775807)",
+                     "INSERT INTO kv VALUES(2,1)", "SELECT SUM(value) FROM kv"),
+    "aborted-batch": (*SEED, "BEGIN", "DELETE FROM kv WHERE id=-1", "INSERT INTO kv VALUES(2,1)"),
+}
+# Run these as boundary checks, outside the compatibility pass count.
+UNSUPPORTED = {
+    "extra-table": "CREATE TABLE other(id INTEGER PRIMARY KEY)",
+    "null-rowid": "INSERT INTO kv VALUES(NULL,2)",
+    "text-value": "INSERT INTO kv VALUES(4,'text')",
+    "real-value": "INSERT INTO kv VALUES(5,1.25)",
+    "join": "SELECT a.id FROM kv a JOIN kv b ON a.id=b.id",
+    "group-by": "SELECT value, count(*) FROM kv GROUP BY value",
+    "descending": "SELECT * FROM kv ORDER BY id DESC",
+    "savepoint": "SAVEPOINT point",
+    "index": "CREATE INDEX by_value ON kv(value)",
+    "pragma": "PRAGMA page_size",
+}
+
+
+def rows(cursor):
+    return "".join("|".join("" if x is None else str(x) for x in row) + "\n" for row in cursor)
+
+
+def oracle(path, statements):
+    db = sqlite3.connect(path, isolation_level=None)
+    try:
+        return 0, "".join(rows(db.execute(s)) for s in statements)
+    except sqlite3.Error:
+        return 1, ""
+    finally:
+        db.close()
+
+
+def execute(cmd, statements):
+    p = subprocess.run(cmd, input=";\n".join(statements) + ";\n", text=True,
+                       capture_output=True, timeout=10)
+    if p.returncode not in (0, 1):
+        raise RuntimeError(f"unexpected process exit {p.returncode}: {p.stderr}")
+    return p.returncode, p.stdout if p.returncode == 0 else ""
+
+
+def check(exe, statements, expected_status):
+    with tempfile.TemporaryDirectory() as tmp:
+        sql_db = Path(tmp) / "ref.db"
+        engine = [exe, "--check"]
+        disk = engine + ["--db", Path(tmp) / "test.qedb"]
+        expected = oracle(sql_db, statements)
+        if expected[0] != expected_status:
+            raise ValueError(f"invalid oracle fixture {statements}")
+        for cmd in (engine, disk):
+            actual = execute(cmd, statements)
+            if actual != expected:
+                raise ValueError(f"{cmd}: expected {expected!r}, got {actual!r}")
+        # A batch can end in the middle of a transaction, or after an error.
+        # Closing both connections must expose exactly the same committed state.
+        if execute(disk, (SCAN,)) != oracle(sql_db, (SCAN,)):
+            raise ValueError("different state after reopen")
+
+
+def main():
+    exe = Path(sys.argv[1]).resolve()
+    print(f"SQLite {sqlite3.sqlite_version} differential cases (memory, disk, reopen)")
+    total = passed = 0
+    for group, cases in {**CASES, "errors": ERRORS}.items():
+        count = 0
+        for name, statements in cases.items():
+            try:
+                check(exe, statements, int(group == "errors"))
+                count += 1
+            except ValueError as err:
+                print(f"FAIL {group}/{name}: {err}")
+        print(f"  {group}: {count}/{len(cases)}")
+        total += len(cases)
+        passed += count
+    print(f"Declared cases: {passed}/{total} passed. No skips.")
+    for name, sql in UNSUPPORTED.items():
+        statements = (*SEED, sql)
+        if oracle(":memory:", statements)[0] or execute([exe], statements)[0] != 1:
+            raise SystemExit(f"Review compatibility boundary: {name}")
+    print(f"Outside declared coverage: {len(UNSUPPORTED)} SQLite-only probes rejected.")
+    if not total or passed != total:
+        raise SystemExit(1)
+
+
+if __name__ == "__main__":
+    main()

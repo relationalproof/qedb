@@ -32,6 +32,12 @@ Commit the samples, manifest and refreshed dashboard together.
 
 ## Studies
 
+The [inline WAL study](qi06.md) compares writes, file growth and time
+spent in sync for QI06 and QP05. Under **Writes**, choose **Inline WAL**
+on 65,536 rows with 96 commits. The report includes an independent
+Linux write probe and a separate SQL batch with group limits of 1 to 64.
+Pass `--inline` to `embedded_writes.py` to include both formats.
+
 The [variable-width WAL study](qp05.md) compares QP05 with QD04,
 indexed QD04, SQLite and Turso. Under **Writes**, select **Variable width**
 for the full table or 512 active keys. For 128 updates and 6,144 operations,

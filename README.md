@@ -112,6 +112,14 @@ file in a browser to compare throughput, write latency and group sizes
 across runs. The [benchmark index](results/README.md) includes the
 commands for adding local measurements.
 
+For 96 single-update commits, [keeping the last records in the
+header](results/qi06.md) cut QEDB writes from **768 KiB to 384 KiB**.
+The file grew by zero bytes. QI06 handled 178 updates/s and QP05
+handled 177. An instrumented QI06 run spent 99.56% of loop time
+in file sync. With 32 updates per transaction, file growth fell from
+384 KiB to 24 KiB. The report also measures how much a ready SQL
+batch benefits from sharing syncs across transactions.
+
 With 4,096 random increments per transaction across 65,536 rows,
 [variable-width WAL records](results/qp05.md) cut file growth over
 48 commits from **4,608 KiB to 1,536 KiB**. Throughput rose 13.6% from

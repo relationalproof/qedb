@@ -11,7 +11,31 @@ import inline_probe
 import pipeline_order
 import pipeline_probe
 from burst_probe import observations
+from frame_io import barriers, parse_trace
 from wal_probe import counters
+
+
+def check_frame_trace():
+    seek = 'lseek(3, 8192, SEEK_SET) = 8192 <0.000004>'
+    sync = 'fsync(3) = 0 <0.001234>'
+    body = 'write(3, ""..., 8192) = 8192 <0.000005>'
+    header = 'pwrite64(3, ""..., 4096, 0) = 4096 <0.000007>'
+    lines = [seek, sync, body, header, sync]
+    expected = barriers("QW03", 1, 1)
+    assert parse_trace(lines, expected) == dict(
+        calls=dict(lseek=1, write=1, pwrite64=1, fsync=2),
+        bytes_between_syncs=[0, 12288], write_us=12, sync_us=[1234, 1234])
+    assert parse_trace([body, sync, header, sync], barriers("QH02", 1, 1))[
+        "bytes_between_syncs"] == [8192, 4096]
+    for bad in (lines[:-1], lines + [header], [body, sync, header, sync],
+                lines + ["truncated"], [sync, body.replace("= 8192", "= 1"), header, sync],
+                [sync, body, header, sync.replace("= 0", "= -1 EIO")]):
+        try:
+            parse_trace(bad, expected)
+        except ValueError:
+            continue
+        raise AssertionError("accepted invalid write or sync trace")
+    print("PASS WAL trace counts, sync boundaries, timings and short writes")
 
 
 def compare_barriers():
@@ -141,6 +165,7 @@ def main():
     pipeline_phases()
     check_bursts()
     compare_barriers()
+    check_frame_trace()
     # Each submission can wait through the same sync. Queue totals can
     # exceed wall time, unlike non-overlapping phases on the writer.
     groups = "group 20 1 2 1 3\ngroup 40 2 3 1 1\n"

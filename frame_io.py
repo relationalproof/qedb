@@ -1,0 +1,149 @@
+#!/usr/bin/env python3
+"""Trace database I/O on Linux or run paired, untraced CLI transactions."""
+import argparse
+import json
+import os
+import platform
+import re
+import resource
+import statistics
+import struct
+import subprocess
+import tempfile
+from pathlib import Path
+from time import perf_counter_ns
+
+from compat import CREATE, SCAN
+from wal_io import ENGINE
+
+BLOCK = 4096
+ROWS = 16384
+FORMATS = {"QH02": [], "QW03": ["--wal"], "QD04": ["--wal-delta"],
+           "QP05": ["--wal-packed"], "QI06": ["--wal-inline"]}
+
+
+def parse_trace(lines, expected):
+    calls = dict(write=0, pwrite64=0, lseek=0, fsync=0)
+    intervals, sync_us = [], []
+    written = write_us = 0
+    for line in lines:
+        match = re.fullmatch(r"(\w+)\((.*)\)\s+= (\d+) <(\d+)[.](\d{6})>", line)
+        if not match or match[1] not in calls:
+            raise ValueError(f"unexpected syscall record {line!r}")
+        name, args, size, sec, us = match.groups()
+        calls[name] += 1
+        duration = int(sec) * 1_000_000 + int(us)
+        if name == "fsync":
+            if int(size):
+                raise ValueError("unexpected sync result")
+            intervals.append(written)
+            sync_us.append(duration)
+            written = 0
+        elif name != "lseek":
+            if int(size) != int(args.split(", ")[2]) or not int(size):
+                raise ValueError("short or empty write")
+            written += int(size)
+            write_us += duration
+    if written or intervals != expected:
+        raise ValueError(f"wrong writes between syncs {intervals}, trailing {written}")
+    return dict(calls=calls, bytes_between_syncs=intervals, write_us=write_us, sync_us=sync_us)
+
+
+def barriers(fmt, pages, transactions):
+    body = (pages + 1) * BLOCK
+    if fmt == "QH02":
+        return [body, BLOCK] * transactions
+    if fmt != "QW03":
+        body = 0 if fmt == "QI06" else BLOCK
+    return [0] + [body + BLOCK] * transactions
+
+
+def compare(args, folder, fmt, pages, seed, keys):
+    selected = set(keys[:pages])
+    if len(selected) != pages:
+        raise ValueError("insufficient distinct leaves")
+    sql = "BEGIN;" + "".join(
+        f"UPDATE kv SET value=value+1 WHERE id={k};" for k in keys[:pages]) + "COMMIT;"
+    workload = (sql * args.transactions).encode()
+    expected = "".join(f"{i}|{args.transactions if i in selected else 0}\n" for i in range(ROWS))
+    db = folder / "db"
+    flags = ["--db", db, *FORMATS[fmt]]
+    trace = folder / "trace"
+    engines = [("prior", args.prior.resolve()), ("current", ENGINE)]
+    samples = {name: [] for name, _ in engines}
+    reference = None
+    for _ in range(args.pairs or 1):
+        for name, engine in engines:
+            db.unlink(missing_ok=True)
+            with db.open("wb") as out:
+                out.write(seed)
+                out.flush()
+                os.fsync(out.fileno())
+            command = [engine, *flags]
+            if not args.pairs:
+                command = [args.strace, "-qq", "-P", db, "-T", "-s0", "-e",
+                           "trace=lseek,write,pwrite64,writev,pwritev,pwritev2,fsync,fdatasync",
+                           "-o", trace, *command]
+            before = resource.getrusage(resource.RUSAGE_CHILDREN)
+            start = perf_counter_ns()
+            subprocess.run(command, input=workload, check=True, timeout=120, stdout=subprocess.PIPE)
+            elapsed = perf_counter_ns() - start
+            if args.pairs:
+                after = resource.getrusage(resource.RUSAGE_CHILDREN)
+                samples[name].append(dict(ns=elapsed,
+                                          user_us=round((after.ru_utime-before.ru_utime)*1e6),
+                                          system_us=round((after.ru_stime-before.ru_stime)*1e6)))
+            else:
+                samples[name] = parse_trace(trace.read_text().splitlines(),
+                                            barriers(fmt, pages, args.transactions))
+            actual = subprocess.check_output([engine, *flags, "--read-only", "--check"],
+                                             input=SCAN + ";", text=True, timeout=30)
+            if actual != expected:
+                raise ValueError(f"{name} {fmt} row mismatch")
+            data = db.read_bytes()
+            if reference is None:
+                reference = data
+            elif data != reference:
+                raise ValueError(f"{name} {fmt} file mismatch")
+        engines.reverse()
+    if args.pairs:
+        ratios = [a["ns"]/b["ns"] for a, b in zip(samples["prior"], samples["current"], strict=True)]
+        print(fmt, pages, f"{statistics.median(ratios):.3f}x")
+    else:
+        print(fmt, pages, *(s["calls"] for s in samples.values()))
+    return samples
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--prior", type=Path, required=True, help="earlier QEDB executable")
+    parser.add_argument("--strace", default="strace")
+    parser.add_argument("--dir", type=Path, default=Path("build"))
+    parser.add_argument("--transactions", type=int, default=8)
+    parser.add_argument("--pairs", type=int, default=0,
+                        help="use this many untraced pairs instead of tracing")
+    parser.add_argument("--json", type=Path, required=True)
+    args = parser.parse_args()
+    if args.transactions < 1 or args.pairs < 0 or args.pairs % 2:
+        parser.error("use positive transactions and a nonnegative even pair count")
+    results = dict(platform=platform.platform(), prior=args.prior.name, rows=ROWS,
+                   transactions=args.transactions, pairs=args.pairs, directory=str(args.dir),
+                   mode="paired" if args.pairs else "trace", samples={})
+    seed_sql = "BEGIN;" + CREATE + ";" + "".join(
+        f"INSERT INTO kv VALUES({i},0);" for i in range(ROWS)) + "COMMIT;"
+    with tempfile.TemporaryDirectory(dir=args.dir.resolve()) as tmp:
+        folder = Path(tmp).resolve()
+        for fmt, flags in FORMATS.items():
+            path = folder / fmt
+            subprocess.run([ENGINE, "--db", path, *flags], input=seed_sql, check=True, text=True)
+            seed = path.read_bytes()
+            keys = [struct.unpack_from("<q", seed, i+32)[0] for i in range(2*BLOCK, len(seed), BLOCK)
+                    if struct.unpack_from("<I", seed, i+4)[0] == 1]
+            counts = {"QW03": (1, 31, 32, 33, 64), "QH02": (33,)}.get(fmt, (1,))
+            for pages in counts:
+                results["samples"][f"{fmt}-{pages}"] = compare(args, folder, fmt, pages, seed, keys)
+    args.json.write_text(json.dumps(results, indent=2) + "\n")
+
+
+if __name__ == "__main__":
+    main()

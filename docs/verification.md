@@ -117,3 +117,14 @@ must exclude the subsequent insert. The [concurrent tests](../check_writer.py)
 also exercise group limits of one and three and eight writers incrementing
 the same key. These are execution tests. The arithmetic proofs do not
 establish thread safety or power-loss durability.
+
+The [grouped reader tests](../embedded/src/group_check.rt) also hold
+publication at file sync during a tree split. A second request deletes
+the new rows before hitting a duplicate and rolling back. Readers must
+see the old root before publication and the complete grown tree after
+success. Forced sync failure must exclude later queued edits on reopen.
+Across all three formats the [writer suite](../check_writer.py) exercises
+34,001 keys, root growth and collapse, failed edits, free page reuse,
+indexed reads and fallback to the tree. It checks every key in the live
+view at each transition and compares a final reopened scan with SQLite.
+These tests cover incremental publication outside the current proofs.

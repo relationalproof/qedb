@@ -77,7 +77,7 @@ def grouped_writer(exe, test, tmp, flags, fail, policy):
                     child.stdin.write(b"go\n")
                     expect(b"pinned")
                     assert not select.select([child.stdout], [], [], .03)[0]
-                    if mode == "delta":
+                    if mode == "delta" and policy != "split":
                         assert db.stat().st_size == size + 2*4096
                     second.sendall(b"N" if fail else b"Y")
                 if not fail:
@@ -91,10 +91,13 @@ def grouped_writer(exe, test, tmp, flags, fail, policy):
                     child.kill()
     result = subprocess.check_output(cli, input=SCAN, text=True)
     tail = "1|9223372036854775807\n"
+    second = "0|7\n" + tail
+    if policy == "split":
+        second += "".join(f"{k}|{-k}\n" for k in range(2, 1000))
     if fail:
-        assert result in ("0|1\n" + tail, "0|7\n" + tail)
+        assert result in ("0|1\n" + tail, second)
     else:
-        assert result == "0|7\n" + tail + "5|55\n"
+        assert result == second + "1000|55\n"
 
 
 def drained(client):
@@ -223,7 +226,7 @@ if __name__ == "__main__":
         with tempfile.TemporaryDirectory() as tmp:
             collect_during_sync(Path(sys.argv[1]).resolve(), test, Path(tmp))
         for flags in [(), ("--wal",), ("--wal-delta",)]:
-            for policy in ("eager", "adaptive"):
+            for policy in ("eager", "adaptive", "split"):
                 for fail in (False, True):
                     with tempfile.TemporaryDirectory() as tmp:
                         grouped_writer(Path(sys.argv[1]).resolve(), grouped, Path(tmp), flags, fail, policy)

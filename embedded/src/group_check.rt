@@ -72,7 +72,8 @@ fn main() {
         return churn(writer, args.next().as_deref() == Some("index"));
     }
     writer.build_point_index(4096).unwrap();
-    let db = if args.next().as_deref() == Some("adaptive") {
+    let policy = args.next().unwrap();
+    let db = if policy == "adaptive" {
         // Leave room in group two for the adaptive wait to expire.
         writer.into_adaptive(5, 250)
     } else {
@@ -82,10 +83,19 @@ fn main() {
     let a = db.submit(vec![Edit::Increment(0, 1)]).unwrap();
     rendezvous("first");
     assert_eq!(db.get(0), Ok(Some(0)));
-    let b = db.submit(vec![Edit::Increment(0, 2)]).unwrap();
-    let bad = db
-        .submit(vec![Edit::Delete(0), Edit::Insert(1, 7)])
-        .unwrap();
+    let mut growth = vec![Edit::Increment(0, 2)];
+    let mut rollback = vec![Edit::Delete(0)];
+    if policy == "split" {
+        // Grow several leaves in a single publication. The rollback
+        // collapses the new root before hitting the duplicate key.
+        for id in 2..1000 {
+            growth.push(Edit::Insert(id, -id));
+            rollback.push(Edit::Delete(id));
+        }
+    }
+    rollback.push(Edit::Insert(1, 7));
+    let b = db.submit(growth).unwrap();
+    let bad = db.submit(rollback).unwrap();
     let overflow = db.submit(vec![Edit::Increment(1, 1)]).unwrap();
     let c = db.submit(vec![Edit::Increment(0, 4)]).unwrap();
     println!("queued");
@@ -93,7 +103,8 @@ fn main() {
     a.wait().unwrap();
     rendezvous("published");
     assert_eq!(db.get(0), Ok(Some(1)));
-    let later = db.submit(vec![Edit::Insert(5, 55)]).unwrap();
+    assert_eq!(db.get(999), Ok(None));
+    let later = db.submit(vec![Edit::Insert(1000, 55)]).unwrap();
     println!("pinned");
     io::stdout().flush().unwrap();
     if fail {
@@ -105,12 +116,21 @@ fn main() {
         assert_eq!(overflow.wait(), Err("integer overflow"));
         c.wait().unwrap();
         assert_eq!(db.get(0), Ok(Some(7)));
+        if policy == "split" {
+            for id in 2..1000 {
+                assert_eq!(db.get(id), Ok(Some(-id)));
+            }
+        }
         println!("second");
         io::stdout().flush().unwrap();
         drop(db);
         later.wait().unwrap();
         assert_eq!(
-            Writer::open(&path, format).unwrap().view().unwrap().get(5),
+            Writer::open(&path, format)
+                .unwrap()
+                .view()
+                .unwrap()
+                .get(1000),
             Some(55)
         );
     }

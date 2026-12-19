@@ -1,6 +1,6 @@
 #![dialect(Rust)]
 
-// Read-only Rattle embedding. Both this library and the CLI compile the
+// Rattle embedding. Both this library and the CLI compile the
 // same page layout, recovery, SQL parser and tree code.
 mod disk;
 mod layout;
@@ -119,5 +119,84 @@ pub struct PointQuery<'a> {
 impl PointQuery<'_> {
     pub fn get(&self, id: i64) -> Option<i64> {
         self.snapshot.get(id)
+    }
+}
+
+// Each slice passed to Writer::write is one atomic transaction.
+#[derive(Clone, Copy)]
+pub enum Edit {
+    Insert(i64, i64),
+    Replace(i64, i64),
+    Update(i64, i64),
+    Increment(i64, i64),
+    Delete(i64),
+}
+
+impl Edit {
+    fn apply(self, rows: &mut Rows) -> DbResult<()> {
+        match self {
+            Self::Insert(id, value) => rows.insert(id, value, false),
+            Self::Replace(id, value) => rows.insert(id, value, true),
+            Self::Update(id, value) => rows.update(id, |_| Ok(value)),
+            Self::Increment(id, delta) => rows.update(id, |v| {
+                layout::increment(v, delta).ok_or("integer overflow")
+            }),
+            Self::Delete(id) => {
+                rows.remove(id);
+                Ok(())
+            }
+        }
+    }
+}
+
+pub struct Writer {
+    view: Snapshot,
+    log: Option<disk::Log>,
+    failed: bool,
+}
+
+impl Writer {
+    // Take the native writer lock for this handle's lifetime. Create the
+    // fixed schema once and sync it before returning a usable writer.
+    pub fn open(path: &str, format: Format) -> DbResult<Self> {
+        let (store, pager) = disk::Store::open(path, 1, format, false, false)?;
+        let mut rows = Rows { pager };
+        rows.validate()?;
+        let mut log = Some(disk::Log::Direct(store));
+        if rows.pager.root == 0 {
+            rows.create()?;
+            rows.pager.commit(&mut log)?;
+        }
+        Ok(Self {
+            view: Snapshot { rows, index: None },
+            log,
+            failed: false,
+        })
+    }
+
+    pub fn view(&self) -> DbResult<&Snapshot> {
+        if self.failed {
+            return Err("commit failed, reopen database");
+        }
+        Ok(&self.view)
+    }
+
+    pub fn write(&mut self, edits: &[Edit]) -> DbResult<()> {
+        self.view()?;
+        let rows = &mut self.view.rows;
+        rows.pager.begin()?;
+        for &edit in edits {
+            if let Err(error) = edit.apply(rows) {
+                rows.pager.rollback()?;
+                return Err(error);
+            }
+        }
+        // A failed sync leaves the outcome uncertain. Never expose the
+        // candidate state, retry the log append or accept another batch.
+        if let Err(error) = rows.pager.commit(&mut self.log) {
+            self.failed = true;
+            return Err(error);
+        }
+        Ok(())
     }
 }

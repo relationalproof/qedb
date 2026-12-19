@@ -12,3 +12,10 @@ rattle_binary(
     o3 = True,
     deps = ["//:qedb_embed", "@rattle//library/std"],
 )
+
+rattle_binary(
+    name = "writer",
+    root = "src/writer.rt",
+    o3 = True,
+    deps = ["//:qedb_embed", "@rattle//library/std"],
+)

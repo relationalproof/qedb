@@ -1,0 +1,74 @@
+#![dialect(Rust)]
+
+use qedb_embed::{DbResult, Edit, Format, Writer};
+use std::io::{self, BufRead, Write};
+
+fn number(field: Option<&str>) -> DbResult<i64> {
+    field
+        .ok_or("missing field")?
+        .parse()
+        .map_err(|_| "bad integer")
+}
+
+fn command(db: &mut Writer, line: &str) -> DbResult<()> {
+    if line == "scan" {
+        let mut cursor = db.view()?.scan(i64::MIN, i64::MAX);
+        while let Some((id, value)) = cursor.next() {
+            println!("{}|{}", id, value);
+        }
+        return Ok(());
+    }
+    if let Some(key) = line.strip_prefix("get ") {
+        if let Some(v) = db.view()?.get(number(Some(key))?) {
+            println!("{}", v);
+        }
+        return Ok(());
+    }
+    let mut edits = Vec::new();
+    for op in line.split(';') {
+        let mut fields = op.split_ascii_whitespace();
+        let kind = fields.next().ok_or("missing edit")?;
+        let key = number(fields.next())?;
+        edits.push(match kind {
+            "insert" => Edit::Insert(key, number(fields.next())?),
+            "replace" => Edit::Replace(key, number(fields.next())?),
+            "update" => Edit::Update(key, number(fields.next())?),
+            "add" => Edit::Increment(key, number(fields.next())?),
+            "delete" => Edit::Delete(key),
+            _ => return Err("unknown edit"),
+        });
+        if fields.next().is_some() {
+            return Err("unexpected field");
+        }
+    }
+    db.write(&edits)
+}
+
+fn run() -> DbResult<()> {
+    let mut args = std::env::args().skip(1);
+    let path = args.next().ok_or("missing file")?;
+    let format = match args.next().as_deref() {
+        Some("default") => Format::Default,
+        Some("wal") => Format::Wal,
+        Some("delta") => Format::Delta,
+        _ => return Err("expected default, wal or delta"),
+    };
+    let mut db = Writer::open(&path, format)?;
+    println!("READY");
+    io::stdout().flush().map_err(|_| "stdout")?;
+    for line in io::stdin().lock().lines() {
+        match command(&mut db, &line.map_err(|_| "stdin")?) {
+            Ok(()) => println!("OK"),
+            Err(error) => println!("ERR {}", error),
+        }
+        io::stdout().flush().map_err(|_| "stdout")?;
+    }
+    Ok(())
+}
+
+fn main() {
+    if let Err(error) = run() {
+        eprintln!("writer: {}", error);
+        std::process::exit(1);
+    }
+}

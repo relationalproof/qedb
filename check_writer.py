@@ -1,0 +1,102 @@
+#!/usr/bin/env python3
+"""Test the embedded writer against SQLite and the native recovery path."""
+import random
+import resource
+import signal
+import sqlite3
+import subprocess
+import tempfile
+from contextlib import closing
+from pathlib import Path
+
+from compat import CREATE, GET, MAX, MIN, SCAN, rows
+
+ROOT = Path(__file__).resolve().parent
+WRITER = ROOT / "bazel-bin/embedded/writer"
+ENGINE = ROOT / "bazel-bin/qedb"
+SQL = {
+    "insert": "INSERT INTO kv VALUES(?,?)",
+    "replace": "INSERT OR REPLACE INTO kv VALUES(?,?)",
+    "update": "UPDATE kv SET value=?2 WHERE id=?1",
+    "add": "UPDATE kv SET value=value+?2 WHERE id=?1",
+    "delete": "DELETE FROM kv WHERE id=?",
+}
+
+
+def check(path, mode, flags):
+    writer = [WRITER, path, mode]
+    cli = [ENGINE, "--db", path, *flags, "--check"]
+    commands, expected = [], ["READY\n"]
+    with closing(sqlite3.connect(":memory:")) as ref:
+        ref.execute(CREATE)
+
+        def request(line, result=""):
+            commands.append(line)
+            expected.append(result + "OK\n")
+
+        def batch(edits):
+            commands.append(";".join(" ".join(map(str, e)) for e in edits))
+            try:
+                with ref:
+                    for kind, *params in edits:
+                        ref.execute(SQL[kind], params)
+                expected.append("OK\n")
+            except sqlite3.IntegrityError:
+                expected.append("ERR duplicate primary key\n")
+
+        def inspect(keys):
+            for k in keys:
+                request(f"get {k}", rows(ref.execute(GET, (k,))))
+            request("scan", rows(ref.execute(SCAN)))
+
+        batch([("insert", i, i) for i in range(-512, 513, 2)])
+        batch([("delete", i) for i in range(-512, 200, 2)] + [("insert", 202, 1)])
+        inspect([-512, -510, 0, 202])
+        rng = random.Random(286)
+        for i in range(80):
+            edits = []
+            for _ in range(rng.randrange(1, 16)):
+                k = rng.randrange(-512, 513)
+                kind = rng.choice(list(SQL))
+                edits.append((kind, k) if kind == "delete" else (kind, k, rng.randint(-999, 999)))
+            batch(edits)
+            inspect([e[1] for e in edits])
+        for v, delta in ((MAX, 1), (MIN, -1)):
+            batch([("replace", 0, v)])
+            # SQLite promotes overflow to REAL. QEDB rejects the whole batch.
+            commands.append(f"replace 1 42;add 0 {delta}")
+            expected.append("ERR integer overflow\n")
+            inspect([0, 1])
+        batch([("replace", MIN, MAX), ("delete", MAX), ("insert", MAX, MIN)])
+        inspect([MIN, MAX])
+        final = rows(ref.execute(SCAN))
+
+    with subprocess.Popen(writer, text=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as proc:
+        assert proc.stdout.readline() == expected[0]
+        for other in (writer, cli):
+            denied = subprocess.run(other, input="", capture_output=True, text=True, timeout=5)
+            assert denied.returncode == 1 and "locked" in denied.stderr
+        result, _ = proc.communicate("\n".join(commands) + "\n", timeout=30)
+        assert proc.returncode == 0 and result == "".join(expected[1:])
+    assert subprocess.check_output(cli, input=SCAN + ";", text=True) == final
+    assert subprocess.check_output(writer, input="scan\n", text=True) == "READY\n" + final + "OK\n"
+
+    limit = path.stat().st_size + 512
+
+    def short_write():
+        signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+        resource.setrlimit(resource.RLIMIT_FSIZE, (limit, limit))
+
+    failed = subprocess.check_output(writer, input="update 0 5\nget 0\nupdate 0 6\nscan\n",
+                                     text=True, preexec_fn=short_write, timeout=10)
+    assert failed == "READY\nERR QEDB I/O error\n" + "ERR commit failed, reopen database\n"*3
+    assert subprocess.check_output(cli, input=SCAN + ";", text=True) == final
+    print("PASS writer atomic edits, conflicts, overflow, locks, reopen and failed commit", mode)
+
+
+if __name__ == "__main__":
+    if not __debug__:
+        raise RuntimeError("writer tests require assertions")
+    with tempfile.TemporaryDirectory() as tmp:
+        for mode, flags in [("default", []), ("wal", ["--wal"]), ("delta", ["--wal-delta"])]:
+            check(Path(tmp) / mode, mode, flags)

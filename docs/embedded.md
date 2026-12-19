@@ -548,6 +548,14 @@ for the publisher to become available and checks for late arrivals up to
 the same limit. There is no timed collection window. With one caller
 waiting after every submission, the extra thread has no work to overlap.
 
+If the preparer fills the group on its first pass, it freezes the page
+versions and offers the group immediately. The publisher can accept it
+only after completing the previous publication and sending its replies.
+The preparer cannot start a third group during that wait. This applies
+to the regular pipeline and the parallel reply mode. A positive adaptive
+window still processes the preceding group's timing before handoff,
+even when the current group is full.
+
 Only the publisher writes the file. It holds references to the completed
 group's page versions while the next group changes the tree. After sync
 it installs those pages and refreshes the reader view before completing

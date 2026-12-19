@@ -370,10 +370,22 @@ queue twice. It holds the second producer inside submission after
 both ends of its reservation have been queued. The worker must reach
 the second QD04 sync before the producer resumes. At that sync a
 reader must still see five and one published group. Success exposes
-75. A failed sync must fail the receipt and allow only five or 75
+75. A failed second sync must fail the receipt and allow only five or 75
 on reopen. Both submission methods run under all five policies.
-These tests cover specific schedules. The arithmetic proof does
-not verify thread synchronization.
+For the regular and parallel reply pipelines, the test also
+requires the preparer to reach its second offer before releasing
+the first sync. The file must have grown by just one 4 KiB frame.
+Four additional schedules fail the first sync there. Both receipts
+must fail and the second frame must never reach the file. Reopening
+can recover zero or five.
+
+The publisher sends one readiness token before each receive. An
+incomplete group takes that token before its final drain. A full
+group in immediate mode can instead block on the unbuffered send.
+Once that send succeeds, the matching token must already be available.
+The preparer consumes it before starting another group, so a partial
+successor cannot use a stale token. These tests cover specific schedules.
+The arithmetic proof does not verify thread synchronization.
 
 Four concurrent producers also send three requests at a time,
 including a duplicate-key rollback. With five slots, 32 submissions

@@ -105,14 +105,6 @@ impl Reply {
         (Reply(Some(Target::One(completion.clone()))), Receipt(completion))
     }
 
-    fn required(&self) -> usize {
-        match self.0.as_ref().unwrap() {
-            Target::One(_) => 1,
-            Target::Member(group, remaining) if group.together => *remaining,
-            Target::Member(_, _) => 1,
-        }
-    }
-
     fn defer(mut self, result: DbResult<()>) -> Option<Arc<Completion>> {
         match self.0.take().unwrap() {
             Target::One(c) => c.store(result).then_some(c),
@@ -497,7 +489,7 @@ impl GroupedWriter {
         self.reserve_batch(transactions, false)
     }
 
-    // Populate the head last, so once visible all members are admitted.
+    // The queue keeps a reservation in FIFO order even when admission blocks.
     fn reserve_batch(&self, transactions: Vec<Vec<Edit>>, together: bool) -> DbResult<GroupReceipt> {
         let count = transactions.len();
         if count == 0 || count > self.queue.capacity() {
@@ -512,11 +504,7 @@ impl GroupedWriter {
                 ready: Condvar::new(),
             }),
         });
-        let first = self.queue.reserve(count);
-        for (i, edits) in transactions.into_iter().enumerate().rev() {
-            let reply = Reply(Some(Target::Member(group.clone(), count - i)));
-            self.queue.place(first, i, Request::new(edits, reply))?;
-        }
+        self.queue.send_batch(transactions, group.clone())?;
         Ok(GroupReceipt(group))
     }
 

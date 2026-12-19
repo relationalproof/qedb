@@ -1,19 +1,33 @@
 // Bounded multi-producer queue. A ticket determines both the slot and
 // which lap owns it. An earlier producer can be descheduled after taking
 // its ticket, so a later lap must wait even if the slot looks empty.
-use super::{Arc, CLOSED, Condvar, DbResult, Duration, Mutex, Reply, Request};
+use super::{
+    Arc, CLOSED, Condvar, DbResult, Duration, Edit, Mutex, Outcomes, Receipt, Reply, Request, Target,
+};
 use crate::layout::advance_ticket;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+// The last ticket carries the real final request, including its failure
+// notification on drop. Move the rest as a single vector at the head.
+struct Run {
+    edits: std::vec::IntoIter<Vec<Edit>>,
+    group: Arc<Outcomes>,
+}
+
+enum Entry {
+    One(Request),
+    Run(Run),
+}
+
 struct Blocked {
     ticket: u64,
-    request: Request,
-    admitted: Reply,
+    request: Entry,
+    admitted: Option<Reply>,
 }
 
 struct State {
     ticket: u64,
-    request: Option<Request>,
+    request: Option<Entry>,
     blocked: Vec<Blocked>,
     waiting: bool,
     closed: bool,
@@ -35,6 +49,7 @@ pub(super) struct Inbox {
     head: u64,
     room: usize,
     continuing: bool,
+    run: Option<Run>,
 }
 
 pub(super) fn bounded(limit: usize) -> (Arc<Queue>, Inbox) {
@@ -60,7 +75,7 @@ pub(super) fn bounded(limit: usize) -> (Arc<Queue>, Inbox) {
         last,
         slots,
     });
-    (queue.clone(), Inbox { queue, head: start, room: limit, continuing: false })
+    (queue.clone(), Inbox { queue, head: start, room: limit, continuing: false, run: None })
 }
 
 impl Queue {
@@ -72,7 +87,7 @@ impl Queue {
         self.slots.len()
     }
 
-    pub(super) fn reserve(&self, count: usize) -> u64 {
+    fn reserve(&self, count: usize) -> u64 {
         // Only the ticket order is shared here. Each slot's mutex
         // synchronizes the request and its subsequent reuse.
         if self.last == u64::MAX {
@@ -88,25 +103,51 @@ impl Queue {
     }
 
     pub(super) fn send(&self, request: Request) -> DbResult<()> {
-        self.place(self.reserve(1), 0, request)
+        if let Some(wait) = self.place(self.reserve(1), Entry::One(request))? {
+            wait.wait()?;
+        }
+        Ok(())
     }
 
-    pub(super) fn place(&self, first: u64, offset: usize, request: Request) -> DbResult<()> {
-        // The run is at most one lap. Any blocking predecessor is
-        // strictly before the run, even when we fill it in reverse.
-        let ticket = advance_ticket(first, offset as u64, self.last);
+    pub(super) fn send_batch(
+        &self,
+        mut transactions: Vec<Vec<Edit>>,
+        group: Arc<Outcomes>,
+    ) -> DbResult<()> {
+        let first = self.reserve(transactions.len());
+        let last = transactions.pop().unwrap();
+        let tail = advance_ticket(first, transactions.len() as u64, self.last);
+        let reply = Reply(Some(Target::Member(group.clone(), 1)));
+        let admission = self.place(tail, Entry::One(Request::new(last, reply)))?;
+        if !transactions.is_empty() {
+            let run = Run { edits: transactions.into_iter(), group };
+            self.place(first, Entry::Run(run))?;
+        }
+        // A reservation fits in one lap. Its tail's previous occupant
+        // precedes the head, so FIFO consumption must free that slot
+        // before taking the head. No producer wakeup is needed to drain it.
+        if let Some(wait) = admission {
+            wait.wait()?;
+        }
+        Ok(())
+    }
+
+    fn place(&self, ticket: u64, request: Entry) -> DbResult<Option<Receipt>> {
         let slot = self.slot(ticket);
         let mut state = slot.state.lock().unwrap();
         if state.closed {
             return Err(CLOSED);
         }
         if state.ticket != ticket {
-            // Leave the request with the slot, but keep submit blocked
-            // until the consumer grants this specific ticket its turn.
-            let (admitted, wait) = Reply::pair();
+            // Only the final ticket needs an admission notification.
+            let (admitted, wait) = if matches!(request, Entry::One(_)) {
+                let (notify, receipt) = Reply::pair();
+                (Some(notify), Some(receipt))
+            } else {
+                (None, None)
+            };
             state.blocked.push(Blocked { ticket, request, admitted });
-            drop(state);
-            return wait.wait();
+            return Ok(wait);
         }
         state.request = Some(request);
         let wake = std::mem::take(&mut state.waiting);
@@ -114,7 +155,7 @@ impl Queue {
         if wake {
             slot.changed.notify_one();
         }
-        Ok(())
+        Ok(None)
     }
 
     pub(super) fn abort(&self) {
@@ -175,9 +216,12 @@ impl Inbox {
     }
 
     fn take(&mut self, timeout: Option<Duration>) -> Option<Request> {
+        if self.room == 0 {
+            return None;
+        }
         let slot = self.queue.slot(self.head);
         let mut state = slot.state.lock().unwrap();
-        if state.request.is_none() && !state.closed {
+        if self.run.is_none() && state.request.is_none() && !state.closed {
             if let Some(left) = timeout {
                 if left.is_zero() {
                     return None;
@@ -193,15 +237,30 @@ impl Inbox {
                 }
             }
         }
-        // Only submit_group requires the entire run to fit. A batch
-        // can use the remaining slots without skipping any tickets.
-        let required = state.request.as_ref()?.reply.required();
-        if required > self.room {
-            return None;
-        }
+        // Interior tickets have no separate entry. Still retire each
+        // slot in order so later laps get exactly the same backpressure.
+        let entry = self.run.take().map(Entry::Run).or_else(|| state.request.take())?;
+        let request = match entry {
+            Entry::One(request) => {
+                self.continuing = false;
+                request
+            }
+            Entry::Run(mut run) => {
+                let remaining = run.edits.len() + 1;
+                if run.group.together && remaining > self.room {
+                    state.request = Some(Entry::Run(run));
+                    return None;
+                }
+                self.continuing = run.group.together;
+                let reply = Reply(Some(Target::Member(run.group.clone(), remaining)));
+                let edits = run.edits.next().unwrap();
+                if run.edits.len() != 0 {
+                    self.run = Some(run);
+                }
+                Request::new(edits, reply)
+            }
+        };
         self.room -= 1;
-        self.continuing = required > 1;
-        let request = state.request.take()?;
         let width = self.queue.slots.len() as u64;
         state.ticket = advance_ticket(self.head, width, self.queue.last);
         self.head = advance_ticket(self.head, 1, self.queue.last);
@@ -211,7 +270,9 @@ impl Inbox {
             let blocked = state.blocked.swap_remove(i);
             state.request = Some(blocked.request);
             drop(state);
-            blocked.admitted.send(Ok(()));
+            if let Some(admitted) = blocked.admitted {
+                admitted.send(Ok(()));
+            }
         }
         Some(request)
     }

@@ -132,6 +132,15 @@ def embedded_test(package):
                 assert_eq!(cmd[0], b'Y');
             }
         }""")
+    park = "if let Some(wait) = admission {"
+    assert source.count(park) == 1
+    source = source.replace(park, park + """
+            if let Ok(path) = std::env::var("QEDB_ADMISSION_GATE") {
+                let mut gate = std::os::unix::net::UnixStream::connect(path).unwrap();
+                let mut cmd = [0u8; 1];
+                std::io::Read::read_exact(&mut gate, &mut cmd).unwrap();
+                assert_eq!(cmd[0], b'Y');
+            }""")
     path.write_text(source.replace(wait, wait + """
             if std::env::var("QEDB_QUEUE_GATE").is_ok() {
                 eprintln!("{}", ticket);
@@ -396,6 +405,52 @@ def shared_gate(exe, test, tmp, policy, fail):
                     child.kill()
     actual = subprocess.check_output(cli, input=SCAN, text=True)
     assert actual in (("0|0\n", "0|2\n") if fail else ("0|32\n",))
+
+
+def parked_producer(exe, test, tmp, policy, mode, fail):
+    db, gate = tmp / "data", str(tmp / "admission")
+    cli = [exe, "--db", db, "--wal-delta", "--check"]
+    subprocess.run(cli, input=CREATE+";INSERT INTO kv VALUES(0,0);", text=True, check=True)
+    size = db.stat().st_size
+    env = dict(os.environ, QEDB_QUEUE_GATE=gate, QEDB_SYNC_GATE=gate, QEDB_ADMISSION_GATE=gate)
+    cmd = [test, db, "delta", "fail" if fail else "ok", mode, policy]
+    with socket.socket(socket.AF_UNIX) as listener:
+        listener.settimeout(10)
+        listener.bind(gate)
+        listener.listen()
+        with subprocess.Popen(cmd, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                              stderr=subprocess.PIPE, bufsize=0) as child:
+            def expect(msg, stream=child.stdout):
+                assert select.select([stream], [], [], 10)[0], msg
+                assert stream.readline() == msg + b"\n", msg
+            try:
+                expect(b"started")
+                with closing(listener.accept()[0]) as head:
+                    child.stdin.write(b"go\n")
+                    # Both endpoints of the next lap have blocked. The
+                    # interior tickets need no producer-side slot access.
+                    expect(b"4", child.stderr)
+                    expect(b"0", child.stderr)
+                    with closing(listener.accept()[0]) as parked:
+                        head.sendall(b"Y")
+                        with closing(listener.accept()[0]) as first:
+                            assert db.stat().st_size == size + 4096
+                            first.sendall(b"Y")
+                        with closing(listener.accept()[0]) as second:
+                            # The entire second publication reached sync
+                            # while the producer was still inside submit.
+                            assert db.stat().st_size == size + 8192
+                            parked.sendall(b"Y")
+                            expect(b"prefix")
+                            child.stdin.write(b"go\n")
+                            second.sendall(b"N" if fail else b"Y")
+                expect(b"done")
+                assert child.wait(10) == 0
+            finally:
+                if child.poll() is None:
+                    child.kill()
+    allowed = (5, 75) if fail else (75,)
+    assert subprocess.check_output(cli, input=SCAN, text=True) in [f"0|{v}\n" for v in allowed]
 
 
 def batch_gate(exe, test, tmp, policy, fail):
@@ -751,6 +806,10 @@ if __name__ == "__main__":
             for fail in (False, True):
                 with tempfile.TemporaryDirectory() as tmp:
                     shared_gate(Path(sys.argv[1]).resolve(), grouped, Path(tmp), policy, fail)
+                for mode in ("parked-batch", "parked-group"):
+                    with tempfile.TemporaryDirectory() as tmp:
+                        parked_producer(Path(sys.argv[1]).resolve(), grouped, Path(tmp), policy, mode, fail)
+        print("PASS two full queue laps, parked producer, receipt outcomes, failed sync and reopen")
         print("PASS group reservation across ticket wrap, blocked admission, visibility and sync failure")
         for policy in ("immediate", "pipeline", "adaptive-pipeline", "parallel"):
             for fail in (0, 1, 2):

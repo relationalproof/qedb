@@ -390,6 +390,47 @@ fn batch_gate(writer: Writer, policy: &str, fail: bool) {
     println!("done");
 }
 
+// Hold the second producer inside submit while a full lap is retired.
+// The consumer must start the second sync before that producer resumes.
+fn parked(writer: Writer, policy: &str, fail: bool, batch: bool) {
+    let writer = match policy {
+        "immediate" => writer.into_grouped(5),
+        "adaptive" => writer.into_adaptive(5, 250),
+        "pipeline" => writer.into_pipelined(5),
+        "parallel" => writer.into_pipelined_with_parallel_replies(5),
+        "adaptive-pipeline" => writer.into_adaptive_pipeline(5, 250),
+        _ => panic!(),
+    }.unwrap();
+    let db = std::sync::Arc::new(writer);
+    let handle = db.clone();
+    let first = std::thread::spawn(move || {
+        handle.submit_group(vec![vec![Edit::Increment(0, 1)]; 5]).unwrap()
+    });
+    rendezvous("started");
+    let edits = vec![
+        vec![Edit::Increment(0, 10)],
+        vec![Edit::Increment(0, 100), Edit::Insert(0, 10)],
+        Vec::new(),
+        vec![Edit::Increment(0, 20)],
+        vec![Edit::Increment(0, 40)],
+    ];
+    let receipt = if batch { db.submit_batch(edits) } else { db.submit_group(edits) }.unwrap();
+    assert_eq!(first.join().unwrap().wait().unwrap(), vec![Ok(()); 5]);
+    assert_eq!(db.published_groups(), Ok(1));
+    assert_eq!(db.get(0), Ok(Some(5)));
+    rendezvous("prefix");
+    if fail {
+        assert!(receipt.wait().is_err());
+        assert!(db.get(0).is_err());
+    } else {
+        assert_eq!(receipt.wait().unwrap(),
+                   vec![Ok(()), Err("duplicate primary key"), Ok(()), Ok(()), Ok(())]);
+        assert_eq!(db.published_groups(), Ok(2));
+        assert_eq!(db.get(0), Ok(Some(75)));
+    }
+    println!("done");
+}
+
 fn shared_groups(mut writer: Writer, policy: &str, gated: bool, fail: bool, batch: bool) {
     writer.build_point_index(4096).unwrap();
     let db = match policy {
@@ -504,6 +545,9 @@ fn main() {
         Writer::open(&path, format)
     }
     .unwrap();
+    if policy == "parked-group" || policy == "parked-batch" {
+        return parked(writer, &option.unwrap(), fail, policy == "parked-batch");
+    }
     if policy == "batch-gate" {
         return batch_gate(writer, &option.unwrap(), fail);
     }

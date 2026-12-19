@@ -11,6 +11,7 @@ import inline_probe
 import pipeline_order
 import pipeline_probe
 from burst_probe import observations
+from direct_io import sync_count
 from frame_io import barriers, parse_trace
 from wal_probe import counters
 
@@ -35,6 +36,15 @@ def check_frame_trace():
         except ValueError:
             continue
         raise AssertionError("accepted invalid write or sync trace")
+    calls = ["101 fsync(3) = 0", "101 fsync(3) = 0", "103 fsync(3) = 0"]
+    assert sync_count(calls, 1) == 3
+    for bad in (calls[:-1], calls + calls[:1], calls[:2] + ["103 fsync(3) = -1 EIO"],
+                calls[:2] + ["103 fdatasync(3) = 0"]):
+        try:
+            sync_count(bad, 1)
+        except ValueError:
+            continue
+        raise AssertionError("accepted invalid publication sync trace")
     print("PASS WAL trace counts, sync boundaries, timings and short writes")
 
 

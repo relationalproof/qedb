@@ -1,0 +1,126 @@
+{
+  "platform": "Linux-7.2.15-1-omarchy-x86_64-with-glibc2.44",
+  "rounds": 8,
+  "rows": 256,
+  "samples": {
+    "1": {
+      "Direct group": {
+        "groups": 8,
+        "fsync": 10,
+        "growth": 32768
+      },
+      "Queued group": {
+        "groups": 8,
+        "fsync": 10,
+        "growth": 32768
+      },
+      "Pipeline group": {
+        "groups": 8,
+        "fsync": 10,
+        "growth": 32768
+      }
+    },
+    "8": {
+      "Direct group": {
+        "groups": 8,
+        "fsync": 10,
+        "growth": 32768
+      },
+      "Queued group": {
+        "groups": 11,
+        "fsync": 13,
+        "growth": 45056
+      },
+      "Pipeline group": {
+        "groups": 8,
+        "fsync": 10,
+        "growth": 32768
+      }
+    },
+    "32": {
+      "Direct group": {
+        "groups": 8,
+        "fsync": 10,
+        "growth": 32768
+      },
+      "Queued group": {
+        "groups": 10,
+        "fsync": 12,
+        "growth": 40960
+      },
+      "Pipeline group": {
+        "groups": 9,
+        "fsync": 11,
+        "growth": 36864
+      }
+    },
+    "128": {
+      "Direct group": {
+        "groups": 8,
+        "fsync": 10,
+        "growth": 32768
+      },
+      "Queued group": {
+        "groups": 11,
+        "fsync": 13,
+        "growth": 45056
+      },
+      "Pipeline group": {
+        "groups": 13,
+        "fsync": 15,
+        "growth": 53248
+      }
+    },
+    "169": {
+      "Direct group": {
+        "groups": 8,
+        "fsync": 10,
+        "growth": 32768
+      },
+      "Queued group": {
+        "groups": 11,
+        "fsync": 13,
+        "growth": 45056
+      },
+      "Pipeline group": {
+        "groups": 11,
+        "fsync": 13,
+        "growth": 45056
+      }
+    },
+    "170": {
+      "Direct group": {
+        "groups": 8,
+        "fsync": 10,
+        "growth": 65536
+      },
+      "Queued group": {
+        "groups": 11,
+        "fsync": 13,
+        "growth": 65536
+      },
+      "Pipeline group": {
+        "groups": 10,
+        "fsync": 12,
+        "growth": 65536
+      }
+    },
+    "1024": {
+      "Direct group": {
+        "groups": 8,
+        "fsync": 10,
+        "growth": 229376
+      },
+      "Queued group": {
+        "groups": 9,
+        "fsync": 11,
+        "growth": 233472
+      },
+      "Pipeline group": {
+        "groups": 12,
+        "fsync": 14,
+        "growth": 245760
+      }
+    }
+  }
+}

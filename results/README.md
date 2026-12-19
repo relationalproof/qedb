@@ -1,0 +1,79 @@
+# SQL batch measurements
+
+The baseline uses QEDB commit `d93f3ad` and the runner in `0091625`,
+Rattle O3, system SQLite 3.54.1 via sqlite3_exec and embedded
+turso_core 0.8.4 (release). The host is an AMD Ryzen AI MAX+ 395 running
+x86-64 Linux on Btrfs. Each JSON file contains seven measured samples in
+milliseconds per engine and workload. A fresh process and database are
+used for each sample. Input parsing, the initial shuffled load, execution,
+final row count and sum, output and close are all timed. The runner checks
+the complete result before timing and reopens disk files for comparison.
+
+From the repository root, run `./test.sh` and then
+
+```sh
+for n in 20000 100000; do
+  python3 bench.py --rows "$n" --json "build/memory-$n.json"
+  python3 bench.py --rows "$n" --disk --json "build/disk-$n.json"
+done
+```
+
+This needs Python 3.11+, a C compiler, SQLite development files and Cargo.
+The tests use the engines' normal file settings and literal SQL without
+prepared statement reuse. The schemas and storage guarantees differ.
+QEDB handles a fixed integer table and caches every page. These results
+apply only to this subset. They do not measure multiple writers.
+
+Each workload starts with N rows inserted in one transaction. Point reads
+add 4N lookups with about half misses. Range sums add N/2 queries over 100
+keys. Updates and deletes modify N and remove N/2 keys in one transaction.
+Rollbacks undo 200 single-row deletes in separate transactions. The runner
+rotates engine order and excludes one warmup per engine.
+
+## Disk, 100,000 rows
+
+[Samples](disk-100000.json) · median ms
+
+| Batch | QEDB | SQLite | Turso |
+|---|---:|---:|---:|
+| insert | 35.73 | 134.62 | 374.82 |
+| insert + point reads | 93.24 | 1008.55 | 2191.00 |
+| insert + range sums | 52.04 | 374.93 | 863.32 |
+| insert + updates + deletes | 74.50 | 315.42 | 1171.34 |
+| insert + 200 rollbacks | 38.66 | 147.44 | 395.32 |
+
+## Disk, 20,000 rows
+
+[Samples](disk-20000.json) · median ms
+
+| Batch | QEDB | SQLite | Turso |
+|---|---:|---:|---:|
+| insert | 16.34 | 60.43 | 102.44 |
+| insert + point reads | 29.25 | 236.64 | 480.32 |
+| insert + range sums | 20.85 | 108.96 | 197.47 |
+| insert + updates + deletes | 28.56 | 109.12 | 267.44 |
+| insert + 200 rollbacks | 17.27 | 64.45 | 108.73 |
+
+## Memory, 100,000 rows
+
+[Samples](memory-100000.json) · median ms
+
+| Batch | QEDB | SQLite | Turso |
+|---|---:|---:|---:|
+| insert | 20.20 | 89.52 | 337.98 |
+| insert + point reads | 79.22 | 484.86 | 2161.82 |
+| insert + range sums | 37.07 | 264.07 | 808.27 |
+| insert + updates + deletes | 47.15 | 219.58 | 1110.77 |
+| insert + 200 rollbacks | 21.11 | 90.20 | 333.98 |
+
+## Memory, 20,000 rows
+
+[Samples](memory-20000.json) · median ms
+
+| Batch | QEDB | SQLite | Turso |
+|---|---:|---:|---:|
+| insert | 4.30 | 19.39 | 69.16 |
+| insert + point reads | 15.03 | 96.14 | 428.07 |
+| insert + range sums | 7.86 | 54.40 | 161.72 |
+| insert + updates + deletes | 10.29 | 44.97 | 224.86 |
+| insert + 200 rollbacks | 5.13 | 18.77 | 70.27 |

@@ -1,0 +1,144 @@
+// A single worker owns the exclusive store. Readers keep using the last
+// published view while the next group is being appended and synced.
+use crate::{DbResult, Edit, Rows, Snapshot, Writer, disk::Log};
+use std::sync::{
+    Arc, RwLock,
+    mpsc::{self, Receiver, Sender, SyncSender},
+};
+use std::thread;
+
+const CLOSED: &str = "group writer closed, reopen database";
+type Published = Arc<RwLock<Option<Snapshot>>>;
+
+struct Request {
+    edits: Vec<Edit>,
+    reply: Sender<DbResult<()>>,
+}
+
+pub struct Receipt(Receiver<DbResult<()>>);
+
+impl Receipt {
+    // Dropping a receipt does not cancel an accepted request.
+    pub fn wait(self) -> DbResult<()> {
+        self.0.recv().map_err(|_| CLOSED)?
+    }
+}
+
+pub struct GroupedWriter {
+    queue: Option<SyncSender<Request>>,
+    view: Published,
+    worker: Option<thread::JoinHandle<()>>,
+}
+
+impl Writer {
+    pub fn into_grouped(mut self, limit: usize) -> DbResult<GroupedWriter> {
+        self.view()?;
+        if !(1..=65536).contains(&limit) {
+            return Err("invalid group limit");
+        }
+        self.direct()?.set_group_limit(limit);
+        let snapshot = Snapshot {
+            rows: Rows {
+                pager: self.view.rows.pager.clone(),
+            },
+            index: self.view.index.take(),
+        };
+        let view = Arc::new(RwLock::new(Some(snapshot)));
+        let published = view.clone();
+        let (queue, rx) = mpsc::sync_channel(limit);
+        let worker = thread::Builder::new()
+            .spawn(move || self.serve(rx, published, limit))
+            .map_err(|_| "cannot start group writer")?;
+        Ok(GroupedWriter {
+            queue: Some(queue),
+            view,
+            worker: Some(worker),
+        })
+    }
+
+    fn direct(&mut self) -> DbResult<&mut crate::disk::Store> {
+        match &mut self.log {
+            Some(Log::Direct(store)) => Ok(store),
+            _ => Err("expected direct log"),
+        }
+    }
+
+    fn serve(mut self, rx: Receiver<Request>, published: Published, limit: usize) {
+        let mut batch = Vec::new();
+        while let Ok(first) = rx.recv() {
+            batch.push((first, Ok(())));
+            while batch.len() < limit {
+                let Ok(req) = rx.try_recv() else {
+                    break;
+                };
+                batch.push((req, Ok(())));
+            }
+            let mut failure = None;
+            let mut changed = false;
+            for (req, result) in &mut batch {
+                *result = self.write(&req.edits);
+                if self.failed {
+                    failure = result.err();
+                    break;
+                }
+                changed |= result.is_ok() && !req.edits.is_empty();
+            }
+            if failure.is_none() && changed {
+                failure = self.direct().and_then(|store| store.publish()).err();
+            }
+            if let Some(error) = failure {
+                *published.write().unwrap() = None;
+                for (req, _) in batch.drain(..) {
+                    let _ = req.reply.send(Err(error));
+                }
+                // Disconnect queued and blocked senders. Never retry a
+                // failed log or acknowledge a later, unprocessed write.
+                return;
+            }
+            if changed {
+                let pager = self.view.rows.pager.clone();
+                let mut guard = published.write().unwrap();
+                let snapshot = guard.as_mut().unwrap();
+                snapshot.rows.pager = pager;
+                for (req, result) in &batch {
+                    if result.is_ok() {
+                        snapshot.refresh(&req.edits);
+                    }
+                }
+            }
+            for (req, result) in batch.drain(..) {
+                let _ = req.reply.send(result);
+            }
+        }
+    }
+}
+
+impl GroupedWriter {
+    pub fn get(&self, key: i64) -> DbResult<Option<i64>> {
+        let guard = self.view.read().map_err(|_| CLOSED)?;
+        Ok(guard.as_ref().ok_or(CLOSED)?.get(key))
+    }
+
+    pub fn submit(&self, edits: Vec<Edit>) -> DbResult<Receipt> {
+        let (reply, rx) = mpsc::channel();
+        self.queue
+            .as_ref()
+            .ok_or(CLOSED)?
+            .send(Request { edits, reply })
+            .map_err(|_| CLOSED)?;
+        Ok(Receipt(rx))
+    }
+
+    pub fn write(&self, edits: Vec<Edit>) -> DbResult<()> {
+        self.submit(edits)?.wait()
+    }
+}
+
+impl Drop for GroupedWriter {
+    fn drop(&mut self) {
+        drop(self.queue.take());
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.join();
+        }
+    }
+}

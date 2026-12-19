@@ -39,6 +39,64 @@ def instrument(package):
     return Path("bazel-bin") / package / "qedb"
 
 
+def embedded_test(package):
+    folder = package / "embedded"
+    shutil.copytree("embedded", folder)
+    build = folder / "BUILD.bazel"
+    build.write_text(build.read_text().replace("//:qedb_embed", f"//{package}:qedb_embed"))
+    subprocess.run(["./build.sh", f"//{folder}:group_check"], check=True)
+    return Path("bazel-bin") / folder / "group_check"
+
+
+def grouped_writer(exe, test, tmp, flags, fail):
+    db, gate = tmp / "data", str(tmp / "gate")
+    mode = {"--wal": "wal", "--wal-delta": "delta"}.get(next(iter(flags), None), "default")
+    cli = [exe, "--db", db, *flags, "--check"]
+    seed = CREATE + ";INSERT INTO kv VALUES(0,0);INSERT INTO kv VALUES(1,9223372036854775807);"
+    subprocess.run(cli, input=seed, text=True, check=True)
+    size = db.stat().st_size
+    with socket.socket(socket.AF_UNIX) as listener:
+        listener.settimeout(5)
+        listener.bind(gate)
+        listener.listen()
+        with subprocess.Popen([test, db, mode, "fail" if fail else "ok"],
+                              env=dict(os.environ, QEDB_SYNC_GATE=gate),
+                              stdin=subprocess.PIPE, stdout=subprocess.PIPE, bufsize=0) as child:
+            def expect(msg):
+                assert select.select([child.stdout], [], [], 5)[0], msg
+                assert child.stdout.readline() == msg + b"\n", msg
+            try:
+                expect(b"first")
+                with closing(listener.accept()[0]) as first:
+                    child.stdin.write(b"go\n")
+                    expect(b"queued")
+                    assert not select.select([child.stdout], [], [], .03)[0]
+                    first.sendall(b"Y")
+                expect(b"published")
+                with closing(listener.accept()[0]) as second:
+                    child.stdin.write(b"go\n")
+                    expect(b"pinned")
+                    assert not select.select([child.stdout], [], [], .03)[0]
+                    if mode == "delta":
+                        assert db.stat().st_size == size + 2*4096
+                    second.sendall(b"N" if fail else b"Y")
+                if not fail:
+                    expect(b"second")
+                    with closing(listener.accept()[0]) as last:
+                        last.sendall(b"Y")
+                expect(b"done")
+                assert child.wait(5) == 0
+            finally:
+                if child.poll() is None:
+                    child.kill()
+    result = subprocess.check_output(cli, input=SCAN, text=True)
+    tail = "1|9223372036854775807\n"
+    if fail:
+        assert result in ("0|1\n" + tail, "0|7\n" + tail)
+    else:
+        assert result == "0|7\n" + tail + "5|55\n"
+
+
 def drained(client):
     try:
         client.receive()
@@ -159,10 +217,16 @@ if __name__ == "__main__":
     if not __debug__:
         raise RuntimeError("overlap tests require assertions")
     with tempfile.TemporaryDirectory(dir="build", prefix="overlap_") as folder:
-        test = instrument(Path(folder).resolve().relative_to(Path.cwd()))
+        package = Path(folder).resolve().relative_to(Path.cwd())
+        test = instrument(package)
+        grouped = embedded_test(package)
         with tempfile.TemporaryDirectory() as tmp:
             collect_during_sync(Path(sys.argv[1]).resolve(), test, Path(tmp))
         for flags in [(), ("--wal",), ("--wal-delta",)]:
+            for fail in (False, True):
+                with tempfile.TemporaryDirectory() as tmp:
+                    grouped_writer(Path(sys.argv[1]).resolve(), grouped, Path(tmp), flags, fail)
+            print("PASS embedded group isolation, sync failure, receipts and shutdown", *flags)
             for fail in (0, 1, 2):
                 with tempfile.TemporaryDirectory() as tmp:
                     check(Path(sys.argv[1]).resolve(), test, Path(tmp), flags, fail)

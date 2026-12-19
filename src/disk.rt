@@ -696,6 +696,10 @@ impl Store {
         Ok(())
     }
 
+    pub(crate) fn set_group_limit(&mut self, limit: usize) {
+        self.group_size = limit;
+    }
+
     pub fn publish_batch(&mut self, batch: Vec<Record>) -> DbResult<()> {
         for record in batch {
             self.append(

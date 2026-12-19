@@ -26,3 +26,10 @@ rattle_binary(
     o3 = True,
     deps = ["//:qedb_embed", "@rattle//library/std"],
 )
+
+rattle_binary(
+    name = "group_check",
+    root = "src/group_check.rt",
+    o3 = True,
+    deps = ["//:qedb_embed", "@rattle//library/std"],
+)

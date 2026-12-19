@@ -3,6 +3,8 @@
 // Rattle embedding. Both this library and the CLI compile the
 // same page layout, recovery, SQL parser and tree code.
 mod disk;
+mod grouped;
+pub use grouped::{GroupedWriter, Receipt};
 mod layout;
 mod pager;
 mod sql;

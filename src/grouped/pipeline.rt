@@ -9,6 +9,7 @@ use crate::{
     pager::{FrozenPages, Publication},
 };
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 // Only a successful, nonempty publication can grant a wait budget.
@@ -32,13 +33,19 @@ impl Window {
     }
 }
 
+#[derive(Default)]
+struct PublisherState {
+    writing: AtomicBool,
+    wake: Wake,
+}
+
 // Drop the channel sender before waking a preparer on disconnect,
 // including an early exit from the publisher after a failed sync.
-struct PublisherWake(Arc<Wake>);
+struct PublisherWake(Arc<PublisherState>);
 
 impl Drop for PublisherWake {
     fn drop(&mut self) {
-        self.0.notify();
+        self.0.wake.notify();
     }
 }
 
@@ -60,13 +67,13 @@ pub(super) fn start(
     // failure prevents even a completely prepared successor from writing.
     let (ready, permit) = mpsc::sync_channel(1);
     let (send, groups) = mpsc::sync_channel(0);
-    let wake = Arc::new(Wake::default());
-    let notifier = PublisherWake(wake.clone());
+    let state = Arc::new(PublisherState::default());
+    let notifier = PublisherWake(state.clone());
     let publisher = thread::Builder::new()
         .spawn(move || publish(store, view, ready, groups, cap, &notifier.0))
         .map_err(|_| "cannot start WAL publisher")?;
     let worker =
-        thread::Builder::new().spawn(move || prepare(writer, requests, limit, permit, send, wake));
+        thread::Builder::new().spawn(move || prepare(writer, requests, limit, permit, send, state));
     match worker {
         Ok(handle) => Ok((handle, publisher)),
         Err(_) => {
@@ -82,9 +89,13 @@ enum Event {
     Closed,
 }
 
-fn wait_for_turn(requests: &Inbox, wake: &Wake, permit: &Receiver<Option<Window>>) -> Event {
+fn wait_for_turn(requests: &Inbox, state: &PublisherState, permit: &Receiver<Option<Window>>) -> Event {
     let mut event = None;
-    if requests.wait_either(wake, || {
+    // During receipt delivery many clients return at once. Let them
+    // queue until the permit arrives instead of waking on each gap.
+    // This is only a scheduling hint. The channel still gates every
+    // handoff, even if we observe a stale value.
+    if state.writing.load(Ordering::Relaxed) && requests.wait_either(&state.wake, || {
         event = Some(match permit.try_recv() {
             Ok(window) => Event::Granted(window),
             Err(mpsc::TryRecvError::Disconnected) => Event::Closed,
@@ -108,15 +119,15 @@ fn prepare(
     limit: usize,
     permit: Receiver<Option<Window>>,
     send: SyncSender<Group>,
-    wake: Arc<Wake>,
+    state: Arc<PublisherState>,
 ) {
     while let Some(first) = requests.recv() {
         let base = writer.view.rows.pager.len();
         let mut pages = Publication::default();
         let mut replies = Vec::new();
         let mut next = Some(first);
-        // A gap in the queue need not idle the preparer until the
-        // preceding sync and all its receipt deliveries finish.
+        // A gap in the queue need not idle the preparer through
+        // the preceding WAL write and sync.
         let mut granted = false;
         let mut window: Option<Window> = None;
         loop {
@@ -138,7 +149,7 @@ fn prepare(
                 }
                 break;
             }
-            match wait_for_turn(&requests, &wake, &permit) {
+            match wait_for_turn(&requests, &state, &permit) {
                 Event::Work => continue,
                 Event::Closed => return,
                 Event::Granted(budget) => {
@@ -168,11 +179,11 @@ fn publish(
     ready: SyncSender<Option<Window>>,
     groups: Receiver<Group>,
     cap: usize,
-    wake: &Wake,
+    state: &PublisherState,
 ) {
     let mut window = None;
     while ready.send(window.take()).is_ok() {
-        wake.notify();
+        state.wake.notify();
         let Ok(group) = groups.recv() else { return };
         let Group {
             records,
@@ -181,7 +192,10 @@ fn publish(
         } = group;
         if !records.is_empty() {
             let started = (cap != 0).then(Instant::now);
-            if let Err(error) = store.publish_batch(records) {
+            state.writing.store(true, Ordering::Relaxed);
+            let result = store.publish_batch(records);
+            state.writing.store(false, Ordering::Relaxed);
+            if let Err(error) = result {
                 *view.write().unwrap() = None;
                 for (req, _) in replies {
                     req.reply.send(Err(error));

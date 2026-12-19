@@ -579,6 +579,18 @@ to the regular pipeline and the parallel reply mode. A positive adaptive
 window still processes the preceding group's timing before handoff,
 even when the current group is full.
 
+The preparer keeps an updated slot directly in its WAL record if the
+transaction changes just one slot after coalescing. Multiple changes
+retain their own vector. Structural changes retain page images. Each
+record captures the outcome of one transaction, so two increments of
+the same key in different transactions still produce separate records.
+
+The reader view only needs the final version of each affected page.
+Before handing off a group, the preparer pins each existing page once
+and copies handles for the newly allocated suffix. This also covers
+pages freed and reused in the group. The preparer can then start
+copy-on-write edits for the next publication.
+
 Only the publisher writes the file. It holds references to the completed
 group's page versions while the next group changes the tree. After sync
 it installs those pages and refreshes the reader view before completing

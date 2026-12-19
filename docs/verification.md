@@ -73,6 +73,21 @@ still leave its own complete group recoverable. The tests require all
 previously acknowledged groups to survive, and exclude later staged
 groups from recovery. Background publication has no end-to-end proof.
 
+The [writer regression](../check_writer.py) compares immediate and
+pipelined files byte for byte across all five formats. It mixes single
+and multiple slot changes, a duplicate that rolls back, and a leftmost
+insert into a full leaf. Removing that key forces the left leaf below
+127 entries. The merge frees pages for the next group. The test reads
+the published view after each group and checks all rows on reopen.
+
+The gated publisher checks that the frozen list has no duplicate or
+out-of-range existing page IDs. [stage_probe.py](../stage_probe.py)
+counts the distinct pages in independently parsed QD04 frames and
+compares them with the number of handles sent to the publisher. The
+mark table is borrowed between transactions and must be clean again
+before the next edit. These are runtime checks. The layout proofs do
+not establish reference lifetimes or concurrent publication safety.
+
 The [proof test](../check_proof.py) checks twenty-three deliberately broken builds.
 Rattle must reject a split that drops an entry, an overflow check that
 ignores an earlier maximum, a merge that omits the left prefix offset and

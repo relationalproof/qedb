@@ -74,5 +74,13 @@
   ["admit-repeat-prior.json", "Reverse fill limit 48 repeat", "7f4284b"],
   ["admit-repeat.json", "Queue handoff limit 48 repeat", "5f1de83"],
   ["admit-single-prior.json", "Reverse fill single request", "7f4284b"],
-  ["admit-single.json", "Queue handoff single request", "5f1de83"]
+  ["admit-single.json", "Queue handoff single request", "5f1de83"],
+  ["handoff-48-prior.json", "Wait for publisher · 8 producers · limit 48", "7216a67"],
+  ["handoff-48.json", "Offer full groups · 8 producers · limit 48", "53555a2"],
+  ["handoff-160-prior.json", "Wait for publisher · 8 producers · limit 160", "7216a67"],
+  ["handoff-160.json", "Offer full groups · 8 producers · limit 160", "53555a2"],
+  ["handoff-169-prior.json", "Wait for publisher · 8 producers · limit 169", "7216a67"],
+  ["handoff-169.json", "Offer full groups · 8 producers · limit 169", "53555a2"],
+  ["handoff-wide-160-prior.json", "Wait for publisher · 32 producers · limit 160", "7216a67"],
+  ["handoff-wide-160.json", "Offer full groups · 32 producers · limit 160", "53555a2"]
 ]

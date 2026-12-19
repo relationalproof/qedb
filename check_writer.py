@@ -75,6 +75,20 @@ def check(path, mode, flags, compact=False):
                 edits.append((kind, k) if kind == "delete" else (kind, k, rng.randint(-999, 999)))
             batch(edits)
             inspect([e[1] for e in edits])
+        # Reuse the independent SQLite transaction oracle, then send
+        # those requests to the embedded writer in one publication.
+        for width in (1, 2, 8, 32, 128):
+            start = len(commands)
+            for _ in range(width):
+                edits = []
+                for _ in range(rng.randrange(1, 9)):
+                    kind = rng.choice(list(SQL))
+                    k = rng.randrange(-512, 513)
+                    edits.append((kind, k) if kind == "delete" else (kind, k, rng.randint(-999, 999)))
+                batch(edits)
+            commands[start:] = ["group " + "|".join(commands[start:])]
+            expected.append("OK\n")
+            inspect(range(-512, 513))
         for v, delta in ((MAX, 1), (MIN, -1)):
             batch([("replace", 0, v)])
             commands.append(f"add 0 {delta}")

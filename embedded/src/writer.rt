@@ -39,6 +39,21 @@ fn command(db: &mut Writer, line: &str) -> DbResult<()> {
         println!("{}", db.view()?.compact_leaf_count());
         return Ok(());
     }
+    if let Some(group) = line.strip_prefix("group ") {
+        let batches = group.split('|').map(parse_edits).collect::<DbResult<Vec<_>>>()?;
+        let slices: Vec<_> = batches.iter().map(|v| v.as_slice()).collect();
+        for result in db.write_group(&slices)? {
+            match result {
+                Ok(()) => println!("OK"),
+                Err(error) => println!("ERR {}", error),
+            }
+        }
+        return Ok(());
+    }
+    db.write(&parse_edits(line)?)
+}
+
+fn parse_edits(line: &str) -> DbResult<Vec<Edit>> {
     let mut edits = Vec::new();
     for op in line.split(';') {
         let mut fields = op.split_ascii_whitespace();
@@ -56,7 +71,7 @@ fn command(db: &mut Writer, line: &str) -> DbResult<()> {
             return Err("unexpected field");
         }
     }
-    db.write(&edits)
+    Ok(edits)
 }
 
 fn run() -> DbResult<()> {

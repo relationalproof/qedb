@@ -101,6 +101,10 @@ impl Queue {
         Ok(())
     }
 
+    pub(super) fn abort(&self) {
+        self.close(true);
+    }
+
     fn close(&self, discard: bool) {
         for slot in &self.slots {
             let mut state = slot.state.lock().unwrap();
@@ -125,6 +129,18 @@ impl Queue {
 }
 
 impl Inbox {
+    // Keep the first ticket in the queue until the foreground commit
+    // releases the writer. This preserves backpressure during handoff.
+    pub(super) fn wait_ready(&self) -> bool {
+        let slot = self.queue.slot(self.head);
+        let mut state = slot.state.lock().unwrap();
+        while state.request.is_none() && !state.closed {
+            state.waiting = true;
+            state = slot.changed.wait(state).unwrap();
+        }
+        state.request.is_some()
+    }
+
     pub(super) fn recv(&mut self) -> Option<Request> {
         self.take(None)
     }
@@ -176,6 +192,6 @@ impl Drop for Inbox {
     fn drop(&mut self) {
         // On failure, release blocked producers and resolve queued
         // receipts even when the writer handle remains alive.
-        self.queue.close(true);
+        self.queue.abort();
     }
 }

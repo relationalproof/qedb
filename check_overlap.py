@@ -44,6 +44,12 @@ def embedded_test(package):
     # before the worker checks for arrivals. All others gate final sync.
     path = package / "src/grouped.rt"
     source = path.read_text()
+    direct = "let (writer, pages) = guard.as_mut()?;"
+    assert source.count(direct) == 1
+    source = source.replace(direct, direct + """
+        if std::env::var("QEDB_HANDOFF").is_ok() {
+            eprintln!("caller");
+        }""")
     before = "        let mut batch = Vec::new();"
     after = "                applied += 1;"
     assert source.count(before) == source.count(after) == 1
@@ -76,6 +82,9 @@ def embedded_test(package):
     path.write_text(source.replace(wait, wait + """
             if std::env::var("QEDB_QUEUE_GATE").is_ok() {
                 eprintln!("{}", ticket);
+            }
+            if std::env::var("QEDB_HANDOFF").is_ok() {
+                eprintln!("blocked");
             }"""))
     # Signal after the first transaction of each group has run, even
     # when the publisher is still waiting at its previous sync.
@@ -93,6 +102,46 @@ def embedded_test(package):
     build.write_text(build.read_text().replace("//:qedb_embed", f"//{package}:qedb_embed"))
     subprocess.run(["./build.sh", f"//{folder}:group_check"], check=True)
     return Path("bazel-bin") / folder / "group_check"
+
+
+def handoff(exe, test, tmp, mode, flag, limit, fail):
+    db, gate = tmp / "data", str(tmp / "handoff")
+    cli = [exe, "--db", db, *flag, "--check"]
+    subprocess.run(cli, input=CREATE + ";INSERT INTO kv VALUES(0,0);", text=True, check=True)
+    env = dict(os.environ, QEDB_HANDOFF="1", QEDB_SYNC_GATE=gate)
+    with socket.socket(socket.AF_UNIX) as listener:
+        listener.settimeout(10)
+        listener.bind(gate)
+        listener.listen()
+        with subprocess.Popen([test, db, mode, "fail" if fail else "ok", "handoff", str(limit)],
+                              env=env, stderr=subprocess.PIPE, stdin=subprocess.PIPE,
+                              stdout=subprocess.PIPE, bufsize=0) as child:
+            def expect(msg, stream=child.stdout):
+                assert select.select([stream], [], [], 10)[0], msg
+                assert stream.readline() == msg + b"\n", msg
+            try:
+                expect(b"started")
+                expect(b"caller", child.stderr)
+                with closing(listener.accept()[0]) as first:
+                    child.stdin.write(b"go\n")
+                    expect(b"full")
+                    expect(b"blocked", child.stderr)
+                    assert not select.select([listener], [], [], .03)[0]
+                    child.stdin.write(b"go\n")
+                    first.sendall(b"N" if fail else b"Y")
+                if not fail:
+                    expect(b"published")
+                    child.stdin.write(b"go\n")
+                    for _ in range(2):
+                        with closing(listener.accept()[0]) as later:
+                            later.sendall(b"Y")
+                expect(b"done")
+                assert child.wait(10) == 0
+            finally:
+                if child.poll() is None:
+                    child.kill()
+    reopened = subprocess.check_output(cli, input=SCAN, text=True)
+    assert reopened in (("0|0\n", "0|1\n") if fail else (f"0|{101 + 10*limit}\n",))
 
 
 def queue_order(exe, test, tmp, fail):
@@ -350,6 +399,13 @@ if __name__ == "__main__":
         package = Path(folder).resolve().relative_to(Path.cwd())
         test = instrument(package)
         grouped = embedded_test(package)
+        for mode, flags in [("default", []), ("wal", ["--wal"]), ("delta", ["--wal-delta"]),
+                            ("packed", ["--wal-packed"]), ("inline", ["--wal-inline"])]:
+            for limit in (1, 2):
+                for fail in (False, True):
+                    with tempfile.TemporaryDirectory() as tmp:
+                        handoff(Path(sys.argv[1]).resolve(), grouped, Path(tmp), mode, flags, limit, fail)
+        print("PASS caller sync, queued handoff, blocked write, failure and reopen across all formats")
         for fail in (False, True):
             with tempfile.TemporaryDirectory() as tmp:
                 queue_order(Path(sys.argv[1]).resolve(), grouped, Path(tmp), fail)

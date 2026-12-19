@@ -1,4 +1,4 @@
-// A single worker owns the exclusive store. Readers keep using the last
+// One writer owns the store at a time. Readers keep using the last
 // published view while the next group is being appended and synced.
 mod pipeline;
 mod queue;
@@ -8,6 +8,7 @@ use queue::{Inbox, Queue};
 use crate::{DbResult, Edit, Rows, Snapshot, Writer, disk::Log};
 use std::sync::{
     Arc, Condvar, Mutex, RwLock,
+    atomic::{AtomicBool, Ordering},
     mpsc::{self, Receiver, SyncSender},
 };
 use std::thread;
@@ -17,6 +18,15 @@ const CLOSED: &str = "group writer closed, reopen database";
 struct Committed {
     snapshot: Snapshot,
     groups: u64,
+}
+
+impl Committed {
+    fn install(&mut self, pages: &mut crate::pager::Publication, writer: &Writer) {
+        if !pages.is_empty() {
+            self.groups = self.groups.saturating_add(1);
+        }
+        pages.install(&writer.view.rows.pager, &mut self.snapshot.rows.pager);
+    }
 }
 
 type Published = Arc<RwLock<Option<Committed>>>;
@@ -93,7 +103,15 @@ impl Receipt {
     }
 }
 
+// The first queued request transfers exclusive ownership to the worker.
+// Until then, uncontended synchronous calls can publish on their caller.
+struct Foreground {
+    queued: AtomicBool,
+    owner: Mutex<Option<(Writer, crate::pager::Publication)>>,
+}
+
 pub struct GroupedWriter {
+    foreground: Option<Arc<Foreground>>,
     queue: Arc<Queue>,
     view: Published,
     worker: Option<thread::JoinHandle<()>>,
@@ -155,9 +173,27 @@ impl Writer {
         })));
         let published = view.clone();
         let (queue, rx) = queue::bounded(limit);
+        let mut foreground = None;
         let (worker, publisher) = if pipelined {
             let (worker, publisher) = pipeline::start(self, rx, published, limit, max_wait_us)?;
             (worker, Some(publisher))
+        } else if max_wait_us == 0 {
+            let initial = Arc::new(Foreground {
+                queued: AtomicBool::new(false),
+                owner: Mutex::new(Some((self, crate::pager::Publication::default()))),
+            });
+            foreground = Some(initial.clone());
+            let worker = thread::Builder::new()
+                .spawn(move || {
+                    if rx.wait_ready() {
+                        let (writer, _) = initial.owner.lock().unwrap().take().unwrap();
+                        if !writer.failed {
+                            writer.serve(rx, published, limit, 0);
+                        }
+                    }
+                })
+                .map_err(|_| "cannot start group writer")?;
+            (worker, None)
         } else {
             let worker = thread::Builder::new()
                 .spawn(move || self.serve(rx, published, limit, max_wait_us))
@@ -165,6 +201,7 @@ impl Writer {
             (worker, None)
         };
         Ok(GroupedWriter {
+            foreground,
             queue,
             view,
             worker: Some(worker),
@@ -256,11 +293,8 @@ impl Writer {
             if changed {
                 let mut guard = published.write().unwrap();
                 let committed = guard.as_mut().unwrap();
-                if !pages.is_empty() {
-                    committed.groups = committed.groups.saturating_add(1);
-                }
+                committed.install(&mut pages, &self);
                 let snapshot = &mut committed.snapshot;
-                pages.install(&self.view.rows.pager, &mut snapshot.rows.pager);
                 for (req, result) in &batch {
                     if result.is_ok() {
                         snapshot.refresh(&req.edits);
@@ -317,13 +351,50 @@ impl GroupedWriter {
         if self.publisher.is_some() && self.view.read().map_err(|_| CLOSED)?.is_none() {
             return Err(CLOSED);
         }
+        if let Some(initial) = &self.foreground {
+            if !initial.queued.load(Ordering::Acquire) {
+                initial.queued.store(true, Ordering::Release);
+            }
+        }
         let (reply, receipt) = Reply::pair();
         self.queue.send(Request { edits, reply })?;
         Ok(receipt)
     }
 
     pub fn write(&self, edits: Vec<Edit>) -> DbResult<()> {
+        if let Some(result) = self.try_foreground(&edits) {
+            return result;
+        }
         self.submit(edits)?.wait()
+    }
+
+    fn try_foreground(&self, edits: &[Edit]) -> Option<DbResult<()>> {
+        let initial = self.foreground.as_ref()?;
+        if initial.queued.load(Ordering::Acquire) {
+            return None;
+        }
+        let mut guard = initial.owner.try_lock().ok()?;
+        // Recheck under the ownership lock. A competing submit can start
+        // the handoff between the first test and acquiring the lock.
+        if initial.queued.load(Ordering::Acquire) {
+            return None;
+        }
+        let (writer, pages) = guard.as_mut()?;
+        let result = writer.apply_batch(edits, Some(pages));
+        if result.is_err() && !writer.failed {
+            return Some(result); // A validation failure already rolled back.
+        }
+        if let Err(error) = result.and_then(|_| writer.direct()?.publish()) {
+            writer.failed = true;
+            *self.view.write().unwrap() = None;
+            self.queue.abort();
+            return Some(Err(error));
+        }
+        let mut view = self.view.write().unwrap();
+        let committed = view.as_mut().unwrap();
+        committed.install(pages, writer);
+        committed.snapshot.refresh(edits);
+        Some(Ok(()))
     }
 }
 

@@ -41,6 +41,9 @@ def instrument_sync(folder):
 
 def instrument(folder, mixed=False):
     package, patch = instrument_sync(folder)
+    # These timers live on the queue worker. Start there even with a
+    # single writer so every committed group has a matching sample.
+    patch("grouped.rt", "queued: AtomicBool::new(false)", "queued: AtomicBool::new(true)")
     target = "mixed" if mixed else "readers"
     state = "let mut timings = Vec::new();"
     fields = "sync, acquired.duration_since(wait).as_nanos(), refresh.as_nanos()"

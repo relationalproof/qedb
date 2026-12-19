@@ -27,6 +27,8 @@ def instrument(folder, revision):
     build.write_text(build.read_text().replace("//:qedb_embed", f"//{package}:qedb_embed"))
     path = folder / "src/grouped.rt"
     code = path.read_text()
+    # Measure the worker on both sides of comparisons with older revisions.
+    code = code.replace("queued: AtomicBool::new(false)", "queued: AtomicBool::new(true)")
     begin = "            if changed {\n"
     end = "            if cap != 0 {\n"
     if code.count(begin) != 1 or code.count(end) != 1 or code.index(begin) >= code.index(end):

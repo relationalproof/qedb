@@ -114,6 +114,13 @@ file in a browser to compare throughput, write latency and group sizes
 across runs. The [benchmark index](results/README.md) includes the
 commands for adding local measurements.
 
+The [ready transaction study](results/direct-groups.md) compares
+one caller using `Writer::write_group` with a worker queue and a
+pipeline. Each request can roll back independently. In QD04 the
+direct writer published 1,024 ready increments with one sync,
+including when every increment targeted the same key. The report
+includes separate single-transaction SQLite and Turso controls.
+
 The [WAL page study](results/frames.md) follows a transaction that
 updates 33 leaves. Batching cut writes from 35 to 3 while keeping
 the same 140 KiB and sync points. The report compares full-page

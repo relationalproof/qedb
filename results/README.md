@@ -32,6 +32,12 @@ Commit the samples, manifest and refreshed dashboard together.
 
 ## Studies
 
+The [ready transaction study](direct-groups.md) compares direct,
+queued and pipelined QD04 groups from one producer. Under **Writes**
+choose a **ready updates per round** workload. Compare **Ready groups**
+with **Ready groups under load**. The other four runners use a single
+transaction for each round of updates.
+
 The [WAL page study](frames.md) compares write counts, file bytes
 and time inside sync calls across all five native formats. Under
 **Writes**, choose **Page batches** for 16,384 rows to compare

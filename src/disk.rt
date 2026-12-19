@@ -1,6 +1,6 @@
 // Two alternating 4 KiB headers publish a prefix of the append-only log.
-// Flush the pages and marker before changing the inactive header. A reader
-// selects the longest valid published prefix and ignores unpublished bytes.
+// QH02 syncs before and after publication. QW03 binds the new header
+// to all appended frames and validates the entire group before replay.
 use crate::{
     DbResult, layout,
     pager::{Page, Pager},
@@ -21,6 +21,11 @@ pub struct Store {
     blocks: usize,
     active: usize,
     legacy: bool,
+    wal: bool,
+    published: usize,
+    digest: u64,
+    sync_before_reuse: bool,
+    repair: Option<Head>,
     group_size: usize,
     pending: usize,
 }
@@ -49,23 +54,69 @@ fn checksum(bytes: &[u8]) -> i64 {
     hash as i64
 }
 
-fn head(blocks: usize, slot: usize) -> Vec<u8> {
-    let mut buf = vec![0; BLOCK];
-    buf[..4].copy_from_slice(b"QH02");
-    put(&mut buf, 4, slot);
-    put(&mut buf, 8, blocks);
-    let sum = checksum(&buf);
-    buf[24..32].copy_from_slice(&sum.to_le_bytes());
-    buf
+#[derive(Clone, Copy)]
+struct Head {
+    blocks: usize,
+    start: usize,
+    digest: u64,
 }
 
-fn read_head(buf: &[u8], slot: usize) -> Option<usize> {
-    let blocks = get(buf, 8);
-    if head(blocks, slot).as_slice() == buf {
-        Some(blocks)
-    } else {
-        None
+impl Head {
+    fn encode(&self, slot: usize, wal: bool) -> Vec<u8> {
+        let mut buf = vec![0; BLOCK];
+        if wal {
+            buf[..4].copy_from_slice(b"QW03");
+            put(&mut buf, 12, self.start);
+            buf[16..24].copy_from_slice(&self.digest.to_le_bytes());
+        } else {
+            buf[..4].copy_from_slice(b"QH02");
+        }
+        put(&mut buf, 4, slot);
+        put(&mut buf, 8, self.blocks);
+        let sum = checksum(&buf);
+        buf[24..32].copy_from_slice(&sum.to_le_bytes());
+        buf
     }
+
+    fn decode(buf: &[u8], slot: usize, wal: bool) -> Option<Self> {
+        let h = Head {
+            blocks: get(buf, 8),
+            start: get(buf, 12),
+            digest: integer(buf, 16) as u64,
+        };
+        if h.encode(slot, wal).as_slice() == buf
+            && (h.start < h.blocks || (h.start == 0 && h.blocks == 0 && h.digest == 0))
+        {
+            Some(h)
+        } else {
+            None
+        }
+    }
+
+    // With a single sync, a valid new header can reach disk before its
+    // pages. Even a stale, individually valid frame must match this group.
+    fn complete(&self, file: &mut File, length: u64) -> DbResult<bool> {
+        if length < (self.blocks as u64 + 2) * 4096 {
+            return Ok(false);
+        }
+        seek(file, 2 + self.start)?;
+        let mut digest = 0;
+        let mut data = vec![0; BLOCK];
+        for block in self.start..self.blocks {
+            file.read_exact(&mut data).map_err(|_| IO)?;
+            let sum = integer(&data, 24);
+            data[24..32].fill(0);
+            if &data[..4] != b"QED1" || get(&data, 20) != block || checksum(&data) != sum {
+                return Ok(false);
+            }
+            digest = extend(digest, sum);
+        }
+        Ok(self.digest == digest)
+    }
+}
+
+fn extend(digest: u64, sum: i64) -> u64 {
+    (digest ^ sum as u64).wrapping_mul(1099511628211)
 }
 
 fn seek(file: &mut File, block: usize) -> DbResult<()> {
@@ -75,7 +126,7 @@ fn seek(file: &mut File, block: usize) -> DbResult<()> {
 }
 
 impl Store {
-    pub fn open(path: &str, group_size: usize) -> DbResult<(Self, Pager)> {
+    pub fn open(path: &str, group_size: usize, wal: bool) -> DbResult<(Self, Pager)> {
         let mut file = OpenOptions::new()
             .read(true)
             .write(true)
@@ -87,10 +138,16 @@ impl Store {
         let length = file.metadata().map_err(|_| IO)?.len();
         let mut legacy = false;
         let mut active = 0;
+        let mut repair = None;
         let mut blocks = 0;
         if length == 0 {
-            file.write_all(&head(0, 0)).map_err(|_| IO)?;
-            file.write_all(&head(0, 1)).map_err(|_| IO)?;
+            let empty = Head {
+                blocks: 0,
+                start: 0,
+                digest: 0,
+            };
+            file.write_all(&empty.encode(0, wal)).map_err(|_| IO)?;
+            file.write_all(&empty.encode(1, wal)).map_err(|_| IO)?;
             file.sync_all().map_err(|_| IO)?;
             // Persist the directory entry before accepting the first transaction.
             let parent = match path.rsplit_once('/') {
@@ -105,26 +162,41 @@ impl Store {
         } else {
             let mut headers = vec![0; 2 * BLOCK];
             file.read_exact(&mut headers).map_err(|_| BAD)?;
-            let a = read_head(&headers[..BLOCK], 0);
-            let b = read_head(&headers[BLOCK..], 1);
-            match (a, b) {
-                (Some(x), Some(y)) if x >= y => blocks = x,
-                (Some(x), None) => blocks = x,
-                (_, Some(y)) => {
-                    blocks = y;
-                    active = 1;
-                }
-                (None, None) => {
-                    if &headers[..4] != b"QED1"
-                        || length % 4096 != 0
-                        || length / 4096 > u32::MAX as u64
-                    {
-                        return Err(BAD);
+            let a = Head::decode(&headers[..BLOCK], 0, wal);
+            let b = Head::decode(&headers[BLOCK..], 1, wal);
+            let selected = match (a, b) {
+                (Some(x), Some(y)) if x.blocks >= y.blocks => Some((x, b, 0)),
+                (Some(x), None) => Some((x, None, 0)),
+                (_, Some(y)) => Some((y, a, 1)),
+                (None, None) => None,
+            };
+            if let Some((newest, previous, slot)) = selected {
+                active = slot;
+                blocks = newest.blocks;
+                if wal {
+                    if !newest.complete(&mut file, length)? {
+                        let older = previous.ok_or(BAD)?;
+                        if older.blocks != newest.start || !older.complete(&mut file, length)? {
+                            return Err(BAD);
+                        }
+                        eprintln!("qedb: incomplete or damaged WAL group, using previous commit");
+                        active = 1 - slot;
+                        blocks = older.blocks;
+                        repair = Some(older);
                     }
-                    legacy = true;
-                    blocks = (length / 4096) as usize;
-                    seek(&mut file, 0)?;
+                    seek(&mut file, 2)?;
                 }
+            } else {
+                if wal
+                    || &headers[..4] != b"QED1"
+                    || length % 4096 != 0
+                    || length / 4096 > u32::MAX as u64
+                {
+                    return Err(BAD);
+                }
+                legacy = true;
+                blocks = (length / 4096) as usize;
+                seek(&mut file, 0)?;
             }
             if !legacy && length < (blocks as u64 + 2) * 4096 {
                 return Err(BAD);
@@ -187,6 +259,11 @@ impl Store {
                 blocks,
                 active,
                 legacy,
+                wal,
+                published: blocks,
+                digest: 0,
+                sync_before_reuse: wal && length != 0,
+                repair,
                 group_size,
                 pending: 0,
             },
@@ -202,7 +279,7 @@ impl Store {
         id: usize,
         next: usize,
         count: usize,
-    ) -> DbResult<()> {
+    ) -> DbResult<i64> {
         bytes[..4].copy_from_slice(b"QED1");
         put(bytes, 4, kind);
         put(bytes, 8, id);
@@ -212,7 +289,7 @@ impl Store {
         let sum = checksum(bytes);
         bytes[24..32].copy_from_slice(&sum.to_le_bytes());
         self.file.write_all(bytes).map_err(|_| IO)?;
-        Ok(())
+        Ok(sum)
     }
 
     pub fn append(&mut self, root: usize, pages: &[Page], dirty: &[usize]) -> DbResult<()> {
@@ -222,6 +299,24 @@ impl Store {
         if self.blocks + dirty.len() + 1 > u32::MAX as usize {
             return Err("database block limit reached");
         }
+        // A previous process may have died after writing a complete group
+        // into the OS cache but before syncing it. Stabilize that prefix
+        // once before overwriting the other (possibly only durable) header.
+        if self.sync_before_reuse {
+            // Retire a rejected header before reusing any frames it covers.
+            // Otherwise a partial retry can make its group valid again.
+            if let Some(head) = self.repair {
+                let target = 1 - self.active;
+                seek(&mut self.file, target)?;
+                self.file
+                    .write_all(&head.encode(target, true))
+                    .map_err(|_| IO)?;
+            }
+            self.file.sync_all().map_err(|_| IO)?;
+            self.sync_before_reuse = false;
+            self.repair = None;
+        }
+        let mut digest = self.digest;
         // Overwrite any incomplete tail without touching the committed prefix.
         seek(&mut self.file, 2 + self.blocks)?;
         let mut buf = vec![0; BLOCK];
@@ -244,11 +339,13 @@ impl Store {
                 buf[at..at + 8].copy_from_slice(&k.to_le_bytes());
                 buf[at + 8..at + 16].copy_from_slice(&v.to_le_bytes());
             }
-            self.write(&mut buf, block, kind, id, page.next, page.entries.len())?;
+            let sum = self.write(&mut buf, block, kind, id, page.next, page.entries.len())?;
+            digest = extend(digest, sum);
             block += 1;
         }
         buf.fill(0);
-        self.write(&mut buf, block, COMMIT, root, pages.len(), dirty.len())?;
+        let sum = self.write(&mut buf, block, COMMIT, root, pages.len(), dirty.len())?;
+        self.digest = extend(digest, sum);
         // Only a complete marker advances the publishable prefix. An append
         // failure must leave the previous complete transactions publishable.
         self.blocks = block + 1;
@@ -265,14 +362,23 @@ impl Store {
         }
         // The CLI exits on I/O errors. Never retry a failed sync on exit.
         self.pending = 0;
-        self.file.sync_all().map_err(|_| IO)?;
+        if !self.wal {
+            self.file.sync_all().map_err(|_| IO)?;
+        }
+        let head = Head {
+            blocks: self.blocks,
+            start: self.published,
+            digest: self.digest,
+        };
         let target = 1 - self.active;
         seek(&mut self.file, target)?;
         self.file
-            .write_all(&head(self.blocks, target))
+            .write_all(&head.encode(target, self.wal))
             .map_err(|_| IO)?;
         self.file.sync_all().map_err(|_| IO)?;
         self.active = target;
+        self.published = self.blocks;
+        self.digest = 0;
         Ok(())
     }
 }

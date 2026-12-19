@@ -75,17 +75,39 @@ echo 'SELECT * FROM kv ORDER BY id;' | ./bazel-bin/qedb --import "$dir/snapshot.
 ```
 
 A native database takes an exclusive file lock. The pager keeps all logical
-pages in memory and saves each modified page once per transaction. A commit
+pages in memory and saves each modified page once per transaction. By default a commit
 appends the pages and a marker, syncs the file, publishes the new length in
 one of two alternating checksummed headers and syncs again. Reopening replays
 the longest valid published prefix. Space usage grows with each write
 transaction. There is no log compaction or concurrent access yet.
 
+### Experimental single-sync log
+
+Use `--db FILE --wal` with a fresh file and pass the same flags on every
+reopen. The native QW03 format is incompatible with the default QH02 format.
+There is no automatic conversion, SQLite WAL sidecar or checkpointing.
+
+QEDB appends the frames, writes the alternate header and syncs the file once
+per publication. A new file still requires file and directory initialization
+syncs. The first write after reopening also syncs the recovered prefix before
+reusing the other header. Reads alone leave an existing file unchanged.
+
+A new header can reach disk before its frames. Recovery checks the newest
+group's frame checksums and combined digest before replay. If incomplete,
+QEDB warns and uses the previous header only if its length matches the
+group start and its group validates. A retry first replaces the rejected
+header to prevent stale frames from reviving a discarded group. A torn
+header leaves the other valid header in use. Replay validates the published
+prefix. Damage to the latest group can look like an interrupted write and
+lose that group. Tests simulate reordered writes and inject short writes.
+Power-loss safety remains unproven. Use disposable data.
+
 ### Grouping commits within one batch
 
 The default synchronizes each write transaction. For a batch that can wait
 until completion for acknowledgement, `--db FILE --group-commit N` shares
-one pair of syncs across up to N write transactions. Each keeps a separate
+one publication across up to N write transactions (two syncs by default,
+one with `--wal`). Each keeps a separate
 log marker. QEDB publishes the pending group before any SELECT, at batch
 end, or before reporting a subsequent SQL error. An unfinished transaction
 is still rolled back. After a crash an entire unpublished group may be lost.

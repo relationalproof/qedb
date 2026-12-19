@@ -273,11 +273,73 @@ def test_pager(folder):
     print("PASS 66,000-row tree, transactions, page reuse, reopen, lock and damaged files")
 
 
-def test_publication(folder):
+def test_wal_reordering(folder):
+    db = folder / "reorder.qedb"
+    args = ("--db", db, "--wal")
+    run(CREATE, "--wal", fail=True)
+    run("BEGIN;" + CREATE + "INSERT INTO kv VALUES(0,1);COMMIT;", *args)
+    old = db.read_bytes()
+    update = "UPDATE kv SET value=2 WHERE id=0;"
+    run(update + "INSERT INTO kv VALUES(1,3);", *args, "--group-commit", "2")
+    new = db.read_bytes()
+    offsets = [0, *range(len(old), len(new), 4096)]
+    assert len(offsets) == 5
+    # Enumerate all subsets of the header, two pages and two markers.
+    for mask in range(32):
+        image = bytearray(old.ljust(len(new), b"\0"))
+        for i, offset in enumerate(offsets):
+            if mask & (1 << i):
+                image[offset:offset+4096] = new[offset:offset+4096]
+        db.write_bytes(image)
+        assert run(SCAN, *args) == ("0|2\n1|3\n" if mask == 31 else "0|1\n")
+        assert db.read_bytes() == image
+    for size in range(len(old), len(new), 4096):
+        db.write_bytes(new[:size + 4095])
+        assert run(SCAN, *args) == "0|1\n"
+
+    # A valid frame from a different transaction at the same offset passes
+    # the frame checksum. The group digest must still reject it.
+    db.write_bytes(old)
+    run("UPDATE kv SET value=9 WHERE id=0;", *args)
+    end = len(old) + 4096
+    stale = new[:len(old)] + db.read_bytes()[len(old):end] + new[end:]
+    db.write_bytes(stale)
+    assert run(SCAN, *args) == "0|1\n"
+
+    # The retry replaces exactly the stale frame before its marker fails.
+    # The discarded two-transaction group must not become visible again.
+    def stop_after_page():
+        signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+        resource.setrlimit(resource.RLIMIT_FSIZE, (end, end))
+
+    result = subprocess.run([ENGINE, *args], input=update, text=True, capture_output=True,
+                            timeout=10, preexec_fn=stop_after_page)
+    assert result.returncode == 1 and "I/O error" in result.stderr, result
+    assert "using previous commit" in result.stderr
+    assert db.read_bytes()[8192:] == new[8192:]
+    assert run(SCAN, *args) == "0|1\n"
+    run("UPDATE kv SET value=4 WHERE id=0;", *args)
+    assert run(SCAN, *args) == "0|4\n"
+
+    damaged = bytearray(new)
+    damaged[8192 + 40] ^= 1
+    db.write_bytes(damaged)
+    run(SCAN, *args, fail=True)
+    db.write_bytes(new)
+    run(SCAN, "--db", db, fail=True)
+    assert db.read_bytes() == new
+    default = folder / "default.qedb"
+    run(CREATE, "--db", default)
+    run(SCAN, "--db", default, "--wal", fail=True)
+    assert run(SCAN, "--db", default) == ""
+    print("PASS WAL reordered writes, truncation, stale frames, failed retry and format isolation")
+
+
+def test_publication(folder, *mode):
     # Simulate termination after a prefix of the next append or of the
     # alternate header write. Only the old or complete new snapshot is legal.
     db = folder / "publish.qedb"
-    args = ("--db", db)
+    args = ("--db", db, *mode)
     run("BEGIN;" + CREATE + "INSERT INTO kv VALUES(0,1);COMMIT;", *args)
     old = db.read_bytes()
     run("BEGIN;UPDATE kv SET value=2 WHERE id=0;" +
@@ -306,9 +368,9 @@ def test_publication(folder):
     print("PASS interrupted page and commit header writes, subsequent commit")
 
 
-def test_group_commit(folder):
+def test_group_commit(folder, *mode):
     db = folder / "group.qedb"
-    args = ("--db", db)
+    args = ("--db", db, *mode)
     for invalid in ["0", "-2", "NaN"]:
         run(CREATE, *args, "--group-commit", invalid, fail=True)
     run(CREATE, "--group-commit", "3", fail=True)
@@ -349,12 +411,12 @@ def test_group_commit(folder):
     print("PASS grouped commits, read barriers, partial groups, syntax errors and torn publication")
 
 
-def test_write_failure(folder):
+def test_write_failure(folder, *mode):
     # Let the OS cut off the page or marker append in the writer process.
     # A short write followed by EFBIG must fail the commit and leave the
     # published prefix readable, including after another process takes over.
     db = folder / "short-write.qedb"
-    args = ("--db", db)
+    args = ("--db", db, *mode)
     run("BEGIN;" + CREATE + "INSERT INTO kv VALUES(1,7);COMMIT;", *args)
     old = db.read_bytes()
     def restrict_writer():
@@ -386,12 +448,12 @@ def test_write_failure(folder):
     print("PASS OS-enforced short writes, failed commit and retry after reopen")
 
 
-def test_churn(folder):
+def test_churn(folder, *mode):
     db = folder / "churn.qedb"
     rng = random.Random(8842)
     sqlite = sqlite3.connect(":memory:", isolation_level=None)
     sqlite.execute(CREATE)
-    run(CREATE, "--db", db)
+    run(CREATE, "--db", db, *mode)
     for batch in range(24):
         commands = ["BEGIN;"]
         for _ in range(500):
@@ -405,8 +467,8 @@ def test_churn(folder):
                      "SELECT sum(value) FROM kv;", "SELECT count(*) FROM kv;",
                      "ROLLBACK;" if batch % 5 == 3 else "COMMIT;", "SELECT sum(value) FROM kv;", SCAN]
         expected = "".join(display(sqlite.execute(cmd)) for cmd in commands)
-        assert run("".join(commands), "--db", db, "--check") == expected
-    assert run(SCAN, "--db", db) == display(sqlite.execute(SCAN))
+        assert run("".join(commands), "--db", db, *mode, "--check") == expected
+    assert run(SCAN, "--db", db, *mode) == display(sqlite.execute(SCAN))
     sqlite.close()
     print("PASS 12,000 mixed writes with structural checks and 24 reopen cycles")
 
@@ -421,7 +483,10 @@ if __name__ == "__main__":
         test_pager(folder)
         test_subtrees(folder)
         test_branch_overflow(folder)
-        test_churn(folder)
-        test_publication(folder)
-        test_write_failure(folder)
-        test_group_commit(folder)
+        for directory, flags in [(folder, ()), (folder / "wal", ("--wal",))]:
+            directory.mkdir(exist_ok=True)
+            test_churn(directory, *flags)
+            test_publication(directory, *flags)
+            test_write_failure(directory, *flags)
+            test_group_commit(directory, *flags)
+        test_wal_reordering(folder)

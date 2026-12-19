@@ -158,7 +158,7 @@ def study(path, label, revision):
             elif name == "Prior" and kind == "WAL":
                 name = "Prior immediate"
             elif name == "Prior":
-                name = re.sub(r"^mixed-([0-9a-f]{7,40})$", r"Prior \1", data.get("prior", "Prior"))
+                name = re.sub(r"^(?:mixed|write)-([0-9a-f]{7,40})$", r"Prior \1", data.get("prior", "Prior"))
             series[name] = metrics
         # Match the trace shape and recorded environment before comparing runs.
         # Extra variants can be present in just one of the runs.

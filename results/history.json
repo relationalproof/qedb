@@ -28,5 +28,6 @@
   ["wal-refill-repeat.json", "Policy repeat", "167849e"],
   ["wal-refill-final.json", "Immediate only", "7e5286a"],
   ["pipelined-mixed.json", "Pipelined", "026efe6"],
-  ["pipelined-writes.json", "Pipelined", "026efe6"]
+  ["pipelined-writes.json", "Pipelined", "026efe6"],
+  ["multiframe-writes.json", "Multi-frame WAL", "a082527"]
 ]

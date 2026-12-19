@@ -406,7 +406,7 @@ def test_auto_checkpoint(folder, *mode):
     assert not db.exists()
     run("BEGIN;" + CREATE + "INSERT INTO kv VALUES(0,0);COMMIT;", *auto, "1")
     base = db.stat().st_size
-    growth = 1 if "--wal-delta" in mode else 2
+    growth = 1 if "--wal-delta" in mode or "--wal-packed" in mode else 2
     run("UPDATE kv SET value=1 WHERE id=0;", *auto, str(growth+1))
     history = db.read_bytes()
     assert len(history) == base + 4096 * growth
@@ -434,12 +434,12 @@ def test_auto_checkpoint(folder, *mode):
     print("PASS auto-checkpoint threshold, read-only batches, rollback, collisions and page reuse")
 
 
-def test_delta_stream(folder):
+def test_delta_stream(folder, flag="--wal-delta"):
     # Mix adjacent delta records with full images of the same leaf. Check the
     # disk after each batch as well as SELECTs which force early publication.
     rng = random.Random(4281)
     ref = sqlite3.connect(":memory:", isolation_level=None)
-    args = ("--db", folder / "stream.qedb", "--wal-delta")
+    args = ("--db", folder / "stream.qedb", flag)
     setup = "BEGIN;" + CREATE + "".join(f"INSERT INTO kv VALUES({k},0);" for k in range(1200)) + "COMMIT;"
     ref.executescript(setup)
     run(setup, *args)
@@ -601,6 +601,146 @@ def test_update_batches(folder):
     assert db.stat().st_size > len(original) + 26*4096
     ref.close()
     print("PASS multi-update WAL frames, group boundaries, rollback, corruption and partial writes")
+
+
+def test_variable_wal(folder):
+    db = folder / "variable.qedb"
+    args = ("--db", db, "--wal-packed", "--check")
+    run("", "--wal-packed", fail=True)
+    for flag in ("--wal", "--wal-delta", "--wal-packed"):
+        run("", *args, flag, fail=True)
+    seed = "BEGIN;" + CREATE + "INSERT INTO kv VALUES(1,0);INSERT INTO kv VALUES(2,0);COMMIT;"
+    run(seed, *args)
+    original = db.read_bytes()
+    assert original[:4] == original[4096:4100] == b"QP05"
+    for flags in [(), ("--wal",), ("--wal-delta",)]:
+        run(SCAN, "--db", db, *flags, fail=True)
+    assert db.read_bytes() == original
+
+    run("BEGIN;UPDATE kv SET value=-1 WHERE id=2;UPDATE kv SET value=1 WHERE id=1;COMMIT;", *args)
+    valid = db.read_bytes()
+    base = len(original)
+    assert len(valid) == base + 4096
+    assert struct.unpack_from("<4I", valid, base+4) == (5, 41, 0, 2)
+    assert valid[base+32:base+41] == bytes([64, 0, 1, 1, 1, 0, 1, 2, 255])
+    assert run(SCAN, *args) == "1|1\n2|-1\n"
+
+    # Recompute both checksums and the header digest. A complete but
+    # invalid publication must be rejected even with a valid predecessor.
+    def invalid(*patches):
+        image = bytearray(valid)
+        for offset, value in patches:
+            image[base+offset:base+offset+len(value)] = value
+        total = checksum(image[base:])
+        struct.pack_into("<Q", image, base+24, total)
+        struct.pack_into("<Q", image, 16, (total * 1099511628211) % (1 << 64))
+        struct.pack_into("<Q", image, 24, checksum(image[:4096]))
+        db.write_bytes(image)
+        run(SCAN, *args, fail=True)
+
+    for offset, n in [(4, 4), (8, 0), (8, 40), (8, 42), (8, 4097), (8, 2**32-1),
+                      (12, 1), (16, 0), (16, 1), (16, 3), (16, 2**32-1)]:
+        invalid((offset, struct.pack("<I", n)))
+    for offset, n in [(32, 0), (33, 254), (34, 0), (34, 9), (35, 2), (37, 255),
+                      (38, 0), (39, 1), (41, 1), (4095, 1)]:
+        invalid((offset, bytes([n])))
+    # Redundant sign byte, explicit repeated page and nonminimal page ID.
+    for second in (bytes([1, 1, 2, 255, 255]), bytes([64, 1, 1, 2, 255])):
+        invalid((8, bytes([42])), (37, second))
+    invalid((8, bytes([42])), (32, bytes([128, 0, 1, 0, 1, 1, 0, 1, 2, 255])))
+
+    # 8 + 1,014 * 4 payload bytes fill a frame exactly. The next
+    # record must repeat the page ID explicitly and start a new frame.
+    db.write_bytes(original)
+    sql = "UPDATE kv SET value=8388608 WHERE id=1;" + "UPDATE kv SET value=1 WHERE id=1;"*1014
+    run(sql + "UPDATE kv SET value=2 WHERE id=1;", *args, "--group-commit", "1016")
+    data = db.read_bytes()
+    assert len(data) == base + 8192
+    assert struct.unpack_from("<3I", data, base+8) == (4096, 0, 1015)
+    assert data[base+4096+32] == 64
+    assert run(SCAN, *args) == "1|2\n2|0\n"
+    for cut in (1, 4096, 4097, 8192):
+        db.write_bytes(data[:-cut])
+        assert run(SCAN, *args) == "1|0\n2|0\n"
+    run("UPDATE kv SET value=-3 WHERE id=1;", *args)
+    assert run(SCAN, *args) == "1|-3\n2|0\n"
+
+    # Check every signed byte transition independently for keys and values.
+    limits = {0, -1, -(1 << 63), (1 << 63)-1}
+    for n in range(1, 8):
+        bound = 1 << (8*n - 1)
+        limits.update((-bound-1, -bound, bound-1, bound))
+    keys = sorted(limits)
+    seed = "BEGIN;" + CREATE + "".join(f"INSERT INTO kv VALUES({k},0);" for k in keys) + "COMMIT;"
+    db.unlink()
+    run(seed, *args)
+    with sqlite3.connect(":memory:") as ref:
+        ref.executescript(seed)
+        for shift in range(len(keys)):
+            values = keys[shift:] + keys[:shift]
+            sql = "BEGIN;" + "".join(f"UPDATE kv SET value={v} WHERE id={k};"
+                                      for k, v in zip(keys, values)) + "COMMIT;"
+            ref.executescript(sql)
+            run(sql, *args)
+            assert run(SCAN, *args, "--read-only") == display(ref.execute(SCAN))
+    ref.close()
+    print("PASS packed signed widths, exact frame fill, format isolation, malformed records and repair")
+
+
+def test_packed_group(folder):
+    db = folder / "packed-group.qedb"
+    args = ("--db", db, "--wal-packed")
+    seed = "BEGIN;" + CREATE + "".join(f"INSERT INTO kv VALUES({i},0);" for i in range(65536)) + "COMMIT;"
+    run(seed, *args)
+    original = db.read_bytes()
+    prior = run(SCAN, *args, "--check")
+    txn = "BEGIN;" + "".join(f"UPDATE kv SET value=value+1 WHERE id={i*16};"
+                             for i in range(4096)) + "COMMIT;"
+    group = txn * 12
+    run(group, *args, "--group-commit", "12")
+    expected = "".join(f"{i}|{12 if i%16 == 0 else 0}\n" for i in range(65536))
+    assert run(SCAN, *args, "--check") == expected
+    data = db.read_bytes()
+    frames = (len(data) - len(original)) // 4096
+    assert 64 < frames < 100, frames
+    codes = set()
+    records = 0
+    for start in range(len(original), len(data), 4096):
+        kind, used, reserved, count = struct.unpack_from("<4I", data, start+4)
+        assert kind == 5 and reserved == 0 and 32 < used <= 4096 and count > 0
+        pos = start + 32
+        assert data[pos] >> 6 != 0  # First page ID must be explicit.
+        for _ in range(count):
+            tag = data[pos]
+            codes.add(tag >> 6)
+            pos += 4 + (0, 1, 2, 4)[tag >> 6] + ((tag >> 3) & 7) + (tag & 7)
+        records += count
+        assert pos == start + used
+    assert records == 49152 and codes == {0, 1, 2}
+
+    # Every prefix, including one or two successful buffer flushes, is
+    # invisible if the final publication did not complete.
+    for frame in (0, 31, 32, 63, 64, frames-1):
+        offset = len(original) + frame*4096
+        damaged = bytearray(data)
+        damaged[offset+40] ^= 1
+        db.write_bytes(damaged)
+        assert run(SCAN, *args, "--check") == prior
+        limit = offset + 2000
+
+        def fail():
+            signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+            resource.setrlimit(resource.RLIMIT_FSIZE, (limit, limit))
+
+        db.write_bytes(original)
+        proc = subprocess.run([ENGINE, *args, "--group-commit", "12"], input=group,
+                              capture_output=True, text=True, timeout=30, preexec_fn=fail)
+        assert proc.returncode == 1 and "I/O error" in proc.stderr
+        assert run(SCAN, *args, "--check") == prior
+    db.write_bytes(data)
+    run("", *args, "--checkpoint")
+    assert run(SCAN, *args, "--check") == expected
+    print("PASS packed page runs, buffer rollover, failed writes, recovery and checkpoint")
 
 
 def test_delta(folder):
@@ -1050,5 +1190,16 @@ if __name__ == "__main__":
         test_checkpoint(delta, "--wal-delta")
         test_repack(delta, "--wal-delta")
         test_churn(delta, "--wal-delta")
+        packed = folder / "packed"
+        packed.mkdir()
+        test_variable_wal(packed)
+        test_packed_group(packed)
+        test_delta_stream(packed, "--wal-packed")
+        test_packed_append(packed, "--wal-packed")
+        test_read_only(packed, "--wal-packed")
+        test_auto_checkpoint(packed, "--wal-packed")
+        test_checkpoint(packed, "--wal-packed")
+        test_repack(packed, "--wal-packed")
+        test_churn(packed, "--wal-packed")
         test_deep_checkpoint(folder)
         test_wal_reordering(folder)

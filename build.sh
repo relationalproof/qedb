@@ -8,4 +8,4 @@ if [[ ! -x "$toolchain/build/rattle" ]]; then
 fi
 bazel=${BAZEL:-bazel}
 if [[ -x $toolchain/build/bazel && -z ${BAZEL:-} ]]; then bazel="$toolchain/build/bazel"; fi
-"$bazel" build //:qedb
+"$bazel" build "${1:-//:qedb}"

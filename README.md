@@ -80,7 +80,10 @@ Run `./test.sh` with Python 3 and SQLite support. The [compatibility goal](GOAL.
 requires all [declared SQL cases](compat.py) to match SQLite in memory, on disk
 and after reopening. The [storage tests](check.py) also check tree invariants,
 snapshot interchange, randomized transactions and simulated interruptions
-during page and header writes. These simulations use initialized files and
-do not establish power-loss safety.
+during page and header writes. We force short writes on initialized files
+to check recovery. These tests do not establish power-loss safety.
+
+The [proof test](check_proof.py) builds a copy that deliberately drops an
+entry and requires the split contract to reject it.
 
 See the [benchmark results](results/README.md) for commands, versions and samples.

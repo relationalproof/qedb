@@ -113,6 +113,14 @@ file in a browser to compare throughput, write latency and group sizes
 across runs. The [benchmark index](results/README.md) includes the
 commands for adding local measurements.
 
+The [caller handoff study](results/handoff.md) measured **1.87–2.51×**
+the previous single-client throughput on tmpfs. On Btrfs with one
+client, QI06 fell from 179 to 175 writes/s. With 256 clients QI06
+handled **46,597 writes/s**, SQLite 42,649 and Turso 41,658. QEDB used
+typed increments and the controls used prepared SQL with batching.
+At 256 clients QI06 gained 0.7% over the previous version while write
+p99 rose 8.7%.
+
 The [ticket queue study](results/queue.md) compares QEDB before and
 after changing how concurrent writers submit requests. At 256 clients
 on disk, QD04 reached **43,821 writes/s**, QI06 41,205, SQLite 41,162

@@ -32,6 +32,12 @@ Commit the samples, manifest and refreshed dashboard together.
 
 ## Studies
 
+The [caller handoff study](handoff.md) measures the cost of sending
+uncontended writes to a worker. It includes single-client phase timings,
+paired tmpfs runs, grouped writes on Btrfs and a comparison of final
+WAL sync calls. Choose **Mixed**, a write-only workload and **Caller
+handoff** for disk throughput, group size and latency.
+
 The [ticket queue study](queue.md) covers admission under contention,
 single-client latency, disk throughput and idle memory by queue capacity.
 Under **Mixed**, select a write-only workload and the **Ticket queue**

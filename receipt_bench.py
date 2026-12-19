@@ -13,12 +13,14 @@ from embedded_mixed import BASE, MIXED, make_trace, measure_mixed, save_oracle
 from session_reads import seed_native
 
 
-def trial(folder, runner, workers, writes, rows, limit=None):
+def trial(folder, runner, workers, writes, rows, limit=None, adaptive_us=None):
     if limit is None:
         limit = workers
     path = folder / "db"
     shutil.copyfile(folder / "seed", path)
     cmd = [runner, path, folder / "trace", "inline", str(workers), str(limit)]
+    if adaptive_us is not None:
+        cmd.extend(["adaptive", str(adaptive_us)])
     ns, count, p50, p99, groups, rss, cpu_us = measure_mixed(cmd)
     if (count != writes or cpu_us <= 0 or rss <= 0 or not 0 < p50 <= p99 <= ns
             or not 0 < groups <= count <= groups * min(workers, limit)):
@@ -35,10 +37,13 @@ def main():
                         help="existing directory for temporary databases (default Linux tmpfs)")
     parser.add_argument("--workers", type=int, nargs="+", default=[1, 8, 32, 256])
     parser.add_argument("--limit", type=int, help="queue and group capacity (default client count)")
+    parser.add_argument("--adaptive-us", type=int, help="enable adaptive grouping for both runners")
     parser.add_argument("--operations", type=int, default=32768, help="total increments per trial")
     parser.add_argument("--repeats", type=int, default=8)
     parser.add_argument("--json", type=Path, required=True)
     args = parser.parse_args()
+    if args.adaptive_us is not None and not 1 <= args.adaptive_us <= 1000:
+        parser.error("adaptive wait must be 1..1000 microseconds")
     if args.limit is not None and not 1 <= args.limit <= 65536:
         parser.error("queue limit must be 1..65536")
     if args.repeats < 2 or args.repeats % 2:
@@ -54,6 +59,8 @@ def main():
     rows = 4096
     data = dict(platform=platform.platform(), directory=str(args.directory), rows=rows,
                 prior=args.prior.name, operations=args.operations, repeats=args.repeats, samples=[])
+    if args.adaptive_us is not None:
+        data["adaptive_us"] = args.adaptive_us
     runners = {"prior": args.prior.resolve(), "current": MIXED}
     with tempfile.TemporaryDirectory(dir=args.directory) as tmp:
         folder = Path(tmp)
@@ -65,7 +72,8 @@ def main():
             results = {name: [] for name in runners}
             for rep in range(args.repeats):
                 for name in (reversed(runners) if rep % 2 else runners):
-                    results[name].append(trial(folder, runners[name], n, args.operations, rows, limit))
+                    results[name].append(trial(folder, runners[name], n, args.operations, rows,
+                                               limit, args.adaptive_us))
             data["samples"].append(dict(workers=n, limit=limit, results=results))
             for name, samples in results.items():
                 cpu = statistics.median(s["cpu_us"] for s in samples) / args.operations

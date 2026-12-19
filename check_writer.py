@@ -337,7 +337,10 @@ def inline_groups(tmp):
         assert sample["groups"] >= writes
         if limit == 1:
             assert sample["groups"] == threads * writes
-    print("PASS receipt benchmark resets, child CPU, peak RSS and queue limits 1..65536")
+    for cap in (1, 250, 1000):
+        sample = trial(folder, MIXED, threads, threads * writes, 64, 3, cap)
+        assert sample["groups"] * 3 >= threads * writes
+    print("PASS receipt benchmark resets, CPU, peak RSS, queue limits and adaptive waits")
 
 
 def concurrent(tmp):

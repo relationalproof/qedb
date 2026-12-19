@@ -26,7 +26,11 @@ def build():
     for sync in SYNCS:
         with tempfile.TemporaryDirectory(dir=BUILD, prefix="barrier_") as folder:
             exe = instrument(Path(folder), sync == "fdatasync", grouped=True)
-            shutil.copy(exe, BUILD / ("barrier-" + sync))
+            # Bazel outputs are read-only. Replace an older copy by rename
+            # so rerunning the probe never tries to truncate that file.
+            staged = Path(folder) / "runner"
+            shutil.copy(exe, staged)
+            staged.replace(BUILD / ("barrier-" + sync))
 
 
 def frames(width):

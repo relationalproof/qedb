@@ -26,6 +26,20 @@ from producer_frames import BLOCK, frame_counts
 from wal_probe import counters
 
 
+def check_probe_rebuild():
+    with tempfile.TemporaryDirectory() as tmp:
+        folder = Path(tmp)
+        exe = folder / "write_bench"
+        exe.write_bytes(b"probe")
+        exe.chmod(0o555)
+        with patch.object(barrier_bench, "BUILD", folder), patch("subprocess.run"), \
+                patch.object(barrier_bench, "instrument", return_value=exe):
+            for _ in range(2):
+                barrier_bench.build()
+                for sync in barrier_bench.SYNCS:
+                    assert (folder / ("barrier-" + sync)).read_bytes() == b"probe"
+
+
 def check_publications():
     sample = barrier_bench.sample
     run = sample("groups 2 100 16384", "4 16448 15 20", 170, 2, "fsync-reserve", 8)
@@ -638,6 +652,7 @@ def main():
     full_pipeline_handoffs()
     check_bursts()
     compare_barriers()
+    check_probe_rebuild()
     check_publications()
     check_barrier_dashboard()
     check_frame_trace()

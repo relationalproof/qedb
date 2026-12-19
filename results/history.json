@@ -51,5 +51,7 @@
   ["batch-disk.json", "Batch replies", "10aaeac"],
   ["replies-cpu.json", "Parallel replies", "118dd65"],
   ["replies-disk.json", "Parallel replies", "118dd65"],
-  ["window-disk.json", "Pipeline waits", "16ecf46"]
+  ["window-disk.json", "Pipeline waits", "16ecf46"],
+  ["frame-writes.json", "Page batches", "0e6f968"],
+  ["frame-repeat.json", "Page batches repeat", "0e6f968"]
 ]

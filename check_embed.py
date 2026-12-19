@@ -141,6 +141,39 @@ def check_columns(tmp, mode, flags):
     print("PASS compact columns, signed endpoints, width transitions and pinned scans", mode)
 
 
+def check_key_search(tmp, mode, flags):
+    # 51 steps allow an exact u32 span. Perturb one interior key without
+    # changing either endpoint, so endpoint-only stride detection fails.
+    for i, (first, step, count) in enumerate(((MIN, 3, 127), (MAX - 508, 2, 254),
+                                             (MAX - (2**32-1), (2**32-1)//51, 52),
+                                             (MIN, (2**32-1)//255, 254),
+                                             (-40000, 257, 200))):
+        for irregular in (False, True):
+            keys = [first + j * step for j in range(count)]
+            if irregular:
+                keys[count//2] += 1
+            db = tmp / f"search-{mode}-{i}-{irregular}"
+            seed = "BEGIN;" + CREATE + ";" + "".join(
+                f"INSERT INTO kv VALUES({k},{-j});" for j,k in enumerate(keys)) + "COMMIT;"
+            subprocess.run([ENGINE, "--db", db, *flags], input=seed, text=True, check=True)
+            probes = sorted({k+d for k in keys for d in (-1, 0, 1) if MIN <= k+d <= MAX} | {MIN, MAX})
+            points = "".join(f"{k}\n" for k in probes)
+            # Query each lower bound, including insertion points in gaps.
+            ranges = [(k, min(k + step, MAX)) for k in probes]
+            source = points + "".join(f"{a} {b}\n" for a,b in ranges)
+            with closing(sqlite3.connect(":memory:")) as ref:
+                ref.executescript(seed)
+                expected = "".join(rows(ref.execute(GET, (k,))) + "OK\n" for k in probes)
+                expected += "".join(rows(ref.execute(
+                    "SELECT * FROM kv WHERE id BETWEEN ? AND ? ORDER BY id", bounds)) + "OK\n"
+                                    for bounds in ranges)
+            run = subprocess.run([LOOKUP, db, mode, "--compact"], input=source, text=True,
+                                 capture_output=True, check=True, timeout=10)
+            assert run.stdout == "READY\n" + expected, (i, irregular)
+            assert run.stderr == "compact leaves 1\n"
+    print("PASS compact key search, regular and irregular signed gaps and range starts", mode)
+
+
 def check_workers(tmp):
     db = tmp / "parallel"
     seed = CREATE + ";" + "".join(f"INSERT INTO kv VALUES({2*i},{-i});" for i in range(600))
@@ -170,4 +203,5 @@ if __name__ == "__main__":
             check(Path(tmp), label, flags)
             check_index(Path(tmp), label, flags)
             check_columns(Path(tmp), label, flags)
+            check_key_search(Path(tmp), label, flags)
         check_workers(Path(tmp))

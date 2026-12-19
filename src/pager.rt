@@ -24,6 +24,7 @@ struct Columns {
 
 enum Column {
     Constant(i64),
+    Stride(i64, u32),
     Byte(i64, Vec<u8>),
     Short(i64, Vec<u16>),
     Word(i64, Vec<u32>),
@@ -31,6 +32,61 @@ enum Column {
 }
 
 impl Column {
+    // Store a progression only if every adjacent key confirms its
+    // positive step. Never infer missing keys from the endpoints alone.
+    fn encode_keys(rows: &[(i64, i64)]) -> Self {
+        let first = rows[0].0;
+        if let Some(span) = crate::layout::column_offset(first, rows[rows.len() - 1].0) {
+            let step = span / (rows.len() - 1) as u32;
+            if step > 0
+                && rows
+                    .iter()
+                    .enumerate()
+                    .all(|(i, row)| row.0 == first + i as i64 * step as i64)
+            {
+                return Self::Stride(first, step);
+            }
+        }
+        Self::encode(rows, |row| row.0)
+    }
+
+    #[inline]
+    fn search(&self, key: i64, len: usize) -> Result<usize, usize> {
+        // Select the representation once, outside the search loop.
+        match self {
+            Self::Stride(first, step) => {
+                if key < *first {
+                    return Err(0);
+                }
+                let Some(delta) = crate::layout::column_offset(*first, key) else {
+                    return Err(len);
+                };
+                let i = delta / step;
+                if i as usize >= len {
+                    Err(len)
+                } else if i * step == delta {
+                    Ok(i as usize)
+                } else {
+                    Err(i as usize + 1)
+                }
+            }
+            Self::Byte(base, data) => data.binary_search_by_key(&key, |&d| *base + d as i64),
+            Self::Short(base, data) => data.binary_search_by_key(&key, |&d| *base + d as i64),
+            Self::Word(base, data) => data.binary_search_by_key(&key, |&d| *base + d as i64),
+            Self::Wide(data) => data.binary_search(&key),
+            // A repeated key can occur only before structural validation.
+            Self::Constant(v) => {
+                if key == *v {
+                    Ok(0)
+                } else if key < *v {
+                    Err(0)
+                } else {
+                    Err(len)
+                }
+            }
+        }
+    }
+
     fn encode(rows: &[(i64, i64)], field: fn((i64, i64)) -> i64) -> Self {
         let (mut low, mut high) = (field(rows[0]), field(rows[0]));
         for &pair in &rows[1..] {
@@ -54,6 +110,7 @@ impl Column {
     fn at(&self, i: usize) -> i64 {
         match self {
             Self::Constant(v) => *v,
+            Self::Stride(first, step) => *first + i as i64 * *step as i64,
             Self::Byte(base, data) => *base + data[i] as i64,
             Self::Short(base, data) => *base + data[i] as i64,
             Self::Word(base, data) => *base + data[i] as i64,
@@ -93,7 +150,7 @@ impl Page {
         if !self.leaf || rows.len() < 32 {
             return;
         }
-        let keys = Column::encode(rows, |row| row.0);
+        let keys = Column::encode_keys(rows);
         let values = Column::encode(rows, |row| row.1);
         if !matches!((&keys, &values), (Column::Wide(_), Column::Wide(_))) {
             self.entries = Entries::Compact(Arc::new(Columns {
@@ -124,23 +181,7 @@ impl Page {
     pub fn search(&self, key: i64) -> Result<usize, usize> {
         match &self.entries {
             Entries::Plain(rows) => rows.binary_search_by_key(&key, |pair| pair.0),
-            Entries::Compact(cols) => {
-                let mut lo = 0;
-                let mut hi = cols.len;
-                while lo < hi {
-                    let mid = (lo + hi) / 2;
-                    let k = cols.keys.at(mid);
-                    if k == key {
-                        return Ok(mid);
-                    }
-                    if k < key {
-                        lo = mid + 1;
-                    } else {
-                        hi = mid;
-                    }
-                }
-                Err(lo)
-            }
+            Entries::Compact(cols) => cols.keys.search(key, cols.len),
         }
     }
 
@@ -173,16 +214,7 @@ impl Page {
                 Some(rows[i].1)
             }
             Entries::Compact(cols) => {
-                let first = cols.keys.at(0);
-                if key < first || key > cols.keys.at(cols.len - 1) {
-                    return None;
-                }
-                let offset = key.wrapping_sub(first) as usize;
-                let i = if offset < cols.len && cols.keys.at(offset) == key {
-                    offset
-                } else {
-                    self.search(key).ok()?
-                };
+                let i = cols.keys.search(key, cols.len).ok()?;
                 Some(cols.values.at(i))
             }
         }

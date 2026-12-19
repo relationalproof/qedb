@@ -1,5 +1,36 @@
 # QEDB benchmarks
 
+## Explore the embedded benchmarks
+
+Open [dashboard.html](dashboard.html) from a local checkout or download
+the raw file from GitHub. It works offline with no server. Choose a
+workload, study and metric. The dot shows the median and the line spans
+all trials. History matches workload size, mix, client count, recorded
+platform and control versions. Differences in machine load and hardware
+can still affect results. The [history manifest](history.json) records
+the study order, labels and Git references.
+
+Preview a new run locally without editing tracked files.
+
+```sh
+python3 embedded_mixed.py --workers 8 32 --adaptive-us 250 --writes 32 \
+    --repeats 5 --json build/local.json
+python3 dashboard.py --preview build/local.json
+```
+
+Open `build/dashboard.html`. The preview also accepts output from
+`embedded_bench.py` and `embedded_writes.py`. To preserve a run, save
+its JSON in `results/`, append its filename, label and short revision as
+a triple in `results/history.json`, and run `python3 dashboard.py`.
+Commit the samples, manifest and refreshed dashboard together.
+`./test.sh` runs `python3 dashboard.py --check` to catch stale results.
+
+## Studies
+
+The [adaptive collection study](embedded-mixed-adaptive.md) compares a
+bounded wait with immediate group publication, indexed reads and two
+SQL controls at 1, 8 and 32 clients.
+
 The [embedded mixed study](embedded-mixed.md) measures 95% and 50% reads
 with 8 and 32 clients. It compares shared and individual syncs against
 SQLite and Turso with application-side batching. The [raw runs](embedded-mixed.json)

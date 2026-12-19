@@ -1,0 +1,125 @@
+#!/usr/bin/env python3
+"""Refresh the offline dashboard's data block from committed benchmark traces."""
+import argparse
+import json
+import re
+import statistics
+from pathlib import Path
+
+RESULTS = Path(__file__).resolve().parent / "results"
+PAGE = RESULTS / "dashboard.html"
+START = '<script id="studies" type="application/json">'
+END = '</script>'
+
+
+def summary(values, count, reciprocal=None):
+    if len(values) != count or not all(type(v) is int and v > 0 for v in values):
+        raise ValueError("expected one positive integer per repeat")
+    low, mid, high = min(values), statistics.median(values), max(values)
+    if reciprocal:
+        return [reciprocal / v for v in (high, mid, low)]
+    return [low, mid, high]
+
+
+def study(path, label, revision):
+    data = json.loads(path.read_text())
+    repeats, rows = data["repeats"], data["rows"]
+    if repeats < 1 or rows < 1:
+        raise ValueError("invalid study dimensions")
+    samples = data["samples"]
+    mixed = isinstance(samples, list)
+    reads = "queries" in data
+    kind = "Mixed" if mixed else "Reads" if reads else "Writes"
+    if not samples:
+        raise ValueError("empty study")
+    for case in samples:
+        if mixed:
+            workers, pct = case["workers"], case["read_pct"]
+            results, ops = case["results"], case["operations"]
+            writes = workers * data["writes_per_worker"]
+            if pct not in (50, 95) or ops * (100 - pct) != 100 * writes:
+                raise ValueError("inconsistent workload")
+            settings = [workers, pct, data["limit"]]
+            title = f"{workers} client{'s' if workers != 1 else ''} · {pct}% reads"
+            detail = f"Group limit {data['limit']}"
+        elif reads:
+            ops, results = data["queries"], samples[case]
+            order = data.get("hit_order", "alternating")
+            settings = [int(case), order, data.get("hits", ops // 2)]
+            workers = int(case)
+            title = f"{rows:,} rows · {workers} thread{'s' if workers != 1 else ''} · {order}"
+            detail = "Open snapshot · index setup excluded"
+        else:
+            ops, results = int(case) * data["transactions"], samples[case]
+            settings = [int(case)]
+            title = f"{case} update{'s' if case != '1' else ''} per transaction"
+            detail = f"{data['transactions']} synchronous commits"
+        if ops < 1 or "QEDB" not in results:
+            raise ValueError("missing QEDB control")
+        series = {}
+        for name, runs in results.items():
+            ns = runs if reads else [v["ns"] for v in runs]
+            metrics = {"rate": summary(ns, repeats, ops * 1e9)}
+            if mixed:
+                for key in ("p50", "p99"):
+                    metrics[key] = summary([v[key + "_ns"] for v in runs], repeats)
+                metrics["group"] = summary([v["groups"] for v in runs], repeats, writes)
+                for v in runs:
+                    limit = 1 if name == "Serial" else min(data["limit"], workers)
+                    if v["p50_ns"] > v["p99_ns"] or not v["groups"] <= writes <= v["groups"] * limit:
+                        raise ValueError("invalid group or latency counters")
+            elif not reads:
+                metrics["bytes"] = summary([v["growth"] for v in runs], repeats)
+            if name == "Adaptive":
+                name = f"Adaptive {data['adaptive_us']} µs"
+            elif name == "Prior":
+                name = data.get("prior", "Prior")
+            series[name] = metrics
+        # Match the trace shape and recorded environment before comparing runs.
+        # Extra variants can be present in just one of the runs.
+        env = [data["platform"], data["sqlite"], data.get("turso_core")]
+        yield dict(kind=kind, title=title, detail=detail, label=label, revision=revision,
+                   file=path.name, rows=rows, ops=ops, repeats=repeats, env=env,
+                   key=[kind, settings, rows, ops, env], series=series)
+
+
+def render(template, studies):
+    if template.count(START) != 1:
+        raise ValueError("missing or duplicate dashboard data block")
+    header, body = template.split(START)
+    _, footer = body.split(END, 1)
+    payload = json.dumps(studies, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+    return header + START + payload.replace("<", "\\u003c") + END + footer
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--check", action="store_true")
+    parser.add_argument("--preview", type=Path, help="add one local JSON file to build/dashboard.html")
+    args = parser.parse_args()
+    if args.check and args.preview:
+        parser.error("choose either --check or --preview")
+    history = json.loads((RESULTS / "history.json").read_text())
+    cases = []
+    for filename, label, revision in history:
+        if not re.fullmatch(r"[a-z0-9-]+[.]json", filename) or not re.fullmatch(r"[0-9a-f]{7,40}", revision):
+            raise ValueError("invalid history entry")
+        cases.extend(study(RESULTS / filename, label, revision))
+    output = PAGE
+    if args.preview:
+        cases.extend(study(args.preview, "Local preview", "local"))
+        output = RESULTS.parent / "build/dashboard.html"
+        output.parent.mkdir(exist_ok=True)
+    template = PAGE.read_text()
+    rendered = render(template, cases)
+    if args.check:
+        if rendered != template:
+            raise SystemExit("Dashboard is stale. Run python3 dashboard.py")
+        print(f"PASS dashboard matches {len(cases)} benchmark scenarios")
+    else:
+        output.write_text(rendered)
+        print(output)
+
+
+if __name__ == "__main__":
+    main()

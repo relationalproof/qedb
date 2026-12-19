@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>QEDB · Benchmark explorer</title>
+<style>
+*{box-sizing:border-box}
+:root{--ink:#132c35;--green:#00785b;--line:#d8e1e1;--muted:#506771}
+body{margin:0;background:#f4f7f6;color:var(--ink);font:15px/1.5 system-ui,sans-serif;font-variant-numeric:tabular-nums}
+header{background:#112f39;color:white}
+main,.nav{max-width:1110px;padding:0 28px;margin:auto}
+.nav,section.head,.tabs,.legend,footer{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.nav{height:64px;font-size:14px;color:#c9d9dc}
+.nav b{font:700 21px monospace;color:white;letter-spacing:1px}
+.logo{width:25px;height:20px;transform:skew(-20deg);background:linear-gradient(#83edbb 24%,transparent 24% 38%,#48cf9e 38% 62%,transparent 62% 76%,#1ca87b 76%)}
+a{color:var(--green);text-underline-offset:3px}
+.nav a{margin-left:auto;color:white}
+.head{justify-content:space-between;margin:32px 0 22px}
+h1,h2,p{margin:0}
+h1{font-size:clamp(25px,4vw,36px);letter-spacing:-1.4px}
+h2{font-size:18px;letter-spacing:-.4px}
+.tabs{gap:4px;padding:4px;background:#e1e9e7;border-radius:10px}
+button,select{font:600 14px system-ui;color:var(--ink);cursor:pointer}
+button{border:none;border-radius:7px;background:none;padding:10px 17px}
+button[aria-pressed=true]{background:white;box-shadow:0 1px 3px #15394126}
+.filters{display:grid;grid-template-columns:1.5fr 1fr 1fr;gap:16px}
+label,.tag{font:600 11px system-ui;letter-spacing:1.25px;text-transform:uppercase;color:var(--muted)}
+select{margin-top:6px;width:100%;height:43px;border-radius:7px;border:1px solid #bdccce;padding:0 10px;background:white}
+.card{background:white;border:1px solid var(--line);border-radius:15px;padding:23px 26px;margin-top:20px}
+.legend{justify-content:space-between}
+#info,.muted,footer{color:var(--muted);font-size:13px}
+#info{margin-top:6px}
+#plot{display:grid;gap:20px;margin:26px 0}
+.line{display:grid;grid-template-columns:174px 1fr 100px 176px;gap:14px;align-items:center;line-height:1.25}
+.name{font-size:14px;font-weight:600}
+.track{background:#eef2f3;border-radius:4px;height:20px;position:relative}
+.bar{height:100%;border-radius:4px}
+.range{position:absolute;height:2px;top:9px;background:#112f39}
+.dot{position:absolute;border:1px solid white;background:#112f39;width:9px;height:9px;border-radius:50%;top:6px;transform:translateX(-50%)}
+.value,.spread{text-align:right}
+.value{font-size:17px}
+.spread{font-size:13px;color:var(--muted)}
+#summary{font-size:14px;background:#e6f6ef;border-left:3px solid var(--green);border-radius:3px;padding:12px 15px}
+table{border-collapse:collapse;width:100%;font-size:14px;margin-top:12px;white-space:nowrap}
+td,th{text-align:right;padding:11px 9px;border-bottom:1px solid var(--line)}
+th{font-size:12px;color:var(--muted)}
+td:first-child,th:first-child{text-align:left}
+tr.selected{background:#edf8f3}
+.scroll{overflow:auto}
+footer{margin:18px 0 34px;justify-content:space-between}
+#hint{margin-top:14px}
+@media(max-width:760px){
+main,.nav{padding:0 15px}.card{padding:18px 14px}.head{margin:18px 0}.filters{grid-template-columns:1fr 1fr;gap:10px}label:first-child{grid-column:1/-1}
+.line{grid-template-columns:1fr auto;gap:6px}.track{grid-area:2/1/3/3;height:16px}.range{top:7px}.dot{top:4px}.spread{grid-area:3/1/4/3;font-size:12px}
+#plot{gap:14px;margin:20px 0}.nav span:not(.logo){display:none}button{padding:10px 13px}
+}
+</style>
+<header><div class="nav"><span class="logo"></span><b>QEDB</b><span>/ &nbsp; Engine performance</span><a href="https://github.com/relationalproof/qedb/tree/main/results">All studies ↗</a></div></header>
+<main>
+<section class="head"><h1>Benchmark explorer</h1><div class="tabs" role="group" aria-label="Workload">
+<button data-kind="Mixed">Mixed</button><button data-kind="Reads">Point reads</button><button data-kind="Writes">Writes</button>
+</div></section>
+<div class="filters">
+<label>Workload<select id="workload"></select></label>
+<label>Study<select id="run"></select></label>
+<label>Measure<select id="metric"></select></label>
+</div>
+<section class="card" aria-live="polite">
+<div class="legend"><h2 id="title"></h2><div class="muted">● Median &nbsp; ━ Min to max</div></div>
+<p id="info"></p>
+<div id="plot"></div><p id="summary"></p>
+</section>
+<section class="card">
+<div class="legend"><h2>Run history</h2><span id="match" class="muted"></span></div>
+<div class="scroll"><table id="history"></table></div>
+<p class="muted" id="hint"></p>
+</section>
+<footer><span id="env"></span><a id="source">Raw measurements ↗</a></footer>
+</main>
+<script id="studies" type="application/json">[{"kind":"Reads","title":"1,000,000 rows · 1 thread · alternating","detail":"Open snapshot · index setup excluded","label":"Scaling","revision":"eb1c7ad","file":"embedded.json","rows":1000000,"ops":2097152,"repeats":4,"env":["Linux-7.2.15-1-omarchy-x86_64-with-glibc2.44","3.54.1","0.8.4"],"key":["Reads",[1,"alternating",1048576],1000000,2097152,["Linux-7.2.15-1-omarchy-x86_64-with-glibc2.44","3.54.1","0.8.4"]],"series":{"QEDB":{"rate":[3121960.6307913093,4550272.909959738,5246294.773921135]},"SQLite":{"rate":[1254485.7258302995,1843638.765231176,2873169.2076816736]},"Turso":{"rate":[730325.8901365587,810765.5897347243,969621.7371776503]},"Indexed":{"rate":[34404644.52989149,46045790.37222447,53443751.6231694]}}},{"kind":"Reads","title":"1,000,000 rows · 2 threads · alternating","detail":"Open snapshot · index setup excluded","label":"Scaling","revision":"eb1c7ad","file":"embedded.json","rows":1000000,"ops":2097152,"repeats":4,"env":["Linux-7.2.15-1-omarchy-x86_64-with-glibc2.44","3.54.1","0.8.4"],"key":["Reads",[2,"alternating",1048576],1000000,2097152,["Linux-7.2.15-1-omarchy-x86_64-with-glibc2.44","3.54.1","0.8.4"]],"series":{"QEDB":{"rate":[12597564.050381102,13060184.600643069,13830452.902368702]},"SQLite":{"rate":[6025095.078130482,7237384.215853471,7696644.557574839]},"Turso":{"rate":[1860730.660405435,1919725.188948919,2023318.4920734302]},"Indexed":{"rate":[112845577.31207435,135176015.64731067,182976417.03523955]}}},{"kind":"Reads","title":"1,000,000 rows · 4 threads · alternating","detail":"Open snapshot · index setup excluded","label":"Scaling","revision":"eb1c7ad","file":"embedded.json","rows":1000000,"ops":2097152,"repeats":4,"env":["Linux-7.2.15-1-omarchy-x86_64-with-glibc2.44","3.54.1","0.8.4"],"key":["Reads",[4,"alternating",1048576],1000000,2097152,["Linux-7.2.15-1-omarchy-x86_64-with-glibc2.44","3.54.1","0.8.4"]],"series":{"QEDB":{"rate":[21369607.14585368,23509302.67538894,29694831.751960978]},"SQLite":{"rate":[12138118.067662528,14313358.642868163,14837166.296731299]},"Turso":{"rate":[2480376.757178757,3499012.9702847097,3798539.818885852]},"Indexed":{"rate":[179175765.77777323,228424950.93222377,255995718.82159686]}}},{"kind":"Reads","title":"1,000,000 rows · 8 threads · alternating","detail":"Open snapshot · index setup excluded","label":"Scaling","revision":"eb1c7ad","file":"embedded.json","rows":1000000,"ops":2097152,"repeats":4,"env":["Linux-7.2.15-1-omarchy-x86_64-with-glibc2.44","3.54.1","0.8.4"],"key":["Reads",[8,"alternating",1048576],1000000,2097152,["Linux-7.2.15-1-omarchy-x86_64-with-glibc2.44","3.54.1","0.8.4"]],"series":{"QEDB":{"rate":[49770052.67957422,52741983.878092505,55767415.30435753]},"SQLite":{"rate":[24111804.253841806,27407863.600858193,27934691.63974079]},"Turso":{"rate":[6167526.269875435,6183696.201533147,6425600.47235066]},"Indexed":{"rate":[450128729.20290923,528733325.43358284,581219463.5929952]}}},{"kind":"Reads","title":"1,000,000 rows · 16 threads · alternating","detail":"Open snapshot · index setup excluded","label":"Scaling","revision":"eb1c7ad","file":"embedded.json","rows":1000000,"ops":2097152,"repeats":4,"env":["Linux-7.2.15-1-omarchy-x86_64-with-glibc2.44","3.54.1","0.8.4"],"key":["Reads",[16,"alternating",1048576],1000000,2097152,["Linux-7.2.15-1-omarchy-x86_64-with-glibc2.44","3.54.1","0.8.4"]],"series":{"QEDB":{"rate":[87102044.25767295,97690663.66911137,107771432.38305552]},"SQLite":{"rate":[41095195.16568981,45192257.56935383,46063372.7643394]},"Turso":{"rate":[8352345.35716917,8497635.209022319,8852795.889176078]},"Indexed":{"rate":[410608316.085575,598946364.9132547,714815444.7571559]}}},{"kind":"Reads","title":"1,000,000 rows · 32 threads · alternating","detail":"Open snapshot · index setup excluded","label":"Scaling","revision":"eb1c7ad","file":"embedded.json","rows":1000000,"ops":2097152,"repeats":4,"env":["Linux-7.2.15-1-omarchy-x86_64-with-glibc2.44","3.54.1","0.8.4"],"key":["Reads",[32,"alternating",1048576],1000000,2097152,["Linux-7.2.15-1-omarchy-x86_64-with-glibc2.44","3.54.1","0.8.4"]],"series":{"QEDB":{"rate":[116249118.49422128,131143784.82922089,135719677.95931748]},"SQLite":{"rate":[52563399.0960653,54788334.2641929,56177896.52947556]},"Turso":{"rate":[9094318.769760117,9287522.81411828,9994849.046277653]},"Indexed":{"rate":[750953573.8788793,820145089.0674801,854841201.419333]}}},{"kind":"Reads","title":"1,000,000 rows · 1 thread · random","detail":"Open snapshot · index setup excluded","label":"Random 1M","revision":"eb1c7ad","file":"embedded-random-1000000.json","rows":1000000,"ops":2097152,"repeats":4,"env":["Linux-7.2.15-1-omarchy-x86_64-with-glibc2.44","3.54.1","0.8.4"],"key":["Reads",[1,"random",1049933],1000000,2097152,["Linux-7.2.15-1-omarchy-x86_64-with-glibc2.44","3.54.1","0.8.4"]],"series":{"QEDB":{"rate":[6651014.162062323,7526791.664120008,7791958.3618414]},"SQLite":{"rate":[2290238.979436018,3626671.765751527,3837436.869017833]},"Turso":{"rate":[1210100.5771814475,1243064.5227799502,1282672.8376361034]},"Indexed":{"rate":[80794080.83129658,84139319.15722665,87922153.48971777]}}},{"kind":"Reads","title":"1,000,000 rows · 8 threads · random","detail":"Open snapshot · index setup excluded","label":"Random 1M","revision":"eb1c7ad","file":"embedded-random-1000000.json","rows":1000000,"ops":2097152,"repeats":4,"env":["Linux-7.2.15-1-omarchy-x86_64-with-glibc2.44","3.54.1","0.8.4"],"key":["Reads",[8,"random",1049933],1000000,2097152,["Linux-7.2.15-1-omarchy-x86_64-with-glibc2.44","3.54.1","0.8.4"]],"series":{"QEDB":{"rate":[53485349.59591776,53944772.86478779,58173671.0790015]},"SQLite":{"rate":[27710383.867631502,28447284.61998274,29790237.66397826]},"Turso":{"rate":[6122598.063847244,6169359.789025541,6300904.944169661]},"Indexed":{"rate":[407279145.2457636,455752755.208206,487963167.84972286]}}},{"kind":"Reads","title":"10,000,000 rows · 1 thread · random","detail":"Open snapshot · index setup excluded","label":"Random 10M","revision":"eb1c7ad","file":"embedded-random-10000000.json","rows":10000000,"ops":2097152,"repeats":4,"env":["Linux-7.2.15-1-omarchy-x86_64-with-glibc2.44","3.54.1","0.8.4"],"key":["Reads",[1,"random",1049933],10000000,2097152,["Linux-7.2.15-1-omarchy-x86_64-with-glibc2.44","3.54.1","0.8.4"]],"series":{"QEDB":{"rate":[2282766.5639673593,2506946.4459346468,2628299.3718397436]},"SQLite":{"rate":[1006051.8304983943,1131229.7160622377,1158359.4016699463]},"Turso":{"rate":[567732.412697176,682500.4382640255,689624.2459498452]},"Indexed":{"rate":[40174021.16923598,40943744.054118514,42603281.80355366]}}},{"kind":"Reads","title":"10,000,000 rows · 8 threads · random","detail":"Open snapshot · index setup excluded","label":"Random 10M","revision":"eb1c7ad","file":"embedded-random-10000000.json","rows":10000000,"ops":2097152,"repeats":4,"env":["Linux-7.2.15-1-omarchy-x86_64-with-glibc2.44","3.54.1","0.8.4"],"key":["Reads",[8,"random",1049933],10000000,2097152,["Linux-7.2.15-1-omarchy-x86_64-with-glibc2.44","3.54.1","0.8.4"]],"series":{"QEDB":{"rate":[20325794.706170402,20433332.284459326,21085334.630119808]},"SQLite":{"rate":[8290984.542277305,8926115.484423984,9246369.877942435]},"Turso":{"rate":[4417526.751062204,4429783.124528784,4660820.700946672]},"Indexed":{"rate":[207969153.37897614,289772764.56411946,308043751.0869616]}}},{"kind":"Writes","title":"1 update per transaction","detail":"48 synchronous commits","label":"Packed WAL","revision":"0bc7369","file":"embedded-writes.json","rows":4096,"ops":48,"repeats":5,"env":["Linux-7.2.15-1-omarchy-x86_64-with-glibc2.44","3.54.1","0.8.4"],"key":["Writes",[1],4096,48,["Linux-7.2.15-1-omarchy-x86_64-with-glibc2.44","3.54.1","0.8.4"]],"series":{"QEDB":{"rate":[194.39179430442005,195.84213999056473,196.80684421385644],"bytes":[196608,196608,196608]},"SQLite":{"rate":[190.68432165659485,191.8104766714524,193.27204080997123],"bytes":[197760,197760,197760]},"Turso":{"rate":[148.16056757053903,190.95375976734448,191.1529972461424],"bytes":[197760,197760,197760]},"Indexed":{"rate":[182.2129516996437,195.02947236629032,198.0926680472515],"bytes":[196608,196608,196608]},"write-9840caa":{"rate":[194.17304020118982,196.64642464844945,198.69775889749832],"bytes":[196608,196608,196608]}}},{"kind":"Writes","title":"32 updates per transaction","detail":"48 synchronous commits","label":"Packed WAL","revision":"0bc7369","file":"embedded-writes.json","rows":4096,"ops":1536,"repeats":5,"env":["Linux-7.2.15-1-omarchy-x86_64-with-glibc2.44","3.54.1","0.8.4"],"key":["Writes",[32],4096,1536,["Linux-7.2.15-1-omarchy-x86_64-with-glibc2.44","3.54.1","0.8.4"]],"series":{"QEDB":{"rate":[5513.318170224747,6191.449535635238,6254.8369364621485],"bytes":[196608,196608,196608]},"SQLite":{"rate":[5335.50516182509,5919.5047020926595,5995.944071738661],"bytes":[1895200,1895200,1895200]},"Turso":{"rate":[5181.188593807606,5540.405408344652,6031.88499174533],"bytes":[1895200,1895200,1895200]},"Indexed":{"rate":[5506.190786671628,5783.738995222202,6200.541072293235],"bytes":[196608,196608,196608]},"write-9840caa":{"rate":[5137.484658412207,5702.608943591693,5949.816366819938],"bytes":[4165632,4165632,4165632]}}},{"kind":"Writes","title":"128 updates per transaction","detail":"48 synchronous commits","label":"Packed WAL","revision":"0bc7369","file":"embedded-writes.json","rows":4096,"ops":6144,"repeats":5,"env":["Linux-7.2.15-1-omarchy-x86_64-with-glibc2.44","3.54.1","0.8.4"],"key":["Writes",[128],4096,6144,["Linux-7.2.15-1-omarchy-x86_64-with-glibc2.44","3.54.1","0.8.4"]],"series":{"QEDB":{"rate":[24725.55827555924,24938.647638998074,25026.73398168352],"bytes":[196608,196608,196608]},"SQLite":{"rate":[23286.204957694434,23947.112801378156,24039.024445211184],"bytes":[1977600,1977600,1977600]},"Turso":{"rate":[22604.000254648192,23134.646208942017,23307.858395443174],"bytes":[1977600,1977600,1977600]},"Indexed":{"rate":[23991.3539283956,24884.45284634945,24984.61020801636],"bytes":[196608,196608,196608]},"write-9840caa":{"rate":[23091.900460664245,23302.00783434439,23444.165843586547],"bytes":[6332416,6332416,6332416]}}},{"kind":"Mixed","title":"8 clients · 95% reads","detail":"Group limit 64","label":"Grouped","revision":"3bb04e1","file":"embedded-mixed.json","rows":4096,"ops":5120,"repeats":5,"env":["Linux-7.2.15-1-omarchy-x86_64-with-glibc2.44","3.54.1","0.8.4"],"key":["Mixed",[8,95,64],4096,5120,["Linux-7.2.15-1-omarchy-x86_64-with-glibc2.44","3.54.1","0.8.4"]],"series":{"QEDB":{"rate":[13632.702836891705,16087.552684692677,16280.597937011664],"p50":[10050220,10086899,13469476],"p99":[10388264,10748240,15703759],"group":[4.063492063492063,4.063492063492063,4.571428571428571]},"SQLite":{"rate":[10989.089812710667,15287.586205004136,15560.429204899116],"p50":[10288257,10457074,14443504],"p99":[11248328,12510838,29525497],"group":[4.0,4.0,4.338983050847458]},"Turso":{"rate":[10995.85177196648,14994.565685318908,15307.990795113785],"p50":[10335145,10465209,14361791],"p99":[11132642,15977974,17652296],"group":[4.0,4.0,4.0]},"Indexed":{"rate":[12937.908105874612,16191.78199324005,20681.42266246221],"p50":[7013111,10282485,13480527],"p99":[10569004,11857571,15457297],"group":[4.129032258064516,4.19672131147541,5.224489795918367]},"Serial":{"rate":[2989.882223955102,3910.8720658457946,3936.1088505071893],"p50":[40268978,40578949,52354627],"p99":[41587642,49069753,72934237],"group":[1.0,1.0,1.0]}}},{"kind":"Mixed","title":"8 clients · 50% reads","detail":"Group limit 64","label":"Grouped","revision":"3bb04e1","file":"embedded-mixed.json","rows":4096,"ops":512,"repeats":5,"env":["Linux-7.2.15-1-omarchy-x86_64-with-glibc2.44","3.54.1","0.8.4"],"key":["Mixed",[8,50,64],4096,512,["Linux-7.2.15-1-omarchy-x86_64-with-glibc2.44","3.54.1","0.8.4"]],"series":{"QEDB":{"rate":[1589.044713586065,1626.5033226985006,1691.8467545564754],"p50":[10095485,10113379,10187558],"p99":[10527376,10773608,11503687],"group":[4.063492063492063,4.129032258064516,4.338983050847458]},"SQLite":{"rate":[1510.9993834620816,1551.571266675963,1588.5712623387928],"p50":[10301150,10478194,10522516],"p99":[10916416,11596541,20029807],"group":[4.063492063492063,4.129032258064516,4.129032258064516]},"Turso":{"rate":[1499.3164142074545,1543.4318667572393,1558.3170828050984],"p50":[10305990,10402160,10641640],"p99":[10808723,11652096,15606687],"group":[4.0,4.063492063492063,4.129032258064516]},"Indexed":{"rate":[1556.5708559201291,1604.214904212986,1724.1700037550536],"p50":[10061422,10095555,10192437],"p99":[10242411,10870249,15620202],"group":[4.063492063492063,4.063492063492063,4.413793103448276]},"Serial":{"rate":[381.9385867369662,390.6336476333006,397.269232438436],"p50":[40176955,40372643,41383349],"p99":[41531637,43723340,88272600],"group":[1.0,1.0,1.0]}}},{"kind":"Mixed","title":"32 clients · 95% reads","detail":"Group limit 64","label":"Grouped","revision":"3bb04e1","file":"embedded-mixed.json","rows":4096,"ops":20480,"repeats":5,"env":["Linux-7.2.15-1-omarchy-x86_64-with-glibc2.44","3.54.1","0.8.4"],"key":["Mixed",[32,95,64],4096,20480,["Linux-7.2.15-1-omarchy-x86_64-with-glibc2.44","3.54.1","0.8.4"]],"series":{"QEDB":{"rate":[65764.18953184191,83965.29242159445,87794.77734162036],"p50":[5584570,5599548,10124559],"p99":[10395127,10661808,10791671],"group":[16.78688524590164,21.333333333333332,22.26086956521739]},"SQLite":{"rate":[60795.504305446775,61992.24364428911,62669.33764526121],"p50":[10390629,10479746,10520051],"p99":[10904924,11049065,11106493],"group":[16.253968253968253,16.253968253968253,16.516129032258064]},"Turso":{"rate":[58488.63978262423,59416.497041464616,60655.104508508135],"p50":[10474787,10533647,10571017],"p99":[11267634,11745191,20243078],"group":[16.0,16.253968253968253,16.253968253968253]},"Indexed":{"rate":[69738.05524938177,82451.08724118139,103694.9440162997],"p50":[5569982,5656925,5743829],"p99":[10281313,10684650,11353405],"group":[17.655172413793103,20.897959183673468,26.94736842105263]},"Serial":{"rate":[3832.383173891435,3883.93967245443,3916.3194448062477],"p50":[162759419,163352923,164659094],"p99":[165890233,184388477,241899480],"group":[1.0,1.0,1.0]}}},{"kind":"Mixed","title":"32 clients · 50% reads","detail":"Group limit 64","label":"Grouped","revision":"3bb04e1","file":"embedded-mixed.json","rows":4096,"ops":2048,"repeats":5,"env":["Linux-7.2.15-1-omarchy-x86_64-with-glibc2.44","3.54.1","0.8.4"],"key":["Mixed",[32,50,64],4096,2048,["Linux-7.2.15-1-omarchy-x86_64-with-glibc2.44","3.54.1","0.8.4"]],"series":{"QEDB":{"rate":[8783.222189476224,9788.537853504225,10600.787246139033],"p50":[5553642,5603675,5639093],"p99":[10220860,10662289,11188977],"group":[22.26086956521739,25.6,27.675675675675677]},"SQLite":{"rate":[6852.186447377607,7761.305152898375,8201.03347117263],"p50":[5957229,6100938,6148969],"p99":[10877923,11872980,15736150],"group":[18.618181818181817,20.48,23.272727272727273]},"Turso":{"rate":[7499.074699132582,7609.470811279383,7793.937961821745],"p50":[5893339,6128110,6405901],"p99":[11004591,11170603,12250629],"group":[20.07843137254902,20.48,21.333333333333332]},"Indexed":{"rate":[7571.048971200913,9630.403228133733,9705.20289814229],"p50":[5562588,5595179,5684928],"p99":[10301492,11043975,14488028],"group":[19.32075471698113,24.975609756097562,26.94736842105263]},"Serial":{"rate":[372.13140769100653,384.8015128354233,390.80787700334963],"p50":[163534493,164792273,169690394],"p99":[173531823,189472647,215274165],"group":[1.0,1.0,1.0]}}},{"kind":"Mixed","title":"1 client · 95% reads","detail":"Group limit 64","label":"Adaptive","revision":"c3d8a2d","file":"embedded-mixed-adaptive.json","rows":4096,"ops":640,"repeats":5,"env":["Linux-7.2.15-1-omarchy-x86_64-with-glibc2.44","3.54.1","0.8.4"],"key":["Mixed",[1,95,64],4096,640,["Linux-7.2.15-1-omarchy-x86_64-with-glibc2.44","3.54.1","0.8.4"]],"series":{"QEDB":{"rate":[2720.526378325784,3428.31751268365,3516.9383029833007],"p50":[5848014,5902746,5940337],"p99":[6984106,8157217,27268540],"group":[1.0,1.0,1.0]},"SQLite":{"rate":[3217.72436811171,3231.0762164079333,3298.413816502993],"p50":[5894141,6125695,6249227],"p99":[7583431,9058959,10644364],"group":[1.0,1.0,1.0]},"Turso":{"rate":[2796.3021996818516,3245.6919917514997,3267.3645788038534],"p50":[6064700,6175689,6188974],"p99":[6849783,9299100,43206378],"group":[1.0,1.0,1.0]},"Indexed":{"rate":[1737.577946660701,3139.994732070088,3600.222414990381],"p50":[5303442,5848916,5987035],"p99":[7253311,11247717,188632615],"group":[1.0,1.0,1.0]},"Adaptive 250 µs":{"rate":[2933.918743029995,3480.7390801220236,3606.1828771743017],"p50":[5605799,5870135,5985853],"p99":[6986791,7485567,15041867],"group":[1.0,1.0,1.0]}}},{"kind":"Mixed","title":"1 client · 50% reads","detail":"Group limit 64","label":"Adaptive","revision":"c3d8a2d","file":"embedded-mixed-adaptive.json","rows":4096,"ops":64,"repeats":5,"env":["Linux-7.2.15-1-omarchy-x86_64-with-glibc2.44","3.54.1","0.8.4"],"key":["Mixed",[1,50,64],4096,64,["Linux-7.2.15-1-omarchy-x86_64-with-glibc2.44","3.54.1","0.8.4"]],"series":{"QEDB":{"rate":[289.66492606861726,309.1368178404635,349.1917455087067],"p50":[5900352,6370584,6835046],"p99":[8154052,8323900,8799462],"group":[1.0,1.0,1.0]},"SQLite":{"rate":[284.4268276787976,299.05586055541096,332.5121080907085],"p50":[6186649,6682590,6743695],"p99":[8144994,8604517,10256566],"group":[1.0,1.0,1.0]},"Turso":{"rate":[275.35403009814877,323.07436923616393,327.7692623209618],"p50":[6140613,6296936,7304808],"p99":[7631120,8152018,10269912],"group":[1.0,1.0,1.0]},"Indexed":{"rate":[290.21976882925225,323.0129419778514,337.0019293149827],"p50":[5810464,5974321,6852679],"p99":[8416083,11367221,19423189],"group":[1.0,1.0,1.0]},"Adaptive 250 µs":{"rate":[294.2100947390983,321.8549255719788,369.1279259314364],"p50":[4919312,5974241,6768712],"p99":[7378696,8859526,14209194],"group":[1.0,1.0,1.0]}}},{"kind":"Mixed","title":"8 clients · 95% reads","detail":"Group limit 64","label":"Adaptive","revision":"c3d8a2d","file":"embedded-mixed-adaptive.json","rows":4096,"ops":5120,"repeats":5,"env":["Linux-7.2.15-1-omarchy-x86_64-with-glibc2.44","3.54.1","0.8.4"],"key":["Mixed",[8,95,64],4096,5120,["Linux-7.2.15-1-omarchy-x86_64-with-glibc2.44","3.54.1","0.8.4"]],"series":{"QEDB":{"rate":[16479.138098334693,18945.160826839343,21521.922678112733],"p50":[6202078,6427361,10656507],"p99":[11932842,14818859,16816377],"group":[4.923076923076923,5.688888888888889,6.095238095238095]},"SQLite":{"rate":[13856.080941249424,14358.494304347076,14666.210329823849],"p50":[11081585,11699825,11853293],"p99":[12306383,16388514,19828649],"group":[4.063492063492063,4.654545454545454,4.7407407407407405]},"Turso":{"rate":[14113.808141925676,14606.809160939949,16493.733521648817],"p50":[8243679,11253026,11816625],"p99":[14814379,18391232,21223417],"group":[4.19672131147541,4.923076923076923,5.019607843137255]},"Indexed":{"rate":[16245.072091489352,19096.35353861063,21531.382126122637],"p50":[6196939,6361988,10579082],"p99":[11692742,12928210,33908641],"group":[4.413793103448276,5.446808510638298,6.2439024390243905]},"Adaptive 250 µs":{"rate":[21685.79279469797,22388.47981181363,26049.616643767597],"p50":[6070011,6462437,6513673],"p99":[11772812,13205541,14129815],"group":[7.111111111111111,7.314285714285714,7.529411764705882]}}},{"kind":"Mixed","title":"8 clients · 50% reads","detail":"Group limit 64","label":"Adaptive","revision":"c3d8a2d","file":"embedded-mixed-adaptive.json","rows":4096,"ops":512,"repeats":5,"env":["Linux-7.2.15-1-omarchy-x86_64-with-glibc2.44","3.54.1","0.8.4"],"key":["Mixed",[8,50,64],4096,512,["Linux-7.2.15-1-omarchy-x86_64-with-glibc2.44","3.54.1","0.8.4"]],"series":{"QEDB":{"rate":[1682.5684667917885,1828.7473932581042,2246.4375120806344],"p50":[6038402,6269786,10483032],"p99":[13741977,16996685,38113201],"group":[4.830188679245283,5.953488372093023,6.564102564102564]},"SQLite":{"rate":[955.8531244154034,1658.8648073198394,1799.3464309868655],"p50":[6708559,7090736,11377120],"p99":[13514049,14628411,227701479],"group":[4.413793103448276,5.224489795918367,5.565217391304348]},"Turso":{"rate":[1356.2639995848137,1610.5515030070837,1640.321044275536],"p50":[6986731,8550175,11493558],"p99":[14192923,15127848,39744953],"group":[4.413793103448276,5.12,5.333333333333333]},"Indexed":{"rate":[1839.9267599903872,2020.751069047371,2049.6320892385475],"p50":[6017021,6493726,6544802],"p99":[11954443,13034820,17306436],"group":[5.688888888888889,5.818181818181818,6.2439024390243905]},"Adaptive 250 µs":{"rate":[2101.3811672479583,2271.548191194348,2575.7991275929344],"p50":[6214192,6277610,6448922],"p99":[8094410,12544210,22777582],"group":[6.918918918918919,7.529411764705882,7.757575757575758]}}},{"kind":"Mixed","title":"32 clients · 95% reads","detail":"Group limit 64","label":"Adaptive","revision":"c3d8a2d","file":"embedded-mixed-adaptive.json","rows":4096,"ops":20480,"repeats":5,"env":["Linux-7.2.15-1-omarchy-x86_64-with-glibc2.44","3.54.1","0.8.4"],"key":["Mixed",[32,95,64],4096,20480,["Linux-7.2.15-1-omarchy-x86_64-with-glibc2.44","3.54.1","0.8.4"]],"series":{"QEDB":{"rate":[74679.41354796216,86859.64807939895,90540.23950643155],"p50":[5701780,5945928,6515777],"p99":[11200237,12830497,19083250],"group":[23.272727272727273,25.6,25.6]},"SQLite":{"rate":[59518.76313314348,62914.42148760965,67132.79003872123],"p50":[7497379,7963193,10974624],"p99":[12542536,15952165,25440239],"group":[19.32075471698113,20.897959183673468,21.333333333333332]},"Turso":{"rate":[63019.337576048696,64557.825814229036,71856.00135920118],"p50":[6490049,7316840,7842156],"p99":[12988313,16541861,20874251],"group":[19.692307692307693,21.333333333333332,22.26086956521739]},"Indexed":{"rate":[77109.82815702047,95409.54580145961,100859.88121276739],"p50":[5751964,5868262,6297818],"p99":[11027493,12473066,15759974],"group":[23.272727272727273,26.256410256410255,28.444444444444443]},"Adaptive 250 µs":{"rate":[81734.53224961484,94133.97255448649,102814.84143481485],"p50":[6032801,6448722,6853010],"p99":[10894605,12016459,15916267],"group":[26.94736842105263,29.257142857142856,30.11764705882353]}}},{"kind":"Mixed","title":"32 clients · 50% reads","detail":"Group limit 64","label":"Adaptive","revision":"c3d8a2d","file":"embedded-mixed-adaptive.json","rows":4096,"ops":2048,"repeats":5,"env":["Linux-7.2.15-1-omarchy-x86_64-with-glibc2.44","3.54.1","0.8.4"],"key":["Mixed",[32,50,64],4096,2048,["Linux-7.2.15-1-omarchy-x86_64-with-glibc2.44","3.54.1","0.8.4"]],"series":{"QEDB":{"rate":[6327.425477750052,9580.010021775719,10560.632362415367],"p50":[5659330,5804382,7163703],"p99":[10826947,12076072,32275957],"group":[21.333333333333332,26.256410256410255,27.675675675675677]},"SQLite":{"rate":[6618.465023616351,8085.282549673639,8535.893318872108],"p50":[5977016,6165881,7008733],"p99":[11636887,13251427,30421287],"group":[22.26086956521739,23.272727272727273,24.975609756097562]},"Turso":{"rate":[6904.915959300227,7682.362979617085,7824.534388435118],"p50":[6254497,6418975,7116324],"p99":[11764086,12550872,15396562],"group":[20.48,21.78723404255319,23.272727272727273]},"Indexed":{"rate":[6352.571837622817,9694.994250082585,10325.887895898915],"p50":[5583618,5781469,6132047],"p99":[10529660,11545155,44679773],"group":[24.38095238095238,26.94736842105263,27.675675675675677]},"Adaptive 250 µs":{"rate":[9894.264230287841,10194.286880712378,11284.503395370974],"p50":[5380206,5978318,6368661],"p99":[10631170,11114697,11725333],"group":[29.257142857142856,30.11764705882353,31.03030303030303]}}}]</script>
+<script>
+'use strict'
+const $ = id => document.getElementById(id)
+const studies = JSON.parse($('studies').textContent)
+const metrics = {rate:'Throughput',p50:'Write p50',p99:'Write p99',group:'Writes per group',bytes:'Log growth'}
+const fmt = n => n.toLocaleString('en-US',{maximumFractionDigits:0})
+const names = {QEDB:'QEDB',Indexed:'QEDB + index',Serial:'QEDB serial'}
+const name = key => names[key] || (key.startsWith('Adaptive') ? 'QEDB · '+key : key)
+const color = key => key.startsWith('Adaptive')?'#05ae83':({QEDB:'#186553',Indexed:'#65b8a2',SQLite:'#658bd8',Turso:'#d5a251'}[key] || '#94a5ac')
+const key = item => JSON.stringify(item.key)
+function node(parent,tag,text='',cls=''){
+    const el=document.createElement(tag)
+    el.textContent=text
+    el.className=cls
+    parent.append(el)
+    return el
+}
+function options(id,items,selected){
+    const el=$(id)
+    el.replaceChildren(...items.map(([v,t])=>new Option(t,v)))
+    if(items.some(([v])=>v===selected)) el.value=selected
+}
+function scenarios(kind,preview){
+    document.querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.kind===kind))
+    const choices=new Map()
+    for(const s of studies) if(s.kind===kind) choices.set(key(s),s.title)
+    const best=[...choices].find(([,label])=>label==='32 clients · 95% reads')
+    const labels=[...choices.values()]
+    const items=[...choices].map(([k,label])=>{
+        if(labels.filter(t=>t===label).length===1) return [k,label]
+        const study=studies.find(s=>key(s)===k)
+        return [k,label+' · '+fmt(study.ops)+' ops · '+study.label]
+    })
+    options('workload',items,preview?key(preview):best?.[0])
+    runs()
+}
+function matching(){return studies.filter(s=>key(s)===$('workload').value)}
+function runs(){
+    const all=matching()
+    options('run',all.map((s,i)=>[String(i),s.label+' · '+s.revision]),String(all.length-1))
+    options('metric',Object.keys(all[0].series.QEDB).map(k=>[k,metrics[k]]),$('metric').value)
+    draw()
+}
+function draw(){
+    const all=matching(), s=all[Number($('run').value)], m=$('metric').value
+    const units={rate:{Reads:'queries/s',Mixed:'operations/s',Writes:'updates/s'}[s.kind],p50:'ms',p99:'ms',group:'writes',bytes:'KiB'}
+    const value=n=>m==='rate'?fmt(n):(n/({bytes:1024,group:1}[m]||1e6)).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2})
+    const rows=Object.entries(s.series).map(([id,v])=>[id,...v[m]])
+    const max=Math.max(...rows.map(r=>r[3]))
+    const width=n=>100*n/max+'%'
+    $('title').textContent=metrics[m]+' · '+units[m]
+    $('info').textContent=[fmt(s.rows)+' rows',fmt(s.ops)+' operations per trial',s.repeats+' trials',s.detail].join('  ·  ')
+    $('plot').replaceChildren()
+    for(const [id,lo,mid,hi] of rows.sort((a,b)=>(['rate','group'].includes(m)?1:-1)*(b[2]-a[2]))){
+        const line=node($('plot'),'div','','line')
+        node(line,'span',name(id),'name')
+        const track=node(line,'div','','track')
+        Object.assign(node(track,'div','','bar').style,{width:width(mid),background:color(id)})
+        Object.assign(node(track,'div','','range').style,{left:width(lo),width:width(hi-lo)})
+        node(track,'div','','dot').style.left=width(mid)
+        node(line,'strong',value(mid),'value')
+        node(line,'span',value(lo)+' – '+value(hi),'spread')
+    }
+    const alt=rows.find(r=>r[0].startsWith('Adaptive'))
+    $('summary').textContent=alt ? name(alt[0])+' reached '+value(alt[2])+' '+units[m]+'. Immediate grouping measured '+value(s.series.QEDB[m][1])+' '+units[m]+'.' :
+        {Reads:'Each lookup uses a prepared statement on an open snapshot. Index construction is excluded.',
+         Writes:'WAL file growth excludes header rewrites. Each batch ends in a synchronized commit.',
+         Mixed:'QEDB shares syncs across transactions. SQLite and Turso batch writes in the application.'}[s.kind]
+    $('match').textContent=all.length+' matching '+(all.length===1?'study':'studies')+' · '+units[m]
+    const table=$('history')
+    table.replaceChildren()
+    const columns=[...new Set(all.flatMap(item=>Object.keys(item.series)))]
+    const tr=node(node(table,'thead'),'tr')
+    for(const title of ['Study',...columns.map(name)])node(tr,'th',title)
+    const body=node(table,'tbody')
+    for(const r of all){
+        const row=node(body,'tr','',r===s?'selected':'')
+        node(row,'td',r.label+' · '+r.revision)
+        for(const c of columns)node(row,'td',r.series[c]?value(r.series[c][m][1]):'—')
+    }
+    $('hint').textContent='History matches the workload settings, platform and engine versions recorded in each file. Host load can vary. A dash marks an unmeasured variant.'
+    $('env').textContent='SQLite '+s.env[1]+(s.env[2]?' · Turso '+s.env[2]:'')+' · '+s.env[0].split('-')[0]
+    $('source').hidden=s.revision==='local'
+    $('source').href='https://github.com/relationalproof/qedb/blob/main/results/'+encodeURIComponent(s.file)
+}
+document.querySelectorAll('button').forEach(b=>b.onclick=()=>scenarios(b.dataset.kind))
+$('workload').onchange=runs
+$('metric').onchange=$('run').onchange=draw
+const preview=studies.find(s=>s.revision==='local')
+scenarios(preview?.kind||'Mixed',preview)
+</script>
+</html>

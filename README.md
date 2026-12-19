@@ -87,8 +87,9 @@ flag on reopen. Use a private directory for the local Unix socket.
 Run `./test.sh` on Linux with Python 3.11+ and its SQLite module. The build
 checks [Rattle contracts](src/layout.rt) for page operations, signed sum
 bounds, delta record layout, recovery decisions, key versions,
-read interval merging, signed counter arithmetic and point index offsets.
-Ten deliberately broken variants must fail verification. The proofs cover
+read interval merging, signed counter arithmetic, point index offsets
+and adaptive wait budgets. Eleven deliberately broken variants must
+fail verification. The proofs cover
 specific properties. They do not establish correctness of the entire engine.
 
 The [compatibility goal](GOAL.md) requires every declared case to match
@@ -98,6 +99,16 @@ suite. The [session tests](sessions.py) also cover concurrent conflicts,
 rollback, forced short writes and reopening after process death.
 
 ## Performance
+
+Download the [offline dashboard](results/dashboard.html) and open the
+file in a browser to compare throughput, write latency and group sizes
+across runs. The [benchmark index](results/README.md) includes the
+commands for adding local measurements.
+
+With eight clients and equal reads and writes, [adaptive group commit](results/embedded-mixed-adaptive.md)
+raised median throughput from 1,829 to **2,272 operations/s**. Write
+p99 fell from 17.00 ms to 12.54 ms. This study used a 250 µs collection
+cap. Write p50 rose in some cases. Immediate grouping remains the default.
 
 In the [embedded mixed benchmark](results/embedded-mixed.md) with 32
 clients and 95% point reads, QEDB handled **83,965 operations/s**,

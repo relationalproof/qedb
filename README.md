@@ -108,7 +108,19 @@ file in a browser to compare throughput, write latency and group sizes
 across runs. The [benchmark index](results/README.md) includes the
 commands for adding local measurements.
 
-The embedded writer now [checks for queued writes before WAL sync](results/wal-refill.md).
+With 1,024 random increments per transaction on 65,536 rows,
+[packing updates across WAL frames](results/multiframe.md) reduced file
+growth over 48 commits from **47.78 MiB to 1.31 MiB**. The direct writer
+reached **167,247 updates/s**, up 50.3% in a seven-trial comparison.
+SQLite handled 98,918 and Turso 94,380. QEDB used typed edits and the
+controls used prepared SQL. The smaller 128-update case was 0.9% slower.
+
+With 32 clients splitting reads and writes equally, the optional
+[embedded pipeline](results/pipelined.md) handled **9,543 operations/s**.
+Immediate grouping handled 8,413 and adaptive grouping 9,386. The ranges
+overlap. Adaptive grouping led the other three mixes.
+
+An earlier study measured [checking for queued writes before WAL sync](results/wal-refill.md).
 With 32 clients and equal reads and writes on 4,096 rows, immediate
 grouping handled **7,971 operations/s**, up from 5,212. SQLite handled
 5,334 and Turso 5,408. The trial ranges overlap. With 95% reads the

@@ -32,6 +32,17 @@ Commit the samples, manifest and refreshed dashboard together.
 
 ## Studies
 
+The [multi-frame WAL study](multiframe.md) compares the previous and
+current direct writer, grouped and pipelined submissions, an index,
+SQLite and Turso. In **Writes**, select 1,024 updates per transaction
+on 65,536 rows and choose **Multi-frame WAL**. Compare file growth and
+throughput with the 128-update control at 6,144 total operations.
+
+The [embedded pipeline study](pipelined.md) measures preparing a
+transaction while a previous group syncs. Choose **Pipelined** under
+**Mixed** with 96 writes per client, or under **Writes** for a separate
+sync per transaction and two outstanding requests.
+
 The [WAL group study](wal-refill.md) compares accepting queued requests
 during execution with closing the batch before its first edit. Choose
 **WAL timing** for submission delays, sync and reader publication.

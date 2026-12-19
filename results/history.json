@@ -64,5 +64,15 @@
   ["split-5.json", "Split batches limit 5", "dbc54d9"],
   ["split-48.json", "Split batches limit 48", "dbc54d9"],
   ["split-64.json", "Split batches limit 64", "dbc54d9"],
-  ["split-tmpfs.json", "Split batches tmpfs", "dbc54d9"]
+  ["split-tmpfs.json", "Split batches tmpfs", "dbc54d9"],
+  ["admit-small-prior.json", "Reverse fill limit 5", "7f4284b"],
+  ["admit-small.json", "Queue handoff limit 5", "5f1de83"],
+  ["admit-disk-prior.json", "Reverse fill limit 48", "7f4284b"],
+  ["admit-disk.json", "Queue handoff limit 48", "5f1de83"],
+  ["admit-cpu-prior.json", "Reverse fill tmpfs", "7f4284b"],
+  ["admit-cpu.json", "Queue handoff tmpfs", "5f1de83"],
+  ["admit-repeat-prior.json", "Reverse fill limit 48 repeat", "7f4284b"],
+  ["admit-repeat.json", "Queue handoff limit 48 repeat", "5f1de83"],
+  ["admit-single-prior.json", "Reverse fill single request", "7f4284b"],
+  ["admit-single.json", "Queue handoff single request", "5f1de83"]
 ]

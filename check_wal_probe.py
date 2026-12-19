@@ -11,6 +11,7 @@ import dashboard
 import inline_probe
 import pipeline_order
 import pipeline_probe
+import shared_bench
 from burst_probe import observations
 from direct_io import sync_count
 from frame_io import barriers, parse_trace
@@ -216,6 +217,43 @@ def ready_dashboard():
     print("PASS separate ready transaction history and updates per publication")
 
 
+def paired_producers():
+    order = []
+    def trial(folder, mode, workers, width, limit, rounds, rows, runner):
+        order.append((mode, runner.name))
+        return dict(ns=100 if runner.name == "old" else 200, groups=rounds)
+
+    with tempfile.TemporaryDirectory() as tmp, patch.object(shared_bench, "trial", trial), \
+            patch.object(shared_bench.subprocess, "run"), patch.object(shared_bench, "seed_native"), \
+            patch.object(shared_bench, "make_trace"), patch.object(shared_bench, "save_oracle"), \
+            redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+        folder = Path(tmp)
+        prior, old, new = folder / "old", folder / "old.json", folder / "new.json"
+        prior.touch()
+        args = ["--batch", "--workers", "1", "--widths", "3", "--limit", "5",
+                "--directory", tmp, "--json", str(new), "--prior", str(prior)]
+        for extra in ([], ["--prior-json", str(new)], ["--prior-json", str(old), "--repeats", "6"]):
+            try:
+                shared_bench.main(args + extra)
+            except SystemExit as error:
+                assert error.code == 2
+            else:
+                raise AssertionError("accepted an incomplete producer pair")
+        shared_bench.main(args + ["--prior-json", str(old), "--repeats", "12"])
+        for path, other, ns in ((old, new, 100), (new, old, 200)):
+            study = json.loads(path.read_text())
+            assert study["paired_with"] == other.name
+            for runs in study["samples"][0]["results"].values():
+                assert len(runs) == 12 and all(run["ns"] == ns for run in runs)
+        assert len(order) == 144
+        for (a, first), (b, second) in zip(order[::2], order[1::2]):
+            assert a == b and {first, second} == {"old", shared_bench.MIXED.name}
+        # Each policy starts in each position once per executable.
+        for pos in range(6):
+            assert len(set(order[2*pos::12])) == 12
+    print("PASS paired producer order, prior labels, distinct outputs and complete rotations")
+
+
 def producer_dashboard():
     # With three transactions per producer, a five-slot publication
     # cannot hold two whole submissions. Separate receipts can split.
@@ -269,6 +307,7 @@ def producer_dashboard():
 
 
 def main():
+    paired_producers()
     producer_dashboard()
     inline_dashboard()
     ready_dashboard()

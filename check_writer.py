@@ -250,7 +250,7 @@ def compact_recovery(tmp):
 
 
 def producer_rounds(tmp):
-    from shared_bench import BATCH_MODES, make_trace, save_oracle, seed_native, trial
+    from shared_bench import ADAPTIVE_MODES, BATCH_MODES, make_trace, save_oracle, seed_native, trial
 
     folder = tmp / "producer-rounds"
     folder.mkdir()
@@ -264,6 +264,14 @@ def producer_rounds(tmp):
                 assert sample["groups"] == workers * 3
             if workers == 1 and not mode.startswith("separate"):
                 assert sample["growth"] == ((width + 168) // 169) * 4096 * 3
+    for workers, width, limit in [(1, 128, 2048), (4, 170, 339), (4, 128, 2048)]:
+        save_oracle(folder / "oracle", make_trace(folder / "trace", workers, 256, 3 * width, 0))
+        for mode in ADAPTIVE_MODES.values():
+            sample = trial(folder, mode, workers, width, limit, 3, 256, adaptive_us=250, gap_us=1000)
+            assert sample["ns"] >= 2_000_000
+            if workers == 1 or 2 * width > limit:
+                assert sample["groups"] == workers * 3
+    print("PASS adaptive shared receipts, synchronized bursts and multi-frame reopen")
     print("PASS producer rounds, individual, shared and split batch receipts, WAL frames and reopen")
 
 

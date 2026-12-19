@@ -340,6 +340,9 @@ def producer_frames():
             measure.return_value = (100, 4, 20, 60, 4, 64, 2)
             sample = shared_bench.sql_trial(folder, "sqlite", 2, 128, 170, 2, 256, "control")
             assert sample["groups"] == 4 and measure.call_args.args[0][-3:] == ["2", "170", "128"]
+            measure.return_value = (2_000_000, 4, 10, 20, 4, 1, 1)
+            shared_bench.sql_trial(folder, "sqlite", 2, 128, 170, 2, 256, "control", gap_us=1500)
+            assert measure.call_args.args[0][-4:] == ["2", "170", "128", "1500"]
             measure.return_value = (100, 4, 20, 60, 3, 64, 2)
             try:
                 shared_bench.sql_trial(folder, "sqlite", 2, 128, 170, 2, 256, "control")

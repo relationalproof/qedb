@@ -19,12 +19,19 @@ MODES = {"Separate": "separate", "Shared": "shared",
 
 BATCH_MODES = {**MODES, "Batch": "batch", "Batch pipeline": "batch-pipeline"}
 
+ADAPTIVE_MODES = {"Shared": "shared", "Shared pipeline": "shared-pipeline",
+                  "Shared adaptive": "shared-adaptive", "Shared adaptive pipeline": "shared-adaptive-pipeline"}
 
-def trial(folder, mode, workers, width, limit, rounds, rows, runner=MIXED):
+
+def trial(folder, mode, workers, width, limit, rounds, rows, runner=MIXED, *, adaptive_us=None, gap_us=0):
     db = folder / "db"
     shutil.copyfile(folder / "seed", db)
     before = db.stat().st_size
     cmd = [runner, db, folder / "trace", str(workers), str(limit), mode, str(width)]
+    if "adaptive" in mode:
+        cmd.append(str(adaptive_us))
+    if gap_us:
+        cmd.append(str(gap_us))
     ns, count, p50, p99, groups, rss, cpu = measure_mixed(cmd)
     # Count rounds, publications and physical frames independently.
     per_group = min(workers * width, limit)
@@ -32,7 +39,7 @@ def trial(folder, mode, workers, width, limit, rounds, rows, runner=MIXED):
     if mode.startswith("shared"):
         per_group -= per_group % width
         maximum = workers * rounds
-    if (count != workers * rounds or not 0 < p50 <= p99 <= ns
+    if (count != workers * rounds or ns < gap_us * 1000 * (rounds - 1) or not 0 < p50 <= p99 <= ns
             or min(rss, cpu) <= 0 or not rounds <= groups <= maximum
             or groups * per_group < count * width):
         raise ValueError(f"inconsistent producer counters for {mode}")
@@ -45,16 +52,18 @@ def trial(folder, mode, workers, width, limit, rounds, rows, runner=MIXED):
 CONTROLS = {"SQLite": "sqlite", "Turso": "turso"}
 
 
-def sql_trial(folder, engine, workers, width, limit, rounds, rows, runner):
+def sql_trial(folder, engine, workers, width, limit, rounds, rows, runner, *, gap_us=0):
     # One queued message per producer round. A SQL commit may combine
     # several whole rounds, with no splitting within a round.
     cmd = [runner, "--mixed", engine]
     with tempfile.TemporaryDirectory(dir=folder) as tmp:
         db = Path(tmp) / "db"
         shutil.copyfile(folder / engine, db)
-        ns, count, p50, p99, groups, rss, cpu = measure_mixed(
-            [*cmd, db, folder / "trace", str(workers), str(limit), str(width)])
-        if (count != workers * rounds or not 0 < p50 <= p99 <= ns or min(rss, cpu) <= 0
+        args = [*cmd, db, folder / "trace", str(workers), str(limit), str(width)]
+        if gap_us:
+            args.append(str(gap_us))
+        ns, count, p50, p99, groups, rss, cpu = measure_mixed(args)
+        if (count != workers * rounds or ns < gap_us * 1000 * (rounds - 1) or not 0 < p50 <= p99 <= ns or min(rss, cpu) <= 0
                 or not rounds <= groups <= count <= groups * min(workers, limit // width)):
             raise ValueError(f"inconsistent producer counters for {engine}")
         subprocess.run([*cmd, db, folder / "oracle", "verify", str(rows)], timeout=60, check=True)
@@ -69,7 +78,10 @@ def main(argv=None):
     parser.add_argument("--limit", type=int, default=128)
     parser.add_argument("--rounds", type=int, default=24)
     parser.add_argument("--repeats", type=int)
-    parser.add_argument("--batch", action="store_true", help="also compare split batches with one receipt")
+    policies = parser.add_mutually_exclusive_group()
+    policies.add_argument("--adaptive-us", type=int, help="compare immediate and adaptive shared receipts")
+    parser.add_argument("--gap-us", type=int, default=0, help="synchronize producers and idle between rounds")
+    policies.add_argument("--batch", action="store_true", help="also compare split batches with one receipt")
     parser.add_argument("--controls", action="store_true", help="compare prepared SQLite and Turso SQL commits")
     parser.add_argument("--prior", type=Path, help="alternate with a previous mixed executable")
     parser.add_argument("--prior-json", type=Path, help="store the earlier runner's paired trials here")
@@ -77,6 +89,12 @@ def main(argv=None):
     parser.add_argument("--json", type=Path, required=True)
     args = parser.parse_args(argv)
     modes = BATCH_MODES if args.batch else MODES
+    if args.adaptive_us is not None:
+        if not 1 <= args.adaptive_us <= 1000:
+            parser.error("use an adaptive cap of 1..1000 microseconds")
+        modes = ADAPTIVE_MODES
+    if not 0 <= args.gap_us <= 1_000_000 or (args.gap_us and args.rounds < 2):
+        parser.error("use gaps of 0..1000000 microseconds and at least two rounds for gaps")
     if args.controls:
         if args.prior:
             parser.error("use --controls for engine comparisons or --prior for build pairs")
@@ -100,6 +118,12 @@ def main(argv=None):
     directory = "build" if args.directory.resolve() == BUILD else str(args.directory)
     data = dict(platform=platform.platform(), rows=rows, limit=args.limit, rounds=args.rounds,
                 directory=directory, repeats=args.repeats, shared_groups=True, samples=[])
+    timing = {}
+    if args.adaptive_us:
+        timing["adaptive_us"] = args.adaptive_us
+    if args.gap_us:
+        timing["gap_us"] = args.gap_us
+    data.update(timing)
     if args.batch:
         data["split_batches"] = True
     if args.controls:
@@ -135,10 +159,10 @@ def main(argv=None):
                         for runner, study, _ in (reversed(runners) if flip else runners):
                             if name in CONTROLS:
                                 run = sql_trial(folder, modes[name], n, width, args.limit,
-                                                args.rounds, rows, control)
+                                                args.rounds, rows, control, gap_us=args.gap_us)
                             else:
                                 run = trial(folder, modes[name], n, width, args.limit,
-                                            args.rounds, rows, runner)
+                                            args.rounds, rows, runner, **timing)
                             study["samples"][-1]["results"][name].append(run)
                     order = order[1:] + order[:1]
                 for runner, study, _ in runners:

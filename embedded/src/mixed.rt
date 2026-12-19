@@ -31,12 +31,13 @@ fn main() {
     let limit = args.next().unwrap().parse::<usize>().unwrap();
     let mode = args.next();
     let round = match mode.as_deref() {
-        Some("separate" | "shared" | "batch" | "separate-pipeline" | "shared-pipeline" | "batch-pipeline") => {
+        Some("separate" | "shared" | "batch" | "separate-pipeline" | "shared-pipeline" | "batch-pipeline"
+            | "shared-adaptive" | "shared-adaptive-pipeline") => {
             let width = args.next().unwrap().parse::<usize>().unwrap();
             assert!(width > 0 && width <= limit && limit <= 65536 && format == Format::Delta);
             let shared = match mode.as_deref() {
                 Some("batch" | "batch-pipeline") => Some(false),
-                Some("shared" | "shared-pipeline") => Some(true),
+                Some("shared" | "shared-pipeline" | "shared-adaptive" | "shared-adaptive-pipeline") => Some(true),
                 _ => None,
             };
             Some((width, shared))
@@ -63,21 +64,22 @@ fn main() {
             Some("separate" | "shared" | "batch") => writer.into_grouped(limit),
             Some("pipeline" | "separate-pipeline" | "shared-pipeline" | "batch-pipeline") => writer.into_pipelined(limit),
             Some("parallel-replies") => writer.into_pipelined_with_parallel_replies(limit),
-            Some("adaptive-pipeline") => {
+            Some("adaptive-pipeline" | "shared-adaptive-pipeline") => {
                 writer.into_adaptive_pipeline(limit, args.next().unwrap().parse().unwrap())
             }
-            Some("adaptive") => writer.into_adaptive(limit, args.next().unwrap().parse().unwrap()),
+            Some("adaptive" | "shared-adaptive") => writer.into_adaptive(limit, args.next().unwrap().parse().unwrap()),
             _ => panic!("unknown mode"),
         }
         .unwrap(),
     );
+    let gap_us = args.next().map(|n| n.parse::<u64>().unwrap()).unwrap_or(0);
     let size = || std::fs::metadata(&path).unwrap().len();
     let before = size();
     mixed_driver::measure(&trace, threads, |worker| {
         let db = db.clone();
         thread::spawn(move || {
             if let Some((width, submission)) = round {
-                return worker.run_rounds(width, |updates| {
+                return worker.run_rounds(width, gap_us, |updates| {
                     if let Some(together) = submission {
                         let group = updates.iter().map(|&(key, _)| vec![Edit::Increment(key, 1)]).collect();
                         let receipt = if !together {

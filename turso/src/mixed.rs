@@ -36,9 +36,9 @@ fn submit(queue: &Queue, keys: Keys) -> i64 {
     0
 }
 
-fn producer(worker: Worker, tx: Queue, width: usize) -> thread::JoinHandle<Vec<u64>> {
+fn producer(worker: Worker, tx: Queue, width: usize, gap_us: u64) -> thread::JoinHandle<Vec<u64>> {
     thread::spawn(move || {
-        worker.run_rounds(width, |updates| {
+        worker.run_rounds(width, gap_us, |updates| {
             let keys = updates.iter().map(|&(key, _)| key).collect();
             submit(&tx, Keys::Round(keys));
         })
@@ -120,6 +120,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     // A producer round is indivisible. Bound the queue and the SQL
     // transaction in whole rounds, just as QEDB does for submit_group.
     let width = args.next().map(|n| n.parse::<usize>()).transpose()?;
+    let gap_us = args.next().map(|n| n.parse::<u64>()).transpose()?.unwrap_or(0);
     let limit = if let Some(n) = width {
         assert!(n > 0 && n <= limit);
         limit / n
@@ -148,7 +149,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             });
         });
         driver::measure(&trace, workers, |w| match width {
-            Some(n) => producer(w, tx.clone(), n),
+            Some(n) => producer(w, tx.clone(), n, gap_us),
             None => sqlite_reader(&path, w, tx.clone()),
         });
         drop(tx);
@@ -192,7 +193,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         });
         driver::measure(&trace, workers, |w| {
             if let Some(n) = width {
-                return producer(w, tx.clone(), n);
+                return producer(w, tx.clone(), n, gap_us);
             }
             let mut read = db.connect().unwrap().prepare(GET).unwrap();
             let queue = tx.clone();

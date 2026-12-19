@@ -5,19 +5,28 @@ use std::time::Instant;
 
 pub struct Worker {
     gate: Arc<Barrier>,
+    round_gate: Arc<Barrier>,
     ops: Vec<(i64, i64)>,
 }
 
 impl Worker {
     // The latency sample covers a whole producer round, through
     // the last receipt. Each trace entry remains a separate transaction.
-    pub fn run_rounds(self, width: usize, mut execute: impl FnMut(&[(i64, i64)])) -> Vec<u64> {
+    pub fn run_rounds(self, width: usize, gap_us: u64, mut execute: impl FnMut(&[(i64, i64)])) -> Vec<u64> {
         assert!(width > 0 && self.ops.len() % width == 0);
         assert!(self.ops.iter().all(|&(_, value)| value == i64::MIN));
         let mut latency = Vec::with_capacity(self.ops.len() / width);
         self.gate.wait();
         self.gate.wait();
         for group in self.ops.chunks_exact(width) {
+            // One idle gap after all replies, outside the individual
+            // round samples and inside the elapsed wall time.
+            if gap_us != 0 && !latency.is_empty() {
+                if self.round_gate.wait().is_leader() {
+                    std::thread::sleep(std::time::Duration::from_micros(gap_us));
+                }
+                self.round_gate.wait();
+            }
             let start = Instant::now();
             execute(group);
             latency.push(start.elapsed().as_nanos() as u64);
@@ -58,6 +67,7 @@ pub fn measure(path: &str, threads: usize, launch: impl Fn(Worker) -> JoinHandle
     let data = std::fs::read(path).unwrap();
     assert!(!data.is_empty() && threads > 0 && data.len() % (16 * threads) == 0);
     let gate = Arc::new(Barrier::new(threads + 1));
+    let round_gate = Arc::new(Barrier::new(threads));
     let mut handles = Vec::new();
     for part in data.chunks_exact(data.len() / threads) {
         let mut ops = Vec::new();
@@ -69,6 +79,7 @@ pub fn measure(path: &str, threads: usize, launch: impl Fn(Worker) -> JoinHandle
         }
         handles.push(launch(Worker {
             gate: gate.clone(),
+            round_gate: round_gate.clone(),
             ops,
         }));
     }

@@ -9,6 +9,7 @@ import tempfile
 from pathlib import Path
 from statistics import median
 
+import shared_bench
 from embedded_mixed import BASE, BUILD, MIXED, make_trace, save_oracle
 from reader_bench import instrument_sync
 from session_reads import seed_native
@@ -110,8 +111,9 @@ def trial(exe, folder, workers, width, limit, rounds):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--save-runner", type=Path, help="build a probe and exit")
+    parser.add_argument("--no-probe", action="store_true", help="rotate limits on regular mixed builds")
     parser.add_argument("--runner", type=Path, help="reuse an instrumented executable")
-    parser.add_argument("--prior", type=Path, help="pair with a previous instrumented build")
+    parser.add_argument("--prior", type=Path, help="pair with a previous build of the same kind")
     parser.add_argument("--json", type=Path)
     parser.add_argument("--workers", type=int, default=8)
     parser.add_argument("--width", type=int, default=32)
@@ -119,6 +121,8 @@ def main(argv=None):
     parser.add_argument("--limits", type=int, nargs="+", default=[48, 160, 169])
     parser.add_argument("--repeats", type=int, default=12)
     args = parser.parse_args(argv)
+    if args.no_probe and (args.runner or args.save_runner):
+        parser.error("--no-probe uses the regular mixed executable")
     if args.save_runner:
         if args.json or args.runner or args.prior:
             parser.error("use --save-runner by itself")
@@ -137,7 +141,12 @@ def main(argv=None):
         subprocess.run(["./build.sh", target], cwd=BASE, check=True)
     with tempfile.TemporaryDirectory(dir=BUILD, prefix="handoff_") as tmp:
         folder = Path(tmp)
-        runners = {"current": args.runner.resolve() if args.runner else instrument(folder)}
+        if args.no_probe:
+            if args.prior and MIXED.samefile(args.prior):
+                parser.error("use distinct executables")
+            runners = {"current": MIXED}
+        else:
+            runners = {"current": args.runner.resolve() if args.runner else instrument(folder)}
         if args.prior:
             runners["prior"] = args.prior.resolve()
         seed_native(folder / "seed", 4096, "--wal-delta")
@@ -146,12 +155,18 @@ def main(argv=None):
         data = dict(platform=platform.platform(), rows=4096, workers=args.workers, width=args.width,
                     rounds=args.rounds, repeats=args.repeats, runners={k: v.name for k, v in runners.items()},
                     samples={n: {k: [] for k in runners} for n in limits})
+        if args.no_probe:
+            data["unmodified"] = True
         for rep in range(args.repeats):
             for limit in limits:
                 # Each limit occupies every position in both build orders.
                 flip = (rep % len(limits) + rep // len(limits)) % 2
                 for key in (reversed(runners) if flip else runners):
-                    run = trial(runners[key], folder, args.workers, args.width, limit, args.rounds)
+                    if args.no_probe:
+                        run = shared_bench.trial(folder, "batch-pipeline", args.workers, args.width,
+                                                 limit, args.rounds, 4096, runners[key])
+                    else:
+                        run = trial(runners[key], folder, args.workers, args.width, limit, args.rounds)
                     data["samples"][limit][key].append(run)
             limits = limits[1:] + limits[:1]
         args.json.write_text(json.dumps(data, indent=2) + "\n")

@@ -181,6 +181,12 @@ def full_pipeline_handoffs():
         for (l1, a), (l2, b) in zip(calls[::2], calls[1::2]):
             assert l1 == l2 and {a, b} == {old, new}
         assert set(json.loads(output.read_text())["samples"]) == {"48", "160"}
+        with patch.object(shared_bench, "trial", return_value={"ns": 1}) as regular:
+            handoff_probe.main(["--no-probe", "--repeats", "3", "--json", str(output)])
+            assert [c.args[4] for c in regular.call_args_list] == [48, 160, 169, 160, 169, 48, 169, 48, 160]
+            assert all(c.args[1] == "batch-pipeline" and c.args[-1] == handoff_probe.MIXED
+                       for c in regular.call_args_list)
+            assert json.loads(output.read_text())["unmodified"]
     print("PASS full group handoff, publisher gaps, invalid phase ordering and paired limits")
 
 

@@ -116,7 +116,8 @@ def grouped_writer(exe, test, tmp, flags, fail, policy, options):
         second += "".join(f"{k}|{-k}\n" for k in range(2, 1000))
     if refill:
         if fail:
-            assert result in ("0|0\n" + tail, second)
+            first_group = "0|1\n" + tail if policy == "refill-adaptive" else second
+            assert result in ("0|0\n" + tail, first_group)
         else:
             assert result == "0|15\n" + tail
     elif fail:

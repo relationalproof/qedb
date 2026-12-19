@@ -159,12 +159,14 @@ fn refill(writer: Writer, fail: bool, adaptive: bool) {
         assert!(db.get(0).is_err());
     } else {
         a.wait().unwrap();
+        // The next sync is gated. Immediate grouping admits three
+        // additional requests. Adaptive grouping has already closed.
+        assert_eq!(db.get(0), Ok(Some(if adaptive { 1 } else { 7 })));
+        println!("published");
+        io::stdout().flush().unwrap();
         b.wait().unwrap();
         assert_eq!(bad.wait(), Err("duplicate primary key"));
         c.wait().unwrap();
-        assert_eq!(db.get(0), Ok(Some(7)));
-        println!("published");
-        io::stdout().flush().unwrap();
         later.wait().unwrap();
         assert_eq!(db.get(0), Ok(Some(15)));
     }

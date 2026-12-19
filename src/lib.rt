@@ -202,11 +202,19 @@ impl Writer {
     pub fn write(&mut self, edits: &[Edit]) -> DbResult<()> {
         self.view()?;
         let rows = &mut self.view.rows;
-        rows.pager.begin()?;
-        for &edit in edits {
-            if let Err(error) = edit.apply(rows) {
-                rows.pager.rollback()?;
-                return Err(error);
+        // A lone update computes its result before the only value store.
+        // Overflow leaves the tree unchanged, so no undo image is needed.
+        // Arc::make_mut still protects any published copy of this page.
+        match edits {
+            [edit @ (Edit::Update(_, _) | Edit::Increment(_, _))] => edit.apply(rows)?,
+            _ => {
+                rows.pager.begin()?;
+                for &edit in edits {
+                    if let Err(error) = edit.apply(rows) {
+                        rows.pager.rollback()?;
+                        return Err(error);
+                    }
+                }
             }
         }
         // A failed sync leaves the outcome uncertain. Never expose the
@@ -215,9 +223,17 @@ impl Writer {
             self.failed = true;
             return Err(error);
         }
+        self.view.refresh(edits);
+        Ok(())
+    }
+}
+
+impl Snapshot {
+    fn refresh(&mut self, edits: &[Edit]) {
+        let rows = &self.rows;
         // Read final values only after publication. Repeated keys, deletes
         // and ignored updates need no undo log or extra index allocations.
-        if let Some(index) = &mut self.view.index {
+        if let Some(index) = &mut self.index {
             for &edit in edits {
                 let id = match edit {
                     Edit::Insert(id, _)
@@ -237,11 +253,10 @@ impl Writer {
                     }
                 } else if value.is_some() {
                     // Never expand a caller's byte budget implicitly.
-                    self.view.index = None;
+                    self.index = None;
                     break;
                 }
             }
         }
-        Ok(())
     }
 }

@@ -74,6 +74,12 @@ def check(path, mode, flags):
             inspect([e[1] for e in edits])
         for v, delta in ((MAX, 1), (MIN, -1)):
             batch([("replace", 0, v)])
+            commands.append(f"add 0 {delta}")
+            expected.append("ERR integer overflow\n")
+            inspect([0])
+            batch([("update", 0, v-delta)])
+            batch([("add", 0, delta)])
+            inspect([0])
             # SQLite promotes overflow to REAL. QEDB rejects the whole batch.
             commands.append(f"replace 1 42;add 0 {delta}")
             expected.append("ERR integer overflow\n")

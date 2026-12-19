@@ -133,6 +133,39 @@ def churn(tmp):
     print("PASS incremental publication through splits, rollback, root collapse, page reuse and reopen")
 
 
+def compact_recovery(tmp):
+    # A full 169-change frame, many visits to the same leaf and slot,
+    # a widened column and a damaged next publication.
+    db = tmp / "column-recovery"
+    writer = [WRITER, db, "delta", "--compact"]
+    cli = [ENGINE, "--db", db, "--wal-delta", "--check"]
+    seed = "BEGIN;" + CREATE + ";" + "".join(
+        f"INSERT INTO kv VALUES({k},0);" for k in range(508)) + "COMMIT;"
+    subprocess.run(cli, input=seed, text=True, check=True)
+    edits = [(i % 80, i) for i in range(167)] + [(255, MIN), (256, MAX)]
+    with closing(sqlite3.connect(":memory:")) as ref:
+        ref.executescript(seed)
+        ref.executemany(SQL["update"], edits)
+        expected = rows(ref.execute(SCAN))
+        ref.execute(SQL["update"], (255, -7))
+        repaired = rows(ref.execute(SCAN))
+    batch = ";".join(f"update {k} {v}" for k, v in edits)
+    before = db.stat().st_size
+    result = subprocess.check_output(writer, input=batch + "\ncompact-leaves\nscan\n", text=True)
+    assert result == "READY\nOK\n2\nOK\n" + expected + "OK\n"
+    assert db.stat().st_size == before + 4096
+    subprocess.run(writer, input="add 1 17\n", text=True, check=True, capture_output=True)
+    damaged = bytearray(db.read_bytes())
+    damaged[-4096 + 48] ^= 1
+    db.write_bytes(damaged)
+    retry = subprocess.run(writer, input="scan\nupdate 255 -7\n", text=True,
+                           capture_output=True, check=True)
+    assert "using previous commit" in retry.stderr
+    assert retry.stdout == "READY\n" + expected + "OK\nOK\n"
+    assert subprocess.check_output(cli, input=SCAN + ";", text=True) == repaired
+    print("PASS compact full delta frame, repeated slots, fallback, repair and plain reopen")
+
+
 def concurrent(tmp):
     from embedded_mixed import MIXED, inspect_seed, make_trace, save_oracle, seed
     from embedded_writes import verify
@@ -189,5 +222,6 @@ if __name__ == "__main__":
             check(compact, mode, flags, compact=True)
             assert plain.read_bytes() == compact.read_bytes()
             print("PASS byte-identical writer output with compact leaves", mode)
+        compact_recovery(Path(tmp))
         concurrent(Path(tmp))
         churn(Path(tmp))

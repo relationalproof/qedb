@@ -412,6 +412,61 @@ lookup throughput, sync time and publication lock waits.
 See the [mixed workload study](../results/embedded-mixed.md) for
 throughput, write latency and the number of requests per publication.
 
+### Submitting a group from one producer
+
+Use `GroupedWriter::submit_group` when a thread has several
+independent transactions ready. Each inner vector is one atomic
+transaction. The outer vector must contain at least one transaction
+and at most the writer's configured limit. Empty inner vectors and
+rejected transactions each occupy one queue position. For edits
+that must succeed or roll back together, put them in one transaction.
+
+```rust
+use qedb_embed::{DbResult, Edit, GroupedWriter};
+
+fn enqueue(shared: &GroupedWriter) -> DbResult<()> {
+    // Requires a writer limit of at least three.
+    let receipt = shared.submit_group(vec![
+        vec![Edit::Replace(7, 40)],
+        vec![Edit::Increment(7, 100), Edit::Insert(7, 0)],
+        vec![Edit::Increment(7, 2)],
+    ])?;
+    let outcomes = receipt.wait()?;
+    assert_eq!(outcomes, vec![Ok(()), Err("duplicate primary key"), Ok(())]);
+    Ok(())
+}
+```
+
+The writer reserves consecutive tickets in one atomic operation.
+It fills the slots in reverse order, exposing the first ticket only
+after the rest have entered the queue. Submission can block for
+capacity. A stalled producer can delay subsequent tickets. A
+successful return from `submit_group` confirms admission only.
+
+The worker preserves ticket order and keeps the whole reservation
+in one publication. If the remaining space is too small, the current
+publication ends and this group starts the next one. Other producers
+can share a publication without interleaving transactions inside
+this reservation. A group with only no-ops or validation failures
+does not require a publication of its own. The adaptive wait deadline
+limits collecting new groups. A group already accepted is drained
+even if the deadline passes.
+
+`GroupReceipt::wait` returns `DbResult<Vec<DbResult<()>>>`. Check
+every inner result in input order. The failed request above rolls
+back its increment of 100, leaving 40 for the next transaction.
+Other producers can change the same key before a later read.
+Dropping the receipt leaves the group queued. On a WAL or worker
+failure the outer error withholds individual successes. Inspect
+recovered data before retrying. The writer cannot guarantee that a
+failed sync left the file unchanged.
+
+A group uses one result vector and one completion signal. Each
+transaction still owns its edit vector and occupies a ticket.
+Keep using `submit` for individual requests. For one exclusive
+owner, [write_group](#publishing-ready-transactions-together)
+avoids the queue entirely.
+
 ### Preparing a group during sync
 
 Use `writer.into_pipelined(limit)?` when a second transaction can run

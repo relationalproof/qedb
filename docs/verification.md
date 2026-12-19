@@ -336,6 +336,26 @@ Success must produce four groups and a reopened value of 609.
 On failure the six accepted receipts and six blocked submissions must
 all report errors. Only the first group's effects can survive reopening.
 
+For [shared receipts](embedded.md#submitting-a-group-from-one-producer)
+the same `advance_ticket` arithmetic advances by a reservation's length
+or by an offset within it. The proof covers the arithmetic under its
+bounds. The following checks exercise ordering and wakeups at runtime.
+
+The [sync gate](../check_overlap.py) holds the head of a three-ticket
+reservation on a five-slot queue. The second producer reserves five
+tickets across the wrap boundary. Admission blocks on ticket two until
+the first producer can run. The reader must see zero before the first
+sync, two after it and 32 after the second. On failure both receipts
+must report errors, and reopening can recover zero or two. For the
+single worker the test pauses cleanup after returning an error to
+verify that a new group is rejected even while slots remain open.
+
+Four concurrent producers also send three requests at a time,
+including a duplicate-key rollback. With five slots, 32 submissions
+must yield 32 publications. The checks exercise empty requests,
+dropped receipts and receipt waits after shutdown under immediate,
+adaptive, pipelined, adaptive pipelined and parallel reply policies.
+
 The [receipt tests](../embedded/src/group_check.rt) start a waiter on a
 separate thread while the first sync is paused. The test checks that
 the waiter has not finished when the next requests are queued and checks

@@ -20,9 +20,9 @@ from sessions import SqlError, server
 
 BASE = Path(__file__).resolve().parent
 EXE = BASE / "bazel-bin/qedb"
-ATOMIC = ("Pipeline", "Atomic", "Adaptive", "SQLiteAtomic", "TursoAtomic")
+ATOMIC = ("Prior", "Pipeline", "Atomic", "Adaptive", "SQLiteAtomic", "TursoAtomic")
 DEFAULT = ("SQLite", "Single", "Grouped", "SQLiteBatch", "Pairs", "Hot", "Atomic", "SQLiteAtomic")
-MODES = (*DEFAULT, "TursoAtomic", "Adaptive", "Pipeline")
+MODES = (*DEFAULT, "TursoAtomic", "Adaptive", "Pipeline", "Prior")
 BATCHED = ("SQLiteBatch", "SQLiteAtomic", "TursoAtomic")
 
 
@@ -136,8 +136,11 @@ def measure(connections, mode, seconds, counts, tickets, depth):
                     update = f"UPDATE kv SET value={value} WHERE id={key}"
                     if depth > 1 and mode not in BATCHED:
                         c.send("\n".join([update] * depth))
-                        for _ in range(depth):
-                            c.receive()
+                        # All these statements must succeed. Check every
+                        # acknowledgement in one read and abort on any
+                        # error, short reply or unexpected result set.
+                        if c.stream.read(3 * depth) != b"OK\n" * depth:
+                            raise RuntimeError("incomplete or rejected increment burst")
                     elif mode == "SQLite":
                         with lock:
                             c.execute(update)
@@ -177,12 +180,13 @@ def measure(connections, mode, seconds, counts, tickets, depth):
     return result
 
 
-def trial(mode, n, seconds, warmup, wait_us, db, turso=None, group_limit=None, depth=1):
+def trial(mode, n, seconds, warmup, wait_us, db, turso=None, group_limit=None, depth=1, prior=None):
     limit = group_limit or n
     size = n // 8 if mode == "Hot" or mode in ATOMIC else n
     seed = "BEGIN;" + CREATE + ";" + "".join(f"INSERT INTO kv VALUES({i},0);" for i in range(size)) + "COMMIT;"
     counts, tickets = [0]*n, [[] for _ in range(n)]
-    cmd = [EXE, "--db", db, "--wal-delta"]
+    exe = prior if mode == "Prior" else EXE
+    cmd = [exe, "--db", db, "--wal-delta"]
     with ExitStack() as stack:
         if mode == "TursoAtomic":
             proc = stack.enter_context(subprocess.Popen([turso, "--stream", db], text=True,
@@ -204,13 +208,13 @@ def trial(mode, n, seconds, warmup, wait_us, db, turso=None, group_limit=None, d
         else:
             subprocess.run(cmd, input=seed, text=True, check=True)
             flags = [] if mode == "Single" else ["--group-commit", str(limit), "--group-wait-us", str(wait_us)]
-            if mode == "Pipeline":
+            if mode in ("Pipeline", "Prior"):
                 flags.append("--pipeline")
             if mode == "Adaptive":
                 flags.append("--adaptive-group")
             if mode in ("Hot", "Pairs") or mode in ATOMIC:
                 flags.append("--serializable")
-            clients, _, _ = stack.enter_context(server(EXE, db, "--wal-delta", *flags, clients=n))
+            clients, _, _ = stack.enter_context(server(exe, db, "--wal-delta", *flags, clients=n))
         if mode in BATCHED:
             writer = stack.enter_context(closing(BatchWriter(commit, limit, wait_us, depth)))
             clients = [writer] * n
@@ -218,7 +222,12 @@ def trial(mode, n, seconds, warmup, wait_us, db, turso=None, group_limit=None, d
             measure(clients, mode, warmup, counts, tickets, depth)
         if mode != "SQLite":
             prev = stats(mode, clients[0])
+        native = mode != "SQLite" and mode not in BATCHED
+        if native:
+            before_bytes = db.stat().st_size
         result = measure(clients, mode, seconds, counts, tickets, depth)
+        if native:
+            result["log_growth_bytes"] = db.stat().st_size - before_bytes
         if mode != "SQLite":
             writes, groups = stats(mode, clients[0])
             result["groups"] = groups - prev[1]
@@ -251,6 +260,7 @@ def main():
     parser.add_argument("--warmup", type=float, default=1)
     parser.add_argument("--repeats", type=int, default=3)
     parser.add_argument("--wait-us", type=int, default=1000)
+    parser.add_argument("--prior", type=Path, help="prior QEDB binary supporting --pipeline for paired trials")
     parser.add_argument("--depth", type=int, default=1, help="increments per client burst for atomic modes")
     parser.add_argument("--group-limit", type=int, help="max requests per group, defaults to client count")
     parser.add_argument("--modes", nargs="+", choices=MODES, default=DEFAULT)
@@ -260,6 +270,8 @@ def main():
         parser.error("need a positive multiple of eight clients, positive duration and repeats, nonnegative warmup and wait")
     if args.group_limit is not None and args.group_limit < 2:
         parser.error("group limit must be at least two")
+    if "Prior" in args.modes and (args.prior is None or not args.prior.is_file()):
+        parser.error("Prior requires --prior PATH")
     if args.depth < 1 or (args.group_limit or args.clients) % args.depth:
         parser.error("depth must be positive and divide the group limit")
     if args.depth > 1 and any(mode not in ATOMIC for mode in args.modes):
@@ -271,6 +283,8 @@ def main():
                 seconds=args.seconds, warmup=args.warmup, repeats=args.repeats, wait_us=args.wait_us,
                 group_limit=args.group_limit or args.clients, depth=args.depth, samples=samples)
     (BASE / "build").mkdir(exist_ok=True)
+    if "Prior" in args.modes:
+        data["prior"] = args.prior.name
     turso = None
     if "TursoAtomic" in args.modes:
         turso, data["turso_core"] = build_turso()
@@ -279,7 +293,7 @@ def main():
         for mode in args.modes[shift:] + args.modes[:shift]:
             with tempfile.TemporaryDirectory(dir=BASE / "build") as tmp:
                 record = trial(mode, args.clients, args.seconds, args.warmup, args.wait_us,
-                               Path(tmp)/"data", turso, args.group_limit, args.depth)
+                               Path(tmp)/"data", turso, args.group_limit, args.depth, args.prior.resolve() if args.prior else None)
             samples[mode].append(record)
             print(i, mode, *(round(record[k], 2) for k in ("tps", "p50_ms", "p99_ms", "retries")), flush=True)
     for mode, records in samples.items():

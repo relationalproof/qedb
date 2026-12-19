@@ -47,12 +47,18 @@ def main():
     parser.add_argument("--compact", action="store_true", help="include compact snapshots, RSS and native open times")
     parser.add_argument("--index", action="store_true", help="also test dense index with 1 GiB budget")
     parser.add_argument("--random-hits", action="store_true", help="randomize hit order independently of row selection")
+    parser.add_argument("--prior-compact", action="append", type=Path, default=[],
+                        help="also measure this prior point_bench in compact mode, repeatable")
     parser.add_argument("--prior", type=Path, help="another QEDB point_bench executable")
     args = parser.parse_args()
     if min(args.rows, args.queries, args.repeats, *args.workers) < 1 or any(
         n > 1024 or args.queries % n for n in args.workers
     ):
         parser.error("need positive sizes and 1..1024 workers dividing the query count")
+    if args.prior_compact:
+        args.compact = True
+        if len({p.name for p in args.prior_compact}) != len(args.prior_compact):
+            parser.error("prior compact executables need distinct filenames")
     BUILD.mkdir(exist_ok=True)
     subprocess.run(["./build.sh"], cwd=BASE, check=True)
     subprocess.run(["./build.sh", "//embedded:point_bench"], cwd=BASE, check=True)
@@ -65,9 +71,16 @@ def main():
     if not args.skip_turso:
         turso, data["turso_core"] = build_turso()
         engines["Turso"] = ([turso, "--point-bench"], "turso")
+    open_modes = {"QEDB": "plain", "Compact": "compact"}
     if args.compact:
         engines["Compact"] = ([POINT], "native")
         data["profiles"] = {}
+        for exe in args.prior_compact:
+            label = "Compact " + exe.name.removeprefix("point-")
+            if label in engines:
+                parser.error("duplicate compact label")
+            engines[label] = ([exe.resolve()], "native")
+            open_modes[label] = "compact"
     if args.index:
         engines["Indexed"] = ([POINT], "native")
         data["index_build_ns"] = []
@@ -93,12 +106,12 @@ def main():
                     if name == "Indexed":
                         invocation.append(str(1 << 30))
                     if args.compact:
-                        if name in ("QEDB", "Compact"):
-                            invocation.append("plain" if name == "QEDB" else "compact")
+                        if name in open_modes:
+                            invocation.append(open_modes[name])
                         output = subprocess.check_output([sys.executable, "-c", MEASURE, *invocation],
                                                          text=True).split()
                         profile = {"rss_kib": int(output.pop())}
-                        if name in ("QEDB", "Compact"):
+                        if name in open_modes:
                             profile["open_ns"] = int(output.pop(0))
                         if min(profile.values()) <= 0:
                             raise ValueError("invalid RSS or open duration")

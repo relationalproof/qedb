@@ -50,9 +50,25 @@ impl Snapshot {
         Ok(Self { rows, index: None })
     }
 
+    pub fn point_index_bytes(&self) -> usize {
+        match &self.index {
+            Some(index) => (index.values.len() + index.present.len()) * 8,
+            None => 0,
+        }
+    }
+
     // Optional dense index. Charge both arrays against the caller's payload
     // budget before allocating. An unsuccessful build leaves the tree usable.
     pub fn build_point_index(&mut self, max_bytes: usize) -> DbResult<usize> {
+        // The writer can remove either endpoint without resizing the arrays.
+        if self.index.is_some() {
+            let bytes = self.point_index_bytes();
+            return if bytes <= max_bytes {
+                Ok(bytes)
+            } else {
+                Err("point index exceeds budget")
+            };
+        }
         let Some((first, last)) = self.rows.bounds() else {
             return Ok(0);
         };
@@ -62,30 +78,27 @@ impl Snapshot {
         if bytes > max_bytes as i128 || bytes > isize::MAX as i128 {
             return Err("point index exceeds budget");
         }
-        if self.index.is_none() {
-            let mut values = Vec::new();
-            let mut present = Vec::new();
-            values
-                .try_reserve_exact(span as usize)
-                .map_err(|_| "point index allocation")?;
-            present
-                .try_reserve_exact(words as usize)
-                .map_err(|_| "point index allocation")?;
-            values.resize(span as usize, 0);
-            present.resize(words as usize, 0u64);
-            let mut cursor = self.rows.scan(first, last);
-            while let Some((key, value)) = cursor.next() {
-                let n =
-                    layout::point_slot(first, key, values.len()).ok_or("invalid index bounds")?;
-                values[n] = value;
-                present[n / 64] |= 1 << (n % 64);
-            }
-            self.index = Some(PointIndex {
-                first,
-                values,
-                present,
-            });
+        let mut values = Vec::new();
+        let mut present = Vec::new();
+        values
+            .try_reserve_exact(span as usize)
+            .map_err(|_| "point index allocation")?;
+        present
+            .try_reserve_exact(words as usize)
+            .map_err(|_| "point index allocation")?;
+        values.resize(span as usize, 0);
+        present.resize(words as usize, 0u64);
+        let mut cursor = self.rows.scan(first, last);
+        while let Some((key, value)) = cursor.next() {
+            let n = layout::point_slot(first, key, values.len()).ok_or("invalid index bounds")?;
+            values[n] = value;
+            present[n / 64] |= 1 << (n % 64);
         }
+        self.index = Some(PointIndex {
+            first,
+            values,
+            present,
+        });
         Ok(bytes as usize)
     }
 
@@ -181,6 +194,11 @@ impl Writer {
         Ok(&self.view)
     }
 
+    pub fn build_point_index(&mut self, max_bytes: usize) -> DbResult<usize> {
+        self.view()?;
+        self.view.build_point_index(max_bytes)
+    }
+
     pub fn write(&mut self, edits: &[Edit]) -> DbResult<()> {
         self.view()?;
         let rows = &mut self.view.rows;
@@ -196,6 +214,33 @@ impl Writer {
         if let Err(error) = rows.pager.commit(&mut self.log) {
             self.failed = true;
             return Err(error);
+        }
+        // Read final values only after publication. Repeated keys, deletes
+        // and ignored updates need no undo log or extra index allocations.
+        if let Some(index) = &mut self.view.index {
+            for &edit in edits {
+                let id = match edit {
+                    Edit::Insert(id, _)
+                    | Edit::Replace(id, _)
+                    | Edit::Update(id, _)
+                    | Edit::Increment(id, _)
+                    | Edit::Delete(id) => id,
+                };
+                let value = rows.point(id);
+                if let Some(n) = layout::point_slot(index.first, id, index.values.len()) {
+                    let bit = 1u64 << (n % 64);
+                    if let Some(v) = value {
+                        index.values[n] = v;
+                        index.present[n / 64] |= bit;
+                    } else {
+                        index.present[n / 64] &= !bit;
+                    }
+                } else if value.is_some() {
+                    // Never expand a caller's byte budget implicitly.
+                    self.view.index = None;
+                    break;
+                }
+            }
         }
         Ok(())
     }

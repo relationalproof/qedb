@@ -50,8 +50,19 @@ def check(path, mode, flags):
             request("scan", rows(ref.execute(SCAN)))
 
         batch([("insert", i, i) for i in range(-512, 513, 2)])
+        size = 8 * (1025 + 17)
+        request(f"index {size}", f"{size}\n")
         batch([("delete", i) for i in range(-512, 200, 2)] + [("insert", 202, 1)])
         inspect([-512, -510, 0, 202])
+        batch([("delete", -512), ("replace", -449, MIN), ("delete", -448),
+               ("update", MAX, 1), ("add", MIN, -1)])
+        request("bytes", f"{size}\n")
+        commands.append(f"index {size-1}")
+        expected.append("ERR point index exceeds budget\n")
+        inspect([-512, -449, -448, MIN, MAX])
+        batch([("insert", -512, -512), ("insert", -448, 2), ("add", -448, 5),
+               ("delete", -449), ("replace", -449, 6)])
+        inspect([-512, -449, -448])
         rng = random.Random(286)
         for i in range(80):
             edits = []
@@ -67,7 +78,9 @@ def check(path, mode, flags):
             commands.append(f"replace 1 42;add 0 {delta}")
             expected.append("ERR integer overflow\n")
             inspect([0, 1])
+        request("bytes", f"{size}\n")
         batch([("replace", MIN, MAX), ("delete", MAX), ("insert", MAX, MIN)])
+        request("bytes", "0\n")
         inspect([MIN, MAX])
         final = rows(ref.execute(SCAN))
 

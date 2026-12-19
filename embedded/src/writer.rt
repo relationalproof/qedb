@@ -11,6 +11,17 @@ fn number(field: Option<&str>) -> DbResult<i64> {
 }
 
 fn command(db: &mut Writer, line: &str) -> DbResult<()> {
+    if line == "bytes" {
+        println!("{}", db.view()?.point_index_bytes());
+        return Ok(());
+    }
+    if let Some(budget) = line.strip_prefix("index ") {
+        println!(
+            "{}",
+            db.build_point_index(budget.parse().map_err(|_| "bad budget")?)?
+        );
+        return Ok(());
+    }
     if line == "scan" {
         let mut cursor = db.view()?.scan(i64::MIN, i64::MAX);
         while let Some((id, value)) = cursor.next() {

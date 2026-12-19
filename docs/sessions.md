@@ -65,6 +65,30 @@ count publications containing accepted requests. These are logical counts,
 not measurements of physical device flushes. A group with no dirty pages
 can complete without a disk sync.
 
+## Overlapping WAL preparation
+
+Add `--overlap` to `--serve SOCKET` to let the coordinator prepare one
+additional group while a single writer appends and syncs the current one.
+The coordinator checks requests against the latest accepted writes,
+including changes waiting for sync. The writer owns the file and hands
+readers an immutable snapshot only after publication. Failed publication
+stops the server and disconnects outstanding requests. As with other
+disconnects, check the database after reopening before retrying a write.
+SHUTDOWN waits for the last publication before it replies.
+
+The writer accepts the next group only after completing its current
+one. A slow sync can delay both groups. The extra group retains a page
+directory and the dirty page versions or delta values needed for replay.
+A transaction may dirty many pages, so a group limit bounds request
+count but cannot bound memory in bytes. The default keeps disk work and
+request installation on the same thread.
+
+`WALSTATS` returns `prepared|published|overlapped`. The last count tracks
+groups ready while the preceding group was still unpublished. This
+includes time spent waiting for the file and installing the snapshot.
+The counters measure logical groups. Only `published` represents visible
+state. Existing `STATS` output is unchanged.
+
 ## Pipelined writes
 
 Add `--pipeline` to a server with `--group-commit N` greater than one.

@@ -1,7 +1,9 @@
-// Local SQL sessions. Workers read and edit private page versions. Only
-// the coordinator owns the file and installs validated write sets.
+// Local SQL sessions. The coordinator orders and validates write sets.
+// With --overlap, a single publisher owns the file and exposes synced snapshots.
 use crate::{
-    Database, DbResult, Rows, layout,
+    Database, DbResult, Rows,
+    disk::{Record, Store},
+    layout,
     pager::Pager,
     sql::{self, Statement},
 };
@@ -12,7 +14,7 @@ use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::sync::{
     Arc, Mutex,
-    mpsc::{self, Receiver, Sender},
+    mpsc::{self, Receiver, Sender, SyncSender},
 };
 use std::thread;
 use std::time::{Duration, Instant};
@@ -26,6 +28,8 @@ const CONFLICT: &str = "write conflict";
 struct View {
     serializable: bool,
     groups: usize,
+    prepared: usize,
+    overlapped: usize,
     version: usize,
     pages: Pager,
     readers: Arc<()>,
@@ -108,6 +112,7 @@ struct Request {
 enum Message {
     Commit(Request),
     Stop(UnixStream),
+    Failed,
 }
 
 fn exchange(queue: &Sender<Message>, stamp: Option<Stamp>, writes: Vec<Sql>) -> DbResult<Outcome> {
@@ -246,6 +251,14 @@ fn session(
             return Ok(());
         }
         let text = line.trim_ascii();
+        if text == "WALSTATS" {
+            let (prepared, published, overlapped) = {
+                let view = shared.lock().map_err(|_| CLOSED)?;
+                (view.prepared, view.groups, view.overlapped)
+            };
+            writeln!(stream, "{}|{}|{}\nOK", prepared, published, overlapped).map_err(|_| IO)?;
+            continue;
+        }
         if text == "STATS" {
             let (version, groups) = {
                 let view = shared.lock().map_err(|_| CLOSED)?;
@@ -269,6 +282,9 @@ fn session(
         };
         match result {
             Ok(()) => output.extend_from_slice(b"OK\n"),
+            // A disconnected publisher leaves the outcome unknown. Do
+            // not turn that into a definitive SQL rejection on the wire.
+            Err(CLOSED) => return Err(CLOSED),
             Err(err) => {
                 // Never expose a partial SELECT or keep edits from a failed batch.
                 transaction = None;
@@ -285,6 +301,38 @@ pub struct Grouping {
     pub wait_us: u64,
     pub adaptive: bool,
     pub pipeline: bool,
+    pub overlap: bool,
+}
+
+type Replies = Vec<(Sender<Outcome>, Outcome)>;
+
+struct Publication {
+    records: Vec<Record>,
+    snapshot: Option<(Pager, usize)>,
+    replies: Replies,
+}
+
+fn respond(replies: Replies) {
+    for (reply, result) in replies {
+        let _ = reply.send(result);
+    }
+}
+
+// This is the only thread with the file. The zero-capacity channel prevents
+// it from accepting another group before the prior one has finished. An
+// error drops this group's replies and disconnects any waiting coordinator.
+fn publish_loop(mut store: Store, shared: Shared, batches: Receiver<Publication>) -> DbResult<()> {
+    for batch in batches {
+        store.publish_batch(batch.records)?;
+        if let Some((pages, version)) = batch.snapshot {
+            let mut view = shared.lock().map_err(|_| CLOSED)?;
+            view.pages = pages;
+            view.version = version;
+            view.groups += 1;
+        }
+        respond(batch.replies);
+    }
+    Ok(())
 }
 
 struct Coordinator {
@@ -422,6 +470,7 @@ impl Coordinator {
         view.pages = self.db.rows.pager.clone();
         view.version = self.version;
         view.groups += 1;
+        view.prepared += 1;
         // No earlier snapshot can submit after the last lease disappears.
         if Arc::strong_count(&view.readers) == 1 {
             self.keys.clear();
@@ -429,8 +478,55 @@ impl Coordinator {
         Ok(())
     }
 
-    fn serve(&mut self, receiver: Receiver<Message>, group: Grouping) -> DbResult<()> {
+    fn handoff(
+        &mut self,
+        writer: &SyncSender<Publication>,
+        prior: usize,
+        replies: Replies,
+    ) -> DbResult<()> {
+        let records = self.db.store.as_mut().ok_or(CLOSED)?.take_batch()?;
+        let snapshot = if self.version != prior {
+            let pages = self.db.rows.pager.clone();
+            let mut view = self.shared.lock().map_err(|_| CLOSED)?;
+            view.prepared += 1;
+            if prior > view.version {
+                view.overlapped += 1;
+            }
+            Some((pages, self.version))
+        } else {
+            None
+        };
+        // Even an all-rejected group can depend on an unconfirmed edit.
+        // Keep errors in order behind the preceding sync as well.
+        writer
+            .send(Publication {
+                records,
+                snapshot,
+                replies,
+            })
+            .map_err(|_| CLOSED)?;
+        let floor = {
+            let view = self.shared.lock().map_err(|_| CLOSED)?;
+            if Arc::strong_count(&view.readers) != 1 {
+                return Ok(());
+            }
+            view.version
+        };
+        // Readers starting after the lock release can still see only the
+        // previous group. Keep every key touched beyond the visible version.
+        self.keys.retain(|_, last| *last > floor);
+        Ok(())
+    }
+
+    fn serve(
+        &mut self,
+        receiver: Receiver<Message>,
+        group: Grouping,
+        writer: Option<SyncSender<Publication>>,
+    ) -> DbResult<UnixStream> {
         let wait = Duration::from_micros(group.wait_us);
+        // The optional publisher holds one additional View handle.
+        let owners = if writer.is_some() { 3 } else { 2 };
         let mut deferred = None;
         loop {
             let mut message = match deferred.take() {
@@ -461,6 +557,7 @@ impl Coordinator {
                         };
                         replies.push((request.reply, outcome));
                     }
+                    Message::Failed => return Err(CLOSED),
                     Message::Stop(socket) => {
                         stop = Some(socket);
                         break;
@@ -474,7 +571,7 @@ impl Coordinator {
                 // This count is a scheduling hint. A concurrent connection
                 // can always join the next group, with the usual validation.
                 if group.adaptive
-                    && replies.len() >= Arc::strong_count(&self.shared).saturating_sub(2)
+                    && replies.len() >= Arc::strong_count(&self.shared).saturating_sub(owners)
                 {
                     break;
                 }
@@ -493,17 +590,18 @@ impl Coordinator {
                     }
                 };
             }
-            // A failed sync terminates the service. No successful response
-            // or new reader snapshot can escape before the publication.
-            if self.version != prior {
-                self.publish()?;
+            if let Some(writer) = &writer {
+                if !replies.is_empty() {
+                    self.handoff(writer, prior, replies)?;
+                }
+            } else {
+                if self.version != prior {
+                    self.publish()?;
+                }
+                respond(replies);
             }
-            for (reply, result) in replies {
-                let _ = reply.send(result);
-            }
-            if let Some(mut socket) = stop {
-                let _ = socket.write_all(b"OK\n");
-                return Ok(());
+            if let Some(socket) = stop {
+                return Ok(socket);
             }
         }
     }
@@ -519,6 +617,8 @@ pub fn run(
     let shared = Arc::new(Mutex::new(View {
         serializable,
         groups: 0,
+        prepared: 0,
+        overlapped: 0,
         version: 0,
         pages: db.rows.pager.clone(),
         readers: Arc::new(()),
@@ -536,6 +636,22 @@ pub fn run(
     let listener = UnixListener::bind(path).map_err(|_| "cannot bind session socket")?;
     let bound = fs::symlink_metadata(path).map_err(|_| IO)?;
     fs::set_permissions(path, fs::Permissions::from_mode(0o600)).map_err(|_| IO)?;
+    let (writer, task) = if group.overlap {
+        let store = coordinator.db.store.as_mut().ok_or(CLOSED)?.stage()?;
+        let (tx, rx) = mpsc::sync_channel(0);
+        let view = shared.clone();
+        let notify = queue.clone();
+        let task = thread::spawn(move || {
+            let result = publish_loop(store, view, rx);
+            if result.is_err() {
+                let _ = notify.send(Message::Failed);
+            }
+            result
+        });
+        (Some(tx), Some(task))
+    } else {
+        (None, None)
+    };
     thread::spawn(move || {
         while let Ok((stream, _)) = listener.accept() {
             let sessions = shared.clone();
@@ -545,11 +661,19 @@ pub fn run(
             });
         }
     });
-    let result = coordinator.serve(receiver, group);
+    let result = coordinator.serve(receiver, group, writer);
+    // Closing the sender drains the last publication before SHUTDOWN.
+    let flushed = match task {
+        Some(task) => task.join().unwrap_or(Err(CLOSED)),
+        None => Ok(()),
+    };
     if let Ok(named) = fs::symlink_metadata(path) {
         if named.dev() == bound.dev() && named.ino() == bound.ino() {
             let _ = fs::remove_file(path);
         }
     }
-    result
+    flushed?;
+    let mut socket = result?;
+    let _ = socket.write_all(b"OK\n");
+    Ok(())
 }

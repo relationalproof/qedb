@@ -142,6 +142,7 @@ fn run() -> DbResult<()> {
     let mut native = None;
     let mut serve = None;
     let mut serializable = false;
+    let mut overlap = false;
     let mut pipeline = false;
     let mut adaptive = false;
     let mut group_size = None;
@@ -154,6 +155,10 @@ fn run() -> DbResult<()> {
     let mut format = Format::Default;
     let mut args = std::env::args().skip(1);
     while let Some(flag) = args.next() {
+        if flag == "--overlap" {
+            overlap = true;
+            continue;
+        }
         if flag == "--pipeline" {
             pipeline = true;
             continue;
@@ -227,10 +232,13 @@ fn run() -> DbResult<()> {
             "--export" if export.is_none() => export = Some(path),
             _ => {
                 return Err(
-                    "usage: qedb [--db FILE [--read-only | --serve SOCKET [--serializable] [--pipeline] [--group-wait-us W [--adaptive-group]]] [--wal | --wal-delta] [--checkpoint | --auto-checkpoint N] [--group-commit N] | --import FILE] [--export NEW_FILE] [--check] [--prepared]",
+                    "usage: qedb [--db FILE [--read-only | --serve SOCKET [--serializable] [--overlap] [--pipeline] [--group-wait-us W [--adaptive-group]]] [--wal | --wal-delta] [--checkpoint | --auto-checkpoint N] [--group-commit N] | --import FILE] [--export NEW_FILE] [--check] [--prepared]",
                 );
             }
         }
+    }
+    if overlap && serve.is_none() {
+        return Err("--overlap requires --serve");
     }
     if pipeline && (serve.is_none() || group_size.unwrap_or(1) <= 1) {
         return Err("--pipeline requires --serve and --group-commit greater than one");
@@ -298,6 +306,7 @@ fn run() -> DbResult<()> {
                 limit: group_size.unwrap_or(1),
                 wait_us: wait_us.unwrap_or(0),
                 adaptive,
+                overlap,
                 pipeline,
             },
             serializable,

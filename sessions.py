@@ -23,6 +23,7 @@ class Client:
             sock.settimeout(15)
             sock.connect(str(path))
             self.stream = sock.makefile("rwb")
+            self.fd = sock.fileno()  # The stream retains this descriptor until close.
 
     def send(self, statement):
         self.stream.write((statement + "\n").encode())
@@ -49,11 +50,11 @@ class Client:
 
 
 @contextlib.contextmanager
-def server(exe, db, *flags, clients=2, preexec_fn=None, expected_error=None):
+def server(exe, db, *flags, clients=2, preexec_fn=None, expected_error=None, env=None):
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp) / "sessions"
         proc = subprocess.Popen([exe, "--db", db, "--serve", path, *flags],
-                                stderr=subprocess.PIPE, preexec_fn=preexec_fn)
+                                stderr=subprocess.PIPE, preexec_fn=preexec_fn, env=env)
         connections = []
         try:
             deadline = time.monotonic() + 10
@@ -249,7 +250,7 @@ def predicates(exe, db, *flags):
     print("PASS serializable point and range reads, phantoms, signed bounds, gaps and ABA", *flags)
 
 
-def interleaved(exe, db):
+def interleaved(exe, db, *extra):
     # Use SQLite to evaluate each read on both sides of a competing commit.
     # Every replacement changes its value, so result equality decides whether
     # the reader can commit last without relying on QEDB's interval algorithm.
@@ -257,7 +258,7 @@ def interleaved(exe, db):
     rejected = 0
     with (
         contextlib.closing(sqlite3.connect(":memory:", isolation_level=None)) as ref,
-        server(exe, db, "--wal-delta", "--serializable", "--check", clients=3) as ((a, b, pin), _, _),
+        server(exe, db, *extra, "--wal-delta", "--serializable", "--check", clients=3) as ((a, b, pin), _, _),
     ):
         assert b.execute(CREATE) == rows(ref.execute(CREATE))
         pin.execute("BEGIN")
@@ -364,7 +365,7 @@ def counters(exe, db):
     print("PASS same-key increments, independent overflow rejection, stale writers and delta replay")
 
 
-def mixed_pipeline(exe, db):
+def mixed_pipeline(exe, db, *extra):
     # The same SQL stream must produce the same reads in SQLite and QEDB,
     # even as runs cross leaf boundaries and a key disappears or returns.
     rng = random.Random(90125)
@@ -374,7 +375,7 @@ def mixed_pipeline(exe, db):
     subprocess.run(cmd, input=seed, text=True, check=True)
     with (
         contextlib.closing(sqlite3.connect(":memory:", isolation_level=None)) as ref,
-        server(exe, db, "--wal-delta", "--pipeline", "--group-commit", "13",
+        server(exe, db, *extra, "--wal-delta", "--pipeline", "--group-commit", "13",
                "--serializable", "--check", clients=1) as ((client,), _, _),
     ):
         ref.executescript(seed)
@@ -507,11 +508,11 @@ def pipelined(exe, db, *format_flags):
     print("PASS pipelined ordering, errors, barriers, partial lines, group limits and recovery", *format_flags)
 
 
-def grouped(exe, db):
+def grouped(exe, db, *extra):
     import resource
     import signal
 
-    flags = ("--wal-delta", "--group-commit", "4", "--group-wait-us", "250000")
+    flags = (*extra, "--wal-delta", "--group-commit", "4", "--group-wait-us", "250000")
     cmds = [exe, "--db", db, "--wal-delta"]
     seed = CREATE + ";" + "".join(f"INSERT INTO kv VALUES({i},0);" for i in range(4))
     subprocess.run(cmds, input=seed, text=True, check=True)
@@ -597,6 +598,10 @@ if __name__ == "__main__":
         exe = Path(sys.argv[1]).resolve()
         for serial in [False, True]:
             skew(exe, Path(tmp) / f"skew-{serial}", serial)
+        p = subprocess.run([exe, "--overlap"], input="", text=True, capture_output=True)
+        assert p.returncode == 1 and "--overlap requires" in p.stderr
+        for test in (grouped, mixed_pipeline, interleaved):
+            test(exe, Path(tmp) / f"overlap-{test.__name__}", "--overlap")
         adaptive(exe, Path(tmp) / "adaptive")
         counters(exe, Path(tmp) / "counters")
         mixed_pipeline(exe, Path(tmp) / "mixed")

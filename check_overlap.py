@@ -1,0 +1,134 @@
+#!/usr/bin/env python3
+"""Stop a test-only server at the last sync and inspect publication order."""
+import os
+import select
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+from contextlib import closing
+from pathlib import Path
+
+from compat import CREATE, SCAN
+from sessions import SqlError, server
+
+# Build a separate Bazel package. The shipping server has no test switches.
+ANCHOR = """        self.file.sync_all().map_err(|_| IO)?;
+        self.active = target;"""
+GATE = """        let path = std::env::var("QEDB_SYNC_GATE").map_err(|_| IO)?;
+        let mut gate = std::os::unix::net::UnixStream::connect(path).map_err(|_| IO)?;
+        let mut cmd = [0u8; 1];
+        gate.read_exact(&mut cmd).map_err(|_| IO)?;
+        if cmd[0] != b'Y' {
+            return Err(IO);
+        }
+"""
+
+
+def instrument(package):
+    shutil.copy("BUILD.bazel", package)
+    for folder in ("src", "proofs"):
+        shutil.copytree(folder, package / folder)
+    path = package / "src/disk.rt"
+    source = path.read_text()
+    assert source.count(ANCHOR) == 1
+    path.write_text(source.replace(ANCHOR, GATE + ANCHOR))
+    subprocess.run(["./build.sh", f"//{package}:qedb"], check=True)
+    return Path("bazel-bin") / package / "qedb"
+
+
+def drained(client):
+    try:
+        client.receive()
+    except (EOFError, ConnectionResetError):
+        return
+    raise AssertionError("received a reply for a failed publication")
+
+
+def wait_prepared(reader):
+    end = time.monotonic() + 5
+    while reader.execute("WALSTATS") != "2|0|1\n":
+        if time.monotonic() > end:
+            raise AssertionError("the second group was not prepared during the first sync")
+        time.sleep(.001)
+
+
+def check(exe, test, tmp, flags, fail):
+    db = tmp / "data"
+    cmd = [exe, "--db", db, *flags]
+    subprocess.run(cmd, input=CREATE + ";INSERT INTO kv VALUES(1,0);", text=True, check=True)
+    gate = str(tmp / "gate")
+    env = dict(os.environ, QEDB_SYNC_GATE=gate)
+    with socket.socket(socket.AF_UNIX) as listener:
+        listener.settimeout(5)
+        listener.bind(gate)
+        listener.listen()
+        errors = b"QEDB I/O error" if fail else None
+        with server(test, db, *flags, "--overlap", "--serializable", "--check", clients=4,
+                    expected_error=errors, env=env) as ((a, b, reader, stale), proc, _):
+            add = "UPDATE kv SET value=value+1 WHERE id=1"
+            a.send(add)
+            with closing(listener.accept()[0]) as first:
+                b.send(add)
+                wait_prepared(reader)
+                assert reader.execute("STATS") == "0|0\n"
+                assert reader.execute(SCAN) == "1|0\n"
+                stale.execute("BEGIN")
+                assert stale.execute(SCAN) == "1|0\n"
+                assert not select.select([a.fd, b.fd], [], [], 0)[0]
+                first.sendall(b"N" if fail == 1 else b"Y")
+            if fail == 1:
+                assert proc.wait(5) == 1
+                drained(a)
+                drained(b)
+            else:
+                with closing(listener.accept()[0]) as second:
+                    assert a.receive() == ""
+                    assert reader.execute("STATS") == "1|1\n"
+                    assert reader.execute(SCAN) == "1|1\n"
+                    assert stale.execute(SCAN) == "1|0\n"
+                    assert not select.select([b.fd], [], [], 0)[0]
+                    stale.execute("INSERT INTO kv VALUES(2,1)")
+                    stale.send("COMMIT")
+                    assert not select.select([stale.fd], [], [], 0)[0]
+                    second.sendall(b"N" if fail == 2 else b"Y")
+                if fail == 2:
+                    assert proc.wait(5) == 1
+                    drained(b)
+                    drained(stale)
+                else:
+                    assert b.receive() == ""
+                    try:
+                        stale.receive()
+                    except SqlError as err:
+                        assert str(err) == "read conflict"
+                    else:
+                        raise AssertionError("accepted a stale read")
+                    assert reader.execute("WALSTATS") == "2|2|1\n"
+                    assert reader.execute(SCAN) == "1|2\n"
+                    a.send(add)
+                    with closing(listener.accept()[0]) as third:
+                        b.send("SHUTDOWN")
+                        assert not select.select([a.fd, b.fd], [], [], 0)[0]
+                        third.sendall(b"Y")
+                    assert b.receive() == ""
+                    assert proc.wait(5) == 0
+    # A rejected final sync can leave its own header in the page cache.
+    # Never allow loss of confirmed data or replay of the waiting group.
+    actual = subprocess.check_output(cmd, input=SCAN, text=True)
+    allowed = {0: (3,), 1: (0, 1), 2: (1, 2)}
+    assert actual in [f"1|{n}\n" for n in allowed[fail]], (fail, actual)
+
+
+if __name__ == "__main__":
+    if not __debug__:
+        raise RuntimeError("overlap tests require assertions")
+    with tempfile.TemporaryDirectory(dir="build", prefix="overlap_") as folder:
+        test = instrument(Path(folder).resolve().relative_to(Path.cwd()))
+        for flags in [(), ("--wal",), ("--wal-delta",)]:
+            for fail in (0, 1, 2):
+                with tempfile.TemporaryDirectory() as tmp:
+                    check(Path(sys.argv[1]).resolve(), test, Path(tmp), flags, fail)
+            print("PASS overlap, gated snapshots, conflicts, failed sync and shutdown", *flags)

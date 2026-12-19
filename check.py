@@ -603,6 +603,113 @@ def test_update_batches(folder):
     print("PASS multi-update WAL frames, group boundaries, rollback, corruption and partial writes")
 
 
+def test_inline_wal(folder):
+    db = folder / "inline.qedb"
+    args = ("--db", db, "--wal-inline", "--check")
+    run("", "--wal-inline", fail=True)
+    seed = "BEGIN;" + CREATE + "INSERT INTO kv VALUES(1,0);COMMIT;"
+    run(seed, *args)
+    original = db.read_bytes()
+    base = len(original)
+    assert original[:4] == original[4096:4100] == b"QI06"
+    for flag in ("--wal", "--wal-delta", "--wal-packed", "--wal-inline"):
+        run("", *args, flag, fail=True)
+    for flags in [(), ("--wal",), ("--wal-delta",), ("--wal-packed",)]:
+        run(SCAN, "--db", db, *flags, fail=True)
+    assert db.read_bytes() == original
+
+    inc = "UPDATE kv SET value=value+1 WHERE id=1;"
+    run(inc, *args)
+    first = db.read_bytes()
+    assert first[4096:] == original[4096:]
+    assert struct.unpack_from("<II", first, 32) == (37, 1)
+    assert first[40:45] == bytes([64, 0, 1, 1, 1])
+    # Reopen between commits. Reusing the page run must give the same
+    # bytes as continuous publication. The physical prefix never moves.
+    run(inc, *args)
+    second = db.read_bytes()
+    assert second[:4096] == first[:4096] and second[8192:] == original[8192:]
+    assert struct.unpack_from("<II", second, 4096+32) == (41, 2)
+    assert second[4096+45:4096+49] == bytes([0, 0, 1, 2])
+    assert run(SCAN, *args) == "1|2\n"
+    db.write_bytes(original)
+    run(inc * 2, *args)
+    assert db.read_bytes() == second
+    for cut in range(50):
+        db.write_bytes(second[:4096+cut] + first[4096+cut:])
+        assert run(SCAN, *args, "--read-only") == ("1|2\n" if cut >= 49 else "1|1\n")
+    for offset in (0, 8, 24, 32, 36, 42, 48, 4095):
+        image = bytearray(second)
+        image[4096+offset] ^= 1
+        db.write_bytes(image)
+        assert run(SCAN, *args) == "1|1\n"
+        run(inc, *args)
+        assert db.read_bytes() == second
+
+    # A valid checksum cannot make a bad slot, key, tag or count legal.
+    for offset, byte in [(36, 0), (36, 3), (40, 0), (41, 254), (42, 0), (43, 2), (45, 255)]:
+        image = bytearray(second)
+        image[4096+offset] = byte
+        struct.pack_into("<Q", image, 4096+24, checksum(image[4096:8192]))
+        db.write_bytes(image)
+        run(SCAN, *args, fail=True)
+
+    def short_write(before, sql, limit, expected):
+        def interrupt():
+            signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+            resource.setrlimit(resource.RLIMIT_FSIZE, (limit, limit))
+        db.write_bytes(before)
+        result = subprocess.run([ENGINE, *args], input=sql, text=True, capture_output=True,
+                                timeout=10, preexec_fn=interrupt)
+        assert result.returncode == 1 and "I/O error" in result.stderr, result
+        assert run(SCAN, *args) == expected
+
+    short_write(original, inc, 42, "1|0\n")
+    short_write(first, inc, 4096+47, "1|1\n")
+    # 8 + 1,012 * 4 bytes fit exactly. One more record spills a frame.
+    db.write_bytes(original)
+    sql = "UPDATE kv SET value=8388608 WHERE id=1;" + "UPDATE kv SET value=1 WHERE id=1;"*1012
+    run(sql, *args, "--group-commit", "1013")
+    full = db.read_bytes()
+    assert len(full) == base and struct.unpack_from("<II", full, 32) == (4088, 1013)
+    assert run(SCAN, *args) == "1|1\n"
+    run(inc, *args)
+    spill = db.read_bytes()
+    assert len(spill) == base + 4096 and spill[:4096] == full[:4096]
+    assert struct.unpack_from("<II", spill, base+4) == (5, 4092)
+    assert run(SCAN, *args) == "1|2\n"
+    short_write(full, inc, base+4000, "1|1\n")
+    db.write_bytes(full)
+    run(inc, *args, "--auto-checkpoint", "1")
+    assert db.stat().st_size == base and run(SCAN, *args) == "1|2\n"
+
+    # Spill a physical frame and retain a new header tail together.
+    # An incomplete group must restore both the old prefix and its tail.
+    db.write_bytes(full)
+    run(inc * 3, *args, "--group-commit", "3")
+    both = db.read_bytes()
+    assert len(both) == base+4096 and struct.unpack_from("<II", both, 4096+32) == (37, 1)
+    assert run(SCAN, *args) == "1|4\n"
+    for cut in (1, 32, 2048, 4096):
+        db.write_bytes(both[:-cut])
+        assert run(SCAN, *args, "--read-only") == "1|1\n"
+        assert db.read_bytes() == both[:-cut]
+        run(inc, *args)
+        assert db.read_bytes() == spill
+    # Reusing the spill after a failed retry must not revive its rejected header.
+    short_write(both[:-1], inc, base+4095, "1|1\n")
+    run(inc, *args)
+    assert run(SCAN, *args) == "1|2\n"
+    db.write_bytes(both)
+    run("BEGIN;" + inc + "ROLLBACK;INSERT INTO kv VALUES(2,6);" + inc, *args,
+        "--group-commit", "4")
+    assert run(SCAN, *args) == "1|5\n2|6\n"
+    run("", *args, "--checkpoint")
+    assert run(SCAN, *args) == "1|5\n2|6\n"
+    assert all(db.read_bytes()[i+32:i+4096] == bytes(4064) for i in (0, 4096))
+    print("PASS inline header ordering, torn writes, malformed payloads, spill, fallback and reuse")
+
+
 def test_variable_wal(folder):
     db = folder / "variable.qedb"
     args = ("--db", db, "--wal-packed", "--check")
@@ -1201,5 +1308,14 @@ if __name__ == "__main__":
         test_checkpoint(packed, "--wal-packed")
         test_repack(packed, "--wal-packed")
         test_churn(packed, "--wal-packed")
+        inline = folder / "inline"
+        inline.mkdir()
+        test_inline_wal(inline)
+        test_delta_stream(inline, "--wal-inline")
+        test_packed_append(inline, "--wal-inline")
+        test_read_only(inline, "--wal-inline")
+        test_checkpoint(inline, "--wal-inline")
+        test_repack(inline, "--wal-inline")
+        test_churn(inline, "--wal-inline")
         test_deep_checkpoint(folder)
         test_wal_reordering(folder)

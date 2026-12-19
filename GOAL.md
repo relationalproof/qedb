@@ -37,6 +37,10 @@ of source coverage.
 * [check.py](check.py) independently exercises randomized transactions,
   structural invariants, native file operations and SQLite snapshot interchange.
   These tests are mandatory and separate from the SQL case count.
+* [check_embed.py](check_embed.py) compares prepared point reads and ordered
+  scans from the [Rattle API](docs/embedded.md) with SQLite across all three
+  native formats. It also covers the optional index, invalid plans, snapshot
+  lifetime and parallel readers. These API checks are separate from SQL cases.
 
 ## Boundaries
 

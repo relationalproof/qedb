@@ -18,6 +18,14 @@ inside the signed 64-bit range. This catches intermediate overflow even when
 the final sum would fit. Building and invalidating the cache, the whole tree,
 SQL semantics and end-to-end transaction recovery remain outside the proofs.
 
+The optional [snapshot index](embedded.md) uses `point_slot` to map a
+signed key to an array offset. Rattle checks that every returned offset
+is in bounds and that adding it to the first key gives the original key.
+Every key inside the span must produce an offset. Widening the subtraction
+to 128 bits covers even opposite signed 64-bit endpoints. The membership
+bitmap, index construction and snapshot lifetime are tested separately in
+[check_embed.py](../check_embed.py).
+
 ## How reads reuse work
 
 A fully covered subtree can answer subsequent SUM and COUNT requests
@@ -58,14 +66,15 @@ still leave its own complete group recoverable. The tests require all
 previously acknowledged groups to survive, and exclude later staged
 groups from recovery. Background publication has no end-to-end proof.
 
-The [proof test](../check_proof.py) checks eight deliberately broken builds.
+The [proof test](../check_proof.py) checks nine deliberately broken builds.
 Rattle must reject a split that drops an entry, an overflow check that
 ignores an earlier maximum, a merge that omits the left prefix offset and
 a recovery decision that accepts an unvalidated previous group. It must
 also reject a 170th update that exceeds the delta frame and a version
 check that admits stale writers. The seventh mutant merges intervals across
 one unread key. The eighth doubles a counter regardless of its requested
-increment. The `increment` contract requires the exact mathematical sum
+increment. The ninth allows a point offset equal to the array length.
+The `increment` contract requires the exact mathematical sum
 when it fits a signed 64-bit integer and rejection otherwise.
 
 The `merge_reads` contract checks that any combined interval

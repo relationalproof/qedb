@@ -4,7 +4,7 @@ An experimental SQL database written in [Rattle](https://github.com/anthropics/r
 QEDB combines a B+ tree, snapshot isolation and a native write-ahead log
 with machine-checked contracts for selected parts of the engine.
 
-[Website](https://qedb.dev) · [SQL support](GOAL.md) · [Storage guide](docs/cli.md) · [Embedded reads](docs/embedded.md) · [Concurrent sessions](docs/sessions.md) · [Proofs](docs/verification.md) · [Benchmarks](results/README.md)
+[Website](https://qedb.dev) · [SQL support](GOAL.md) · [Storage guide](docs/cli.md) · [Embedded API](docs/embedded.md) · [Concurrent sessions](docs/sessions.md) · [Proofs](docs/verification.md) · [Benchmarks](results/README.md)
 
 **Alpha · x86-64 Linux · Use disposable data.** QEDB currently supports
 one table with two signed 64-bit integer columns. It keeps the live tree
@@ -50,9 +50,10 @@ The query prints `42`. Rollback restored the deleted row.
 |---|---|
 | Read a fixed snapshot from a Rattle application | [`//:qedb_embed`](docs/embedded.md) |
 | Run a SQL batch from stdin | `./bazel-bin/qedb` |
+| Commit a typed batch from Rattle | [`Writer::write`](docs/embedded.md#writing-atomic-batches) |
 | Reuse SQL templates with integer parameters | [`--prepared`](docs/cli.md#prepared-statements) |
 | Persist pages with the default two-sync protocol | [`--db FILE`](docs/cli.md#storage) |
-| Pack single-row updates into WAL frames | [`--db FILE --wal-delta`](docs/cli.md#packed-wal-updates) |
+| Pack up to 169 value updates per transaction | [`--db FILE --wal-delta`](docs/cli.md#packed-wal-updates) |
 | Reclaim log space after a batch | [`--checkpoint` or `--auto-checkpoint N`](docs/cli.md#reclaiming-log-space) |
 | Add to an existing counter in one statement | [`UPDATE kv SET value=value+1 WHERE id=7`](docs/sessions.md#atomic-counters) |
 | Pipeline independent writes on one socket | [`--serve SOCKET --group-commit N --pipeline`](docs/sessions.md#pipelined-writes) |
@@ -86,7 +87,7 @@ Run `./test.sh` on Linux with Python 3.11+ and its SQLite module. The build
 checks [Rattle contracts](src/layout.rt) for page operations, signed sum
 bounds, delta record layout, recovery decisions, key versions,
 read interval merging, signed counter arithmetic and point index offsets.
-Nine deliberately broken variants must fail verification. The proofs cover
+Ten deliberately broken variants must fail verification. The proofs cover
 specific properties. They do not establish correctness of the entire engine.
 
 The [compatibility goal](GOAL.md) requires every declared case to match
@@ -96,6 +97,12 @@ suite. The [session tests](sessions.py) also cover concurrent conflicts,
 rollback, forced short writes and reopening after process death.
 
 ## Performance
+
+In the [embedded write benchmark](results/embedded-writes.md), packing
+128 increments per transaction reduced WAL growth by **96.9%** compared
+with the previous QEDB writer. Over 48 transactions QEDB appended 192 KiB
+and handled **24,939 updates/s**. SQLite handled 23,947 and Turso 23,135
+on the same trace. File growth excludes rewrites of the commit header.
 
 For [in-process reads](results/embedded.md) over ten million rows,
 a single reader using a prepared integer lookup handled **2.51 million

@@ -1,5 +1,9 @@
 # QEDB benchmarks
 
+The [embedded write study](embedded-writes.md) compares synchronous
+increment transactions with SQLite, Turso and the previous QEDB writer.
+It measures throughput and log growth at 1, 32 and 128 updates per commit.
+
 The [embedded read study](embedded.md) compares prepared point lookups
 in QEDB, SQLite and Turso across 1 to 32 threads. It reports the extra
 memory and setup time for an optional dense index.

@@ -8,6 +8,7 @@ from pathlib import Path
 from subprocess import CompletedProcess
 from unittest.mock import patch
 
+import adaptive_io
 import dashboard
 import handoff_probe
 import inline_probe
@@ -50,6 +51,18 @@ def check_frame_trace():
         except ValueError:
             continue
         raise AssertionError("accepted invalid publication sync trace")
+    idle = "futex(0x123, FUTEX_WAIT_PRIVATE, 0, NULL) = 0"
+    timed = "futex(0x456, FUTEX_WAIT_PRIVATE, 0, {tv_sec=0, tv_nsec=202340}) = -1 ETIMEDOUT"
+    trace = ["fsync(3) = 0"] * 3
+    assert adaptive_io.calls(trace + [idle, timed], 1) == dict(fsync=3, requested_wait_ns=[202340])
+    assert adaptive_io.calls(trace + [idle], 1)["requested_wait_ns"] == []
+    for bad in (trace, trace + [idle, timed.replace("tv_sec=0", "tv_sec=1")], trace[1:] + [idle]):
+        try:
+            adaptive_io.calls(bad, 1)
+        except ValueError:
+            continue
+        raise AssertionError("accepted invalid isolated wait trace")
+    print("PASS timed and untimed futex waits, missing traces and isolated WAL sync counts")
     print("PASS WAL trace counts, sync boundaries, timings and short writes")
 
 

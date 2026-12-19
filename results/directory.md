@@ -1,5 +1,8 @@
 # Faster point reads on compact snapshots
 
+The [follow-up study](rank.md) covers the newer irregular key search,
+compact WAL updates and grouped read directory.
+
 At 100 million evenly spaced keys, an immutable compact snapshot
 handled **28.56 million prepared lookups/s** on eight threads, 7.80×
 SQLite and 13.11× Turso. This longer run is the most useful comparison

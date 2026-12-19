@@ -73,7 +73,7 @@ still leave its own complete group recoverable. The tests require all
 previously acknowledged groups to survive, and exclude later staged
 groups from recovery. Background publication has no end-to-end proof.
 
-The [proof test](../check_proof.py) checks fourteen deliberately broken builds.
+The [proof test](../check_proof.py) checks fifteen deliberately broken builds.
 Rattle must reject a split that drops an entry, an overflow check that
 ignores an earlier maximum, a merge that omits the left prefix offset and
 a recovery decision that accepts an unvalidated previous group. It must
@@ -110,13 +110,24 @@ construction and selection of the preceding leaf remain outside this
 proof. SQLite comparisons exercise irregular gaps, extreme keys, empty
 intervals, shuffled insertions, deletion, page reuse and pinned repacks.
 
+The fifteenth mutant omits the last group of offsets from a rank
+table. The `rank_groups` contract proves that an accepted table has
+exactly enough eight-position words for the inclusive span, uses at
+most one word per row and limits the row count to 255. Eligible spans
+are always accepted. Bit construction and lookup are covered by
+execution tests, including every gap across a nearly empty table,
+the density cutoff and signed endpoints.
+
 The codec, minimum selection, casts to smaller widths and page ownership
 are covered by execution tests. The [snapshot suite](../check_embed.py)
 compares compact point reads and scans with SQLite at each width boundary
 and across concurrent repacks. The [writer suite](../check_writer.py)
 compares plain and compact output byte for byte, exercises rollback and
 page reuse, and checks recovery after a full frame of repeated updates
-followed by a damaged commit. The sync gate also exercises compact
+followed by a damaged commit. It checks in-range value writes and
+widening at each encoded width. Group tests race two-leaf reads with
+publication, roll back a failed batch and reuse pages after directory
+invalidation. The sync gate also exercises compact
 publication during splits with both successful and failed syncs.
 
 The `increment` contract requires the exact mathematical sum

@@ -89,9 +89,10 @@ Run `./test.sh` on Linux with Python 3.11+ and its SQLite module. The build
 checks [Rattle contracts](src/layout.rt) for page operations, signed sum
 bounds, delta record layout, recovery decisions, key versions,
 read interval merging, signed counter arithmetic, point index offsets,
-adaptive wait budgets, repack sizes, compact column offsets and leaf
-directory distances. Fourteen deliberately broken variants must fail
-verification. The proofs cover specific properties. They do not establish correctness of the entire engine.
+adaptive wait budgets, repack sizes, compact column offsets, leaf
+directory distances and rank table capacity. Fifteen deliberately
+broken variants must fail verification. The proofs cover specific
+properties. They do not establish correctness of the entire engine.
 
 The [compatibility goal](GOAL.md) requires every declared case to match
 SQLite. The latest run passed **71/71** against SQLite 3.54.1. Twelve probes
@@ -117,12 +118,23 @@ earlier implementations and the effects of a shorter trace.
 At one million rows the same prepared lookup on one thread reached
 [23.22× SQLite](results/directory.md#one-million-rows) across two sets
 of four trials with evenly spaced keys. With irregular gaps and random
-32-bit values the ratio was 5.14×. Each trial ran 2,097,152 queries.
+32-bit values, [rank tables](results/rank.md) raised throughput from
+5.93 to **11.60 million queries/s** in a separate comparison. SQLite
+handled 1.05 million and Turso 0.48 million. Each trial ran 2,097,152
+queries.
+
+In the [grouped WAL test](results/rank.md#grouped-wal-transactions),
+32 clients read and wrote in equal proportions on one million evenly
+spaced keys. The compact writer handled 9,247 operations/s, SQLite 5,559
+and Turso 5,336. The prior compact writer handled 8,468 operations/s.
+The ranges of the two compact writers overlap. With one synchronous
+writer and [128 increments per transaction](results/rank.md#synchronous-increments),
+compact throughput rose from 20,134 to 23,068 updates/s. Both builds
+appended one 4 KiB delta frame per commit.
 
 In the [original compact writer study](results/compact-100m.md), peak
 RSS fell from **1,656 to 437 MiB** with 100 million rows, 32 clients and
 95% reads. Mixed throughput fell from 76,805 to 74,385 operations/s.
-The new leaf directory applies only to immutable compact snapshots.
 Ordinary handles remain the default.
 
 With [100 million rows inserted in order](results/packed-100m.md),

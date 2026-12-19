@@ -31,6 +31,12 @@ Commit the samples, manifest and refreshed dashboard together.
 
 ## Studies
 
+The [irregular key and WAL study](rank.md) measures compact rank tables,
+value updates and grouped read routing. Select the one-million-row
+irregular point workload with 2,097,152 operations to compare the
+rank table and the repeat. Mixed includes both read ratios with 32
+clients. Writes includes the 65,536-row synchronous transaction test.
+
 The [leaf directory study](directory.md) isolates compact leaf search
 and routing costs. In Point reads, choose 100 million rows for regular
 keys or one million rows marked irregular for variable gaps. At 100 million

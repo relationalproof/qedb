@@ -59,8 +59,16 @@ representation of leaf pages with at least 32 rows. It stores keys and
 values separately. For equally spaced keys spanning at most 4,294,967,295,
 QEDB stores just the first key and the positive step. It checks every
 key before using this representation. Point lookups check the remainder
-to distinguish hits from gaps. For other keys and for values, QEDB uses
-the following widths per page.
+to distinguish hits from gaps.
+
+For irregular keys spanning fewer than eight times the row count, the
+leaf stores sorted 16-bit offsets for scans and a small rank table for
+lookups. Each 16-bit word covers eight possible offsets. Its high byte
+counts all earlier keys and its low byte marks occupied positions.
+Counting set bits below the target gives the exact slot or insertion
+point, including in empty groups. The table costs at most two extra
+bytes per row. Sparse keys and value columns use these widths when
+first encoded.
 
 | Largest value minus smallest | Representation |
 |---|---|
@@ -72,11 +80,14 @@ the following widths per page.
 
 When both columns require full width, QEDB keeps the original row pairs.
 Branch pages also keep their ordinary layout. Point reads and scans
-decode individual slots. An edit materializes the touched leaf under
-copy-on-write. The writer re-encodes its dirty leaves before logging
-each transaction. Recovery re-encodes pages touched by a delta frame
-after applying every change in that frame. The log and checkpoint formats
-stay the same. Ordinary handles can read files created by compact writers.
+decode individual slots. A new value that fits the existing base and
+8-, 16- or 32-bit width updates one offset. Shared columns detach on
+write, preserving rollback and published versions. This can retain an
+older base or a wider encoding after an extreme value changes. Other
+edits expand the leaf. The writer recompresses expanded leaves before
+logging. Recovery uses the same offset update and recompresses expanded
+leaves after the complete delta frame. Ordinary handles can read the
+same logs and checkpoints.
 
 An immutable `Snapshot::open_compact` also builds a leaf directory if
 there are at least two leaves and at least one is compressed. Each leaf
@@ -88,15 +99,23 @@ the tree and leaf chain.
 
 The arrays use about 20 bytes per leaf on 64-bit hosts. Allocation
 failure leaves normal tree routing available. Building the dense point
-index successfully releases this directory. Writer views and grouped
-readers continue to follow the tree because their page links can change.
+index successfully releases this directory. A direct writer view uses
+the tree unless a dense index is present.
+
+When a compact writer becomes a grouped writer without a dense index,
+the same directory can route reads using page IDs. Under the read lock,
+each ID resolves to the latest published page. Updates and increments
+preserve this mapping. The first successful batch containing an insert,
+replace or delete discards the directory under the publication lock,
+even if the key set did not change. Remaining reads use the tree for
+the lifetime of the handle. Aborted edits leave the mapping intact.
 
 Choose compact mode when memory is a priority and values on each leaf
 cluster within a narrow range. Wide random values, short leaves and
 frequent edits can limit the benefit. The optional dense index still
 allocates separately. `compact_leaf_count()` walks the page directory,
 so use it for diagnostics outside a query loop. See the
-[leaf directory comparison](../results/directory.md) for open times,
+[irregular key and WAL study](../results/rank.md) for open times,
 peak RSS and throughput. The CLI's
 [`--repack`](cli.md#reclaiming-log-space) separately controls disk layout.
 

@@ -28,7 +28,7 @@ def verify(name, path, expected, turso):
         with closing(sqlite3.connect(path)) as ref:
             actual = rows(ref.execute(SCAN))
     else:
-        flag = "--wal-packed" if name.startswith("Packed") else "--wal-delta"
+        flag = {"Packed": "--wal-packed", "Inline": "--wal-inline"}.get(name.split()[0], "--wal-delta")
         cmd = [turso, path] if name == "Turso" else [
             BASE / "bazel-bin/qedb", "--db", path, flag, "--check", "--read-only"]
         actual = subprocess.check_output(cmd, input=SCAN + ";", text=True, timeout=30)
@@ -45,6 +45,7 @@ def main():
     parser.add_argument("--prior", type=Path, action="append", default=[],
                         help="previous direct writer executable, repeatable")
     parser.add_argument("--working-set", type=int, help="sample this many evenly spaced rows")
+    parser.add_argument("--inline", action="store_true", help="compare QI06 inline headers and QP05")
     parser.add_argument("--packed", action="store_true", help="also run the variable-width QP05 writer")
     parser.add_argument("--pipelined", action="store_true",
                         help="compare queued and pipelined writes with two outstanding transactions")
@@ -72,10 +73,14 @@ def main():
     if args.pipelined:
         engines["Grouped"] = ([QEDB], "native")
         engines["Pipelined"] = ([QEDB], "native")
-    if args.packed:
+    if args.packed or args.inline:
         engines["Packed"] = ([QEDB], "packed")
         if args.pipelined:
             engines["Packed pipeline"] = ([QEDB], "packed")
+    if args.inline:
+        engines["Inline"] = ([QEDB], "inline")
+        if args.pipelined:
+            engines["Inline pipeline"] = ([QEDB], "inline")
     if args.compact or args.prior_compact:
         engines["Compact"] = ([QEDB], "native")
     if args.prior_compact:
@@ -96,10 +101,11 @@ def main():
     with tempfile.TemporaryDirectory(dir=BUILD) as tmp:
         folder = Path(tmp)
         seed(folder, args.rows)
-        if args.packed:
-            seed_native(folder / "packed", args.rows, "--wal-packed")
-            if (folder / "packed").stat().st_size != (folder / "native").stat().st_size:
-                raise ValueError("mismatched native seed sizes")
+        for source in ("packed", "inline"):
+            if source.title() in engines:
+                seed_native(folder / source, args.rows, "--wal-" + source)
+                if (folder / source).stat().st_size != (folder / "native").stat().st_size:
+                    raise ValueError("mismatched native seed sizes")
         trace = folder / "keys"
         for batch in args.batches:
             rng = random.Random(4711)
@@ -130,10 +136,8 @@ def main():
                         invocation = [*cmd, path, trace, str(batch)]
                         if name == "Indexed":
                             invocation.append("index")
-                        elif name == "Packed":
-                            invocation.append("packed")
-                        elif name == "Packed pipeline":
-                            invocation.append("packed-pipeline")
+                        elif source in ("packed", "inline"):
+                            invocation.append(name.lower().replace(" ", "-"))
                         elif name == "Grouped":
                             invocation.append("grouped")
                         elif name == "Pipelined":
@@ -148,15 +152,20 @@ def main():
                         ns, growth = map(int, result.split())
                         if ns <= 0 or growth < 0:
                             raise ValueError("invalid timing or WAL growth")
-                        if (source == "packed" or name in ("QEDB", "Compact", "Indexed", "Grouped", "Pipelined")) and batch <= 4096:
+                        if (source in ("inline", "packed") or name in ("QEDB", "Compact", "Indexed", "Grouped", "Pipelined")) and batch <= 4096:
                             # Dense transactions may use even fewer page images.
                             maximum = sum((n + 168) // 169 for n in distinct)
-                            if growth % 4096 or not args.transactions <= growth // 4096 <= maximum:
+                            minimum = 0 if source == "inline" else args.transactions
+                            if growth % 4096 or not minimum <= growth // 4096 <= maximum:
                                 raise ValueError("unexpected WAL growth for distinct updated keys")
                         verify(name, path, expected, turso)
                         samples[name].append(dict(ns=ns, growth=growth))
                         print(batch, rep, name, round(count * 1e9 / ns), growth, flush=True)
-            if args.packed:
+            if args.inline:
+                sizes = {r["growth"] for key in samples if key.startswith("Inline") for r in samples[key]}
+                if len(sizes) != 1:
+                    raise ValueError("inconsistent inline writer growth")
+            if args.packed or args.inline:
                 sizes = {r["growth"] for key in samples if key.startswith("Packed") for r in samples[key]}
                 if len(sizes) != 1 or sizes.pop() > samples["QEDB"][0]["growth"]:
                     raise ValueError("unexpected packed writer growth")

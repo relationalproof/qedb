@@ -11,6 +11,7 @@ fn main() {
     let mode = args.next();
     let mut db = match mode.as_deref() {
         Some("packed" | "packed-pipeline") => Writer::open(&path, Format::Packed),
+        Some("inline" | "inline-pipeline") => Writer::open(&path, Format::Inline),
         Some("compact") => Writer::open_compact(&path, Format::Delta),
         None | Some("index" | "grouped" | "pipeline") => Writer::open(&path, Format::Delta),
         _ => panic!("unknown writer mode"),
@@ -32,11 +33,14 @@ fn main() {
     let before = size();
     let elapsed = if matches!(
         mode.as_deref(),
-        Some("grouped" | "pipeline" | "packed-pipeline")
+        Some("grouped" | "pipeline" | "packed-pipeline" | "inline-pipeline")
     ) {
         // Both controls allow two outstanding transactions, with a
         // separate WAL publication for each. Include the last receipt.
-        let writer = if matches!(mode.as_deref(), Some("pipeline" | "packed-pipeline")) {
+        let writer = if matches!(
+            mode.as_deref(),
+            Some("pipeline" | "packed-pipeline" | "inline-pipeline")
+        ) {
             db.into_pipelined(1)
         } else {
             db.into_grouped(1)

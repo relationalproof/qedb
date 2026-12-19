@@ -82,5 +82,11 @@
   ["handoff-169-prior.json", "Wait for publisher · 8 producers · limit 169", "7216a67"],
   ["handoff-169.json", "Offer full groups · 8 producers · limit 169", "53555a2"],
   ["handoff-wide-160-prior.json", "Wait for publisher · 32 producers · limit 160", "7216a67"],
-  ["handoff-wide-160.json", "Offer full groups · 32 producers · limit 160", "53555a2"]
+  ["handoff-wide-160.json", "Offer full groups · 32 producers · limit 160", "53555a2"],
+  ["mframe-1024.json", "QD04 vs SQL limit 1024", "e53a240"],
+  ["mframe-2048.json", "QD04 vs SQL limit 2048", "e53a240"],
+  ["mframe-169.json", "QD04 vs SQL limit 169", "e53a240"],
+  ["mframe-sql.json", "One transaction per round", "e53a240"],
+  ["mframe-repeat.json", "QD04 vs SQL limit 2048 repeat", "e53a240"],
+  ["mframe-sql-repeat.json", "One transaction repeat", "e53a240"]
 ]

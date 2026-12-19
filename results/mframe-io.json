@@ -1,0 +1,222 @@
+{
+  "platform": "Linux-7.2.15-1-omarchy-x86_64-with-glibc2.44",
+  "rows": 4096,
+  "rounds": 8,
+  "samples": [
+    {
+      "workers": 1,
+      "width": 169,
+      "limit": 169,
+      "results": {
+        "Separate": {
+          "groups": 11,
+          "fsync": 13,
+          "frames": 11,
+          "growth_including_warmup": 49152
+        },
+        "Shared": {
+          "groups": 8,
+          "fsync": 10,
+          "frames": 8,
+          "growth_including_warmup": 36864
+        },
+        "Separate pipeline": {
+          "groups": 13,
+          "fsync": 15,
+          "frames": 13,
+          "growth_including_warmup": 57344
+        },
+        "Shared pipeline": {
+          "groups": 8,
+          "fsync": 10,
+          "frames": 8,
+          "growth_including_warmup": 36864
+        },
+        "Batch": {
+          "groups": 8,
+          "fsync": 10,
+          "frames": 8,
+          "growth_including_warmup": 36864
+        },
+        "Batch pipeline": {
+          "groups": 8,
+          "fsync": 10,
+          "frames": 8,
+          "growth_including_warmup": 36864
+        }
+      }
+    },
+    {
+      "workers": 1,
+      "width": 170,
+      "limit": 170,
+      "results": {
+        "Separate": {
+          "groups": 9,
+          "fsync": 11,
+          "frames": 16,
+          "growth_including_warmup": 69632
+        },
+        "Shared": {
+          "groups": 8,
+          "fsync": 10,
+          "frames": 16,
+          "growth_including_warmup": 69632
+        },
+        "Separate pipeline": {
+          "groups": 10,
+          "fsync": 12,
+          "frames": 16,
+          "growth_including_warmup": 69632
+        },
+        "Shared pipeline": {
+          "groups": 8,
+          "fsync": 10,
+          "frames": 16,
+          "growth_including_warmup": 69632
+        },
+        "Batch": {
+          "groups": 8,
+          "fsync": 10,
+          "frames": 16,
+          "growth_including_warmup": 69632
+        },
+        "Batch pipeline": {
+          "groups": 8,
+          "fsync": 10,
+          "frames": 16,
+          "growth_including_warmup": 69632
+        }
+      }
+    },
+    {
+      "workers": 1,
+      "width": 5409,
+      "limit": 5409,
+      "results": {
+        "Separate": {
+          "groups": 8,
+          "fsync": 10,
+          "frames": 264,
+          "growth_including_warmup": 1085440
+        },
+        "Shared": {
+          "groups": 8,
+          "fsync": 10,
+          "frames": 264,
+          "growth_including_warmup": 1085440
+        },
+        "Separate pipeline": {
+          "groups": 9,
+          "fsync": 11,
+          "frames": 264,
+          "growth_including_warmup": 1085440
+        },
+        "Shared pipeline": {
+          "groups": 8,
+          "fsync": 10,
+          "frames": 264,
+          "growth_including_warmup": 1085440
+        },
+        "Batch": {
+          "groups": 8,
+          "fsync": 10,
+          "frames": 264,
+          "growth_including_warmup": 1085440
+        },
+        "Batch pipeline": {
+          "groups": 8,
+          "fsync": 10,
+          "frames": 264,
+          "growth_including_warmup": 1085440
+        }
+      }
+    },
+    {
+      "workers": 16,
+      "width": 128,
+      "limit": 1024,
+      "results": {
+        "Separate": {
+          "groups": 16,
+          "fsync": 18,
+          "frames": 112,
+          "growth_including_warmup": 462848
+        },
+        "Shared": {
+          "groups": 16,
+          "fsync": 18,
+          "frames": 112,
+          "growth_including_warmup": 462848
+        },
+        "Separate pipeline": {
+          "groups": 16,
+          "fsync": 18,
+          "frames": 112,
+          "growth_including_warmup": 462848
+        },
+        "Shared pipeline": {
+          "groups": 16,
+          "fsync": 18,
+          "frames": 112,
+          "growth_including_warmup": 462848
+        },
+        "Batch": {
+          "groups": 16,
+          "fsync": 18,
+          "frames": 112,
+          "growth_including_warmup": 462848
+        },
+        "Batch pipeline": {
+          "groups": 16,
+          "fsync": 18,
+          "frames": 112,
+          "growth_including_warmup": 462848
+        }
+      }
+    },
+    {
+      "workers": 16,
+      "width": 128,
+      "limit": 2048,
+      "results": {
+        "Separate": {
+          "groups": 9,
+          "fsync": 11,
+          "frames": 104,
+          "growth_including_warmup": 430080
+        },
+        "Shared": {
+          "groups": 11,
+          "fsync": 13,
+          "frames": 104,
+          "growth_including_warmup": 430080
+        },
+        "Separate pipeline": {
+          "groups": 9,
+          "fsync": 11,
+          "frames": 103,
+          "growth_including_warmup": 425984
+        },
+        "Shared pipeline": {
+          "groups": 10,
+          "fsync": 12,
+          "frames": 104,
+          "growth_including_warmup": 430080
+        },
+        "Batch": {
+          "groups": 12,
+          "fsync": 14,
+          "frames": 104,
+          "growth_including_warmup": 430080
+        },
+        "Batch pipeline": {
+          "groups": 9,
+          "fsync": 11,
+          "frames": 104,
+          "growth_including_warmup": 430080
+        }
+      }
+    }
+  ]
+}

@@ -567,6 +567,16 @@ def test_update_batches(folder):
     run(seed, *args)
     original = db.read_bytes()
     previous = run(SCAN, *args)
+    # Many pages but only three edits use the sparse path. The dense
+    # path must distinguish equal slot indices in two different leaves
+    # and retain both sides of every 64-bit word boundary.
+    check("BEGIN;UPDATE kv SET value=1 WHERE id=8000;UPDATE kv SET value=2 WHERE id=0;"
+          "UPDATE kv SET value=3 WHERE id=8000;COMMIT;", 1)
+    assert struct.unpack_from("<I", db.read_bytes(), len(original)+16) == (2,)
+    keys = [base+i for base in (0, 254) for i in (0, 63, 64, 127, 128, 191, 192, 253)]
+    check("BEGIN;" + "".join(f"UPDATE kv SET value={v} WHERE id={k};"
+                             for v, k in enumerate(keys * 30)) + "COMMIT;", 1)
+    assert struct.unpack_from("<I", db.read_bytes(), len(original)+16) == (len(keys),)
     wide = "BEGIN;" + "".join(f"UPDATE kv SET value=value+1 WHERE id={2*k};" for k in range(4096))
     check(wide + "COMMIT;", 25)
     check(batch(168) + wide + "COMMIT;", 26, 2)

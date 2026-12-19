@@ -66,8 +66,22 @@ impl Log {
         // Coalesce only after all edits (including overflow checks) ran,
         // before choosing images or copying records for a staged writer.
         if format == Format::Delta && slots.len() > 1 {
-            slots.sort_unstable();
-            slots.dedup();
+            // Each leaf has at most 254 entries. A bit per slot avoids
+            // sorting dense batches. Bound scratch space at 32 KiB and
+            // avoid a table-sized allocation for sparse requests.
+            if pages.len() <= 1024 && pages.len() <= slots.len() * 4 {
+                let mut seen = vec![[0u64; 4]; pages.len()];
+                slots.retain(|&(page, index)| {
+                    let word = &mut seen[page][index / 64];
+                    let bit = 1u64 << (index % 64);
+                    let first = *word & bit == 0;
+                    *word |= bit;
+                    first
+                });
+            } else {
+                slots.sort_unstable();
+                slots.dedup();
+            }
         }
         // A page image per dirty page plus a commit marker can be
         // smaller for dense updates on a few leaves. A preceding

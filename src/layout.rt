@@ -230,6 +230,34 @@ pub fn packed_end(start: usize, width: usize) -> Option<usize>
     Some(end)
 }
 
+// QI06 stores the packed payload after eight bytes of extra metadata
+// in an alternating header. The first record includes a page number.
+#[total]
+pub fn inline_end(used: usize) -> Option<usize>
+    ensures bounds {
+        (n : ℕ) → result ≡ Some n → (37 ≤ used) × (n ≡ used + 8) × (n ≤ 4096)
+    }
+    ensures fits { 37 ≤ used → used + 8 ≤ 4096 → result ≡ Some (used + 8) }
+{
+    if used < 37 || used > 4088 {
+        return None;
+    }
+    Some(used + 8)
+}
+
+// A spill increases the physical block count. Between spills only
+// the length of the header payload increases. Ties use slot zero.
+#[total]
+pub fn prefer_first(a: usize, x: usize, b: usize, y: usize) -> bool
+    ensures first { result ≡ true → (b < a) ⊎ ((a ≡ b) × (y ≤ x)) }
+    ensures second { result ≡ false → (a < b) ⊎ ((a ≡ b) × (x < y)) }
+{
+    if a == b {
+        return x >= y;
+    }
+    a > b
+}
+
 // A writer may install a key only if its snapshot is current or older,
 // and the key has not been rewritten since that snapshot (including ABA).
 #[total]

@@ -68,6 +68,10 @@ def main():
         print("PASS Rattle rejects overlapping buffered WAL frames")
         reject(layout, package, "if end > 4096 {", "if end > 4097 {", "clause-record")
         print("PASS Rattle rejects a packed record crossing the frame boundary")
+        reject(layout, package, "used > 4088", "used > 4089", "clause-bounds")
+        print("PASS Rattle rejects inline data overlapping the next header")
+        reject(layout, package, "return x >= y;", "return x <= y;", "clause-first")
+        print("PASS Rattle rejects selecting the shorter inline prefix")
 
 
 if __name__ == "__main__":

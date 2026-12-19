@@ -12,6 +12,7 @@ fn main() {
     let mut db = match mode.as_deref() {
         Some("packed" | "packed-pipeline") => Writer::open(&path, Format::Packed),
         Some("inline" | "inline-pipeline") => Writer::open(&path, Format::Inline),
+        Some("direct-group" | "queued-group" | "pipeline-group") => Writer::open(&path, Format::Delta),
         Some("compact") => Writer::open_compact(&path, Format::Delta),
         None | Some("index" | "grouped" | "pipeline") => Writer::open(&path, Format::Delta),
         _ => panic!("unknown writer mode"),
@@ -31,7 +32,39 @@ fn main() {
     db.write(&[Edit::Increment(0, 1)]).unwrap();
     let size = || std::fs::metadata(&path).unwrap().len();
     let before = size();
-    let elapsed = if matches!(
+    let mut publications = None;
+    let elapsed = if mode.as_deref() == Some("direct-group") {
+        let start = Instant::now();
+        for group in edits.chunks_exact(batch) {
+            let requests: Vec<_> = group.chunks_exact(1).collect();
+            for result in db.write_group(&requests).unwrap() {
+                result.unwrap();
+            }
+        }
+        let elapsed = start.elapsed();
+        publications = Some((edits.len() / batch) as u64);
+        elapsed
+    } else if matches!(mode.as_deref(), Some("queued-group" | "pipeline-group")) {
+        let writer = if mode.as_deref() == Some("queued-group") {
+            db.into_grouped(batch)
+        } else {
+            db.into_pipelined(batch)
+        }
+        .unwrap();
+        let start = Instant::now();
+        for group in edits.chunks_exact(batch) {
+            let mut receipts = Vec::with_capacity(batch);
+            for &edit in group {
+                receipts.push(writer.submit(vec![edit]).unwrap());
+            }
+            for receipt in receipts {
+                receipt.wait().unwrap();
+            }
+        }
+        let elapsed = start.elapsed();
+        publications = Some(writer.published_groups().unwrap());
+        elapsed
+    } else if matches!(
         mode.as_deref(),
         Some("grouped" | "pipeline" | "packed-pipeline" | "inline-pipeline")
     ) {
@@ -66,6 +99,9 @@ fn main() {
     if mode.as_deref() == Some("compact") {
         // Older runners silently treated unknown modes as ordinary writers.
         print!("compact ");
+    }
+    if let Some(count) = publications {
+        print!("groups {} ", count);
     }
     println!("{} {}", elapsed.as_nanos(), size() - before);
 }

@@ -278,6 +278,32 @@ def direct_limit(tmp):
     print("PASS direct group maximum, short append, retry and byte-identical CLI group")
 
 
+def group_trials(tmp):
+    from embedded_writes import GROUP_MODES, QEDB, group_sample, seed_native, verify
+
+    path, trace = tmp / "rounds", tmp / "round-keys"
+    seed_native(path, 256, "--wal-delta")
+    seed = path.read_bytes()
+    for batch in (1, 32, 169, 170, 1024):
+        # Repeat one slot across all the independent transactions.
+        trace.write_bytes(struct.pack("<q", 2) * (batch*3))
+        expected = "".join(f"{2*i}|{-i + (i == 0) + 3*batch*(i == 1)}\n" for i in range(256))
+        for name, mode in GROUP_MODES.items():
+            path.write_bytes(seed)
+            output = subprocess.check_output([QEDB, path, trace, str(batch), mode], text=True, timeout=15)
+            sample = group_sample(output, name, 3, batch)
+            assert path.stat().st_size == len(seed) + 4096 + sample["growth"]
+            verify(name, path, expected, None)
+    for bad in ("groups 3 10 4096", "groups 2 10 12288", "groups 4 10 16384",
+                "groups 3 10 12289", "groups 3 10 16384", "wrong 3 10 12288"):
+        try:
+            group_sample(bad, "Direct group", 3, 32)
+        except ValueError:
+            continue
+        raise AssertionError("accepted bad publication results")
+    print("PASS ready groups, queued submissions, repeated keys and publication counts")
+
+
 def compact_transactions(tmp):
     from embedded_writes import QEDB, seed, verify
 
@@ -467,6 +493,7 @@ if __name__ == "__main__":
         compact_recovery(Path(tmp))
         compact_transactions(Path(tmp))
         direct_limit(Path(tmp))
+        group_trials(Path(tmp))
         packed_transactions(Path(tmp), "packed")
         packed_transactions(Path(tmp), "inline")
         inline_groups(Path(tmp))

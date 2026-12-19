@@ -36,6 +36,24 @@ def verify(name, path, expected, turso):
         raise ValueError(f"{name} failed reopen check")
 
 
+GROUP_MODES = {"Direct group": "direct-group", "Queued group": "queued-group",
+               "Pipeline group": "pipeline-group"}
+
+
+def group_sample(output, name, rounds, batch):
+    # Each submitted increment is a separate QD04 transaction, even
+    # for repeated keys. A split publication may leave a partial frame.
+    label, groups, ns, growth = output.split()
+    groups, ns, growth = int(groups), int(ns), int(growth)
+    minimum = rounds * ((batch + 168) // 169)
+    maximum = (rounds * batch + groups * 168) // 169
+    if (label != "groups" or ns <= 0 or not rounds <= groups <= rounds * batch
+            or growth % 4096 or not max(minimum, groups) <= growth // 4096 <= maximum
+            or (name == "Direct group" and groups != rounds)):
+        raise ValueError(f"invalid publication counts or file growth for {name}")
+    return dict(ns=ns, growth=growth, groups=groups)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--rows", type=int, default=4096)
@@ -47,6 +65,8 @@ def main():
     parser.add_argument("--working-set", type=int, help="sample this many evenly spaced rows")
     parser.add_argument("--inline", action="store_true", help="compare QI06 inline headers and QP05")
     parser.add_argument("--packed", action="store_true", help="also run the variable-width QP05 writer")
+    parser.add_argument("--direct-groups", action="store_true",
+                        help="compare one producer supplying independent increments per round")
     parser.add_argument("--pipelined", action="store_true",
                         help="compare queued and pipelined writes with two outstanding transactions")
     parser.add_argument("--compact", action="store_true", help="also run the compact writer")
@@ -55,6 +75,8 @@ def main():
     args = parser.parse_args()
     if min(args.rows, args.transactions, args.repeats, *args.batches) <= 0:
         parser.error("all sizes must be positive")
+    if args.direct_groups and max(args.batches) > 65536:
+        parser.error("a direct group can hold at most 65536 requests")
     active = args.rows if args.working_set is None else args.working_set
     if active < 1 or args.rows % active:
         parser.error("--working-set must be positive and divide --rows")
@@ -70,6 +92,9 @@ def main():
                "Turso": ([turso, "--write-bench"], "turso"), "Indexed": ([QEDB], "native")}
     data = dict(platform=platform.platform(), rows=args.rows, transactions=args.transactions,
                 repeats=args.repeats, sqlite=sqlite3.sqlite_version, turso_core=version, samples={})
+    if args.direct_groups:
+        data["direct_groups"] = True
+        engines.update({name: ([QEDB], "native") for name in GROUP_MODES})
     if args.pipelined:
         engines["Grouped"] = ([QEDB], "native")
         engines["Pipelined"] = ([QEDB], "native")
@@ -134,7 +159,9 @@ def main():
                         path = Path(run) / "db"
                         shutil.copyfile(folder / source, path)
                         invocation = [*cmd, path, trace, str(batch)]
-                        if name == "Indexed":
+                        if name in GROUP_MODES:
+                            invocation.append(GROUP_MODES[name])
+                        elif name == "Indexed":
                             invocation.append("index")
                         elif source in ("packed", "inline"):
                             invocation.append(name.lower().replace(" ", "-"))
@@ -149,7 +176,12 @@ def main():
                             if not result.startswith("compact "):
                                 raise ValueError("runner did not confirm compact mode")
                             result = result.removeprefix("compact ")
-                        ns, growth = map(int, result.split())
+                        if name in GROUP_MODES:
+                            sample = group_sample(result, name, args.transactions, batch)
+                            ns, growth = sample["ns"], sample["growth"]
+                        else:
+                            ns, growth = map(int, result.split())
+                            sample = dict(ns=ns, growth=growth)
                         if ns <= 0 or growth < 0:
                             raise ValueError("invalid timing or WAL growth")
                         if (source in ("inline", "packed") or name in ("QEDB", "Compact", "Indexed", "Grouped", "Pipelined")) and batch <= 4096:
@@ -159,7 +191,7 @@ def main():
                             if growth % 4096 or not minimum <= growth // 4096 <= maximum:
                                 raise ValueError("unexpected WAL growth for distinct updated keys")
                         verify(name, path, expected, turso)
-                        samples[name].append(dict(ns=ns, growth=growth))
+                        samples[name].append(sample)
                         print(batch, rep, name, round(count * 1e9 / ns), growth, flush=True)
             if args.inline:
                 sizes = {r["growth"] for key in samples if key.startswith("Inline") for r in samples[key]}

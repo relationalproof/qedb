@@ -25,5 +25,6 @@
   ["rank-writes-64k.json", "Compact writes", "1fae338"],
   ["wal-refill-probe.json", "Commit phases", "167849e"],
   ["wal-refill-mixed.json", "Queue refill", "167849e"],
-  ["wal-refill-repeat.json", "Policy repeat", "167849e"]
+  ["wal-refill-repeat.json", "Policy repeat", "167849e"],
+  ["wal-refill-final.json", "Immediate only", "7e5286a"]
 ]

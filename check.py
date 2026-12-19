@@ -612,6 +612,46 @@ def test_deep_checkpoint(folder):
     print("PASS deep WAL checkpoint, 25,000 deletes, 24,000 reinserts and full SQLite scans")
 
 
+def test_repack(folder, *mode):
+    db = folder / "repack.qedb"
+    args = ("--db", db, *mode, "--check")
+    repack = (*args, "--repack")
+    run("", *repack, fail=True)
+    assert not db.exists()
+    run("", *args)
+    run("", *repack)
+    assert db.stat().st_size == 8192
+    run(CREATE, *repack)
+    assert run(SCAN, *args) == ""
+    run("", *repack, "--read-only", fail=True)
+    run("", *repack, "--auto-checkpoint", "1", fail=True)
+
+    # Seed the high endpoint first so the ascending inserts that follow
+    # still produce half-full leaves. A plain checkpoint preserves them.
+    rows = [(LIMITS[-1], LIMITS[0]), (LIMITS[0], LIMITS[-1])]
+    rows.extend((2*i, -i) for i in range(65998))
+    sql = "BEGIN;" + "".join(f"INSERT INTO kv VALUES({k},{v});" for k, v in rows) + "COMMIT;"
+    ref = sqlite3.connect(":memory:", isolation_level=None)
+    ref.execute(CREATE)
+    ref.executescript(sql)
+    run(sql, *args, "--checkpoint")
+    original = db.stat().st_size
+    run("BEGIN;DELETE FROM kv WHERE id=0;", *repack)
+    # 260 leaves, two branches (133 + 127 children), root, commit, headers.
+    assert db.stat().st_size == 266 * 4096 < original
+    assert run(SCAN, *args) == display(ref.execute(SCAN))
+    before = db.read_bytes()
+    run("", *repack)
+    assert db.read_bytes() == before
+    edits = ["DELETE FROM kv WHERE id=506;", "INSERT INTO kv VALUES(505,11);",
+             "UPDATE kv SET value=-7 WHERE id=508;"]
+    ref.executescript("".join(edits))
+    run("".join(edits), *args)
+    assert run(SCAN, *args) == display(ref.execute(SCAN))
+    ref.close()
+    print("PASS offline repack, empty and deep trees, rollback, repeated repack and reopen", *mode)
+
+
 def test_checkpoint(folder, *mode):
     db = folder / "compact.qedb"
     stage = folder / "compact.qedb.checkpoint"
@@ -635,10 +675,12 @@ def test_checkpoint(folder, *mode):
         signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
         resource.setrlimit(resource.RLIMIT_FSIZE, (10240, 10240))
 
-    result = subprocess.run([ENGINE, *compact], input="", text=True, capture_output=True,
-                            timeout=10, preexec_fn=interrupt)
-    assert result.returncode == 1 and "I/O error" in result.stderr, result
-    assert not stage.exists() and db.read_bytes() == old
+    for option in ("--checkpoint", "--repack"):
+        result = subprocess.run([ENGINE, *args, option], input="", text=True, capture_output=True,
+                                timeout=10, preexec_fn=interrupt)
+        assert result.returncode == 1 and "I/O error" in result.stderr, result
+        assert not stage.exists() and db.read_bytes() == old
+        assert run(SCAN, *args) == expected
     stage.write_bytes(b"reserved")
     run("", *compact, fail=True)
     assert stage.read_bytes() == b"reserved"
@@ -915,6 +957,7 @@ if __name__ == "__main__":
             test_read_only(directory, *flags)
             test_auto_checkpoint(directory, *flags)
             test_checkpoint(directory, *flags)
+            test_repack(directory, *flags)
             test_churn(directory, *flags)
             test_publication(directory, *flags)
             test_write_failure(directory, *flags)
@@ -928,6 +971,7 @@ if __name__ == "__main__":
         test_delta(delta)
         test_update_batches(delta)
         test_checkpoint(delta, "--wal-delta")
+        test_repack(delta, "--wal-delta")
         test_churn(delta, "--wal-delta")
         test_deep_checkpoint(folder)
         test_wal_reordering(folder)

@@ -68,6 +68,54 @@ impl Rows {
         id
     }
 
+    // Explicit offline checkpoint only. The source has already been
+    // validated. Build each level in key order with contiguous page ids.
+    pub fn packed(&self) -> DbResult<Pager> {
+        let mut pages = vec![Page::empty(false)];
+        if self.pager.root == 0 {
+            return Ok(Pager::from_pages(0, pages));
+        }
+        let mut id = self.leaf(i64::MIN);
+        let mut remaining = 0usize;
+        while id != 0 {
+            let page = self.pager.read(id);
+            remaining += page.entries.len();
+            id = page.next;
+        }
+        let mut cursor = self.scan(i64::MIN, i64::MAX);
+        loop {
+            let count = crate::layout::packed_count(remaining);
+            let mut leaf = Page::empty(true);
+            leaf.entries.reserve_exact(count);
+            for _ in 0..count {
+                leaf.entries.push(cursor.next().ok_or(INVALID)?);
+            }
+            remaining -= count;
+            if remaining != 0 {
+                leaf.next = pages.len() + 1;
+            }
+            pages.push(leaf);
+            if remaining == 0 {
+                break;
+            }
+        }
+        let mut first = 1;
+        while first + 1 < pages.len() {
+            let end = pages.len();
+            while first < end {
+                let count = crate::layout::packed_count(end - first);
+                let mut branch = Page::empty(false);
+                branch.entries.reserve_exact(count);
+                for id in first..first + count {
+                    branch.entries.push((pages[id].entries[0].0, id as i64));
+                }
+                pages.push(branch);
+                first += count;
+            }
+        }
+        Ok(Pager::from_pages(first, pages))
+    }
+
     pub fn bounds(&self) -> Option<(i64, i64)> {
         let first = self.pager.read(self.leaf(i64::MIN)).entries.first()?.0;
         let last = self.pager.read(self.leaf(i64::MAX)).entries.last()?.0;

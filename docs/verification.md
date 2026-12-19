@@ -8,6 +8,13 @@ bound the native split sizes and preserve entry order through splits, joins,
 insertions and removals on successful return. Rattle checks these properties
 at build time.
 
+The native `packed_count` contract bounds every page at 254 entries.
+It leaves room for at least 127 entries on the final sibling when a split
+is required. A negative control changes the cutoff by one, which would leave
+126 entries after taking 254 out of 380. These arithmetic guarantees apply
+to the offline repack planner. The tests check actual page construction,
+links, rollback, short writes and reopening against SQLite.
+
 QEDB builds in-memory row counts and sum summaries for complete leaves
 and internal subtrees on demand. A sum summary contains the total and
 the minimum and maximum partial sums in key order. The verified

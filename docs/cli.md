@@ -135,6 +135,22 @@ and permission bits. Extended attributes and custom ACLs are unsupported.
 A leftover `FILE.checkpoint` from an interrupted process blocks another
 checkpoint. Inspect it before moving it aside.
 
+To recover empty space inside live pages, run an offline repack with
+the same storage format used to create the file. For example, for
+a delta WAL database use the following command.
+
+```sh
+./bazel-bin/qedb --db example.qedb --wal-delta --repack </dev/null
+```
+
+`--repack` includes a checkpoint. It rebuilds leaves in key order and
+packs the branch levels before validating and replacing the file. It
+requires an exclusive lock, temporary disk space for a second file and
+memory for both trees. Stop the server and back up important data first.
+A regular checkpoint preserves the occupancy of live pages. Repacking
+is useful for older sequential loads and fragmented trees. A full leaf
+may need to split sooner on a later interior insert.
+
 Use `--auto-checkpoint N` instead of `--checkpoint` to opt into automatic
 compaction at the end of a successful batch that published writes. N is a
 positive number of reclaimable 4 KiB blocks. For example, 256 targets

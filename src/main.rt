@@ -166,6 +166,7 @@ fn run() -> DbResult<()> {
     let mut check = false;
     let mut prepared = false;
     let mut checkpoint = false;
+    let mut repack = false;
     let mut threshold = None;
     let mut format = Format::Default;
     let mut args = std::env::args().skip(1);
@@ -190,7 +191,8 @@ fn run() -> DbResult<()> {
             db.read_only = true;
             continue;
         }
-        if flag == "--checkpoint" {
+        if flag == "--checkpoint" || flag == "--repack" {
+            repack |= flag == "--repack";
             checkpoint = true;
             continue;
         }
@@ -247,7 +249,7 @@ fn run() -> DbResult<()> {
             "--export" if export.is_none() => export = Some(path),
             _ => {
                 return Err(
-                    "usage: qedb [--db FILE [--read-only | --serve SOCKET [--serializable] [--overlap] [--pipeline] [--group-wait-us W [--adaptive-group]]] [--wal | --wal-delta] [--checkpoint | --auto-checkpoint N] [--group-commit N] | --import FILE] [--export NEW_FILE] [--check] [--prepared]",
+                    "usage: qedb [--db FILE [--read-only | --serve SOCKET [--serializable] [--overlap] [--pipeline] [--group-wait-us W [--adaptive-group]]] [--wal | --wal-delta] [--checkpoint | --repack | --auto-checkpoint N] [--group-commit N] | --import FILE] [--export NEW_FILE] [--check] [--prepared]",
                 );
             }
         }
@@ -348,7 +350,11 @@ fn run() -> DbResult<()> {
         checkpoint = store.should_checkpoint(&db.rows.pager, n);
     }
     if checkpoint {
-        db.rows.pager = db.rows.pager.compact();
+        db.rows.pager = if repack {
+            db.rows.packed()?
+        } else {
+            db.rows.pager.compact()
+        };
         db.rows.validate()?;
         if let (Some(Log::Direct(store)), Some(path)) = (db.store, native) {
             store.checkpoint(&path, &db.rows.pager)?;

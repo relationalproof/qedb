@@ -54,6 +54,7 @@ The query prints `42`. Rollback restored the deleted row.
 | Pack single-row updates into WAL frames | [`--db FILE --wal-delta`](docs/cli.md#packed-wal-updates) |
 | Reclaim log space after a batch | [`--checkpoint` or `--auto-checkpoint N`](docs/cli.md#reclaiming-log-space) |
 | Add to an existing counter in one statement | [`UPDATE kv SET value=value+1 WHERE id=7`](docs/sessions.md#atomic-counters) |
+| Pipeline independent writes on one socket | [`--serve SOCKET --group-commit N --pipeline`](docs/sessions.md#pipelined-writes) |
 | Share a database across local connections | [`--db FILE --serve SOCKET`](docs/sessions.md) |
 | Exchange compatible SQLite snapshots | [`--import FILE` or `--export NEW_FILE`](docs/cli.md#sqlite-snapshots) |
 
@@ -92,6 +93,13 @@ suite. The [session tests](sessions.py) also cover concurrent conflicts,
 rollback, forced short writes and reopening after process death.
 
 ## Performance
+
+For clients that can send 16 independent increments at once,
+[write pipelining](results/pipeline.md) delivered **161,027 updates/s**
+with 64 clients sharing eight counters. The p99 for all 16 replies was
+11.99 ms. In the same test, application-batched SQLite reached 148,289
+updates/s and Turso reached 77,556. These results apply to repeated
+updates on a small working set.
 
 In a [64-client benchmark](results/sustained.md), QEDB group commit delivered
 **9,668 acknowledged updates/s** with a p99 latency of **12.87 ms**.

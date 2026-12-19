@@ -1,5 +1,9 @@
 # QEDB benchmarks
 
+The [write pipeline study](pipeline.md) measures throughput, burst latency
+and native WAL growth with 1,024 outstanding increments across 8 or 64 clients.
+It includes paired runs against the first pipeline server, SQLite and Turso.
+
 The [contended counter study](counters.md) compares explicit read-modify-write
 transactions with atomic increments and includes SQLite and Turso controls.
 

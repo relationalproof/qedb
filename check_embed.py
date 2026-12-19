@@ -2,11 +2,13 @@
 """Cross-crate read API and pinned snapshot tests for every native format."""
 import random
 import sqlite3
+import struct
 import subprocess
 import tempfile
 from contextlib import closing
 from pathlib import Path
 
+from embedded_bench import POINT, make_trace
 from compat import CREATE, GET, MAX, MIN, rows
 
 BASE = Path(__file__).resolve().parent
@@ -89,6 +91,27 @@ def check_index(tmp, mode, flags):
     print("PASS embedded index payload, bitmap boundaries, signed limits and pinning", mode)
 
 
+def check_workers(tmp):
+    db = tmp / "parallel"
+    seed = CREATE + ";" + "".join(f"INSERT INTO kv VALUES({2*i},{-i});" for i in range(600))
+    subprocess.run([ENGINE, "--db", db, "--wal-delta"], input=seed, text=True, check=True)
+    trace = tmp / "keys"
+    count = 4096
+    hits = make_trace(trace, count, 600, True)
+    data = trace.read_bytes()
+    assert 0 < hits < count and hits == sum(k % 2 == 0 for k, _ in struct.iter_unpack("<qq", data))
+    for extra in ([], ["16384"]):
+        cmd = [POINT, db, trace, "2", *extra]
+        trace.write_bytes(data)
+        output = subprocess.check_output(cmd, text=True, timeout=10)
+        assert len(output.split()) == (3 if extra else 1)
+        # Corrupt only the very last answer, outside both warmup prefixes.
+        trace.write_bytes(data[:-1] + bytes([data[-1] ^ 1]))
+        invalid = subprocess.run(cmd, capture_output=True, timeout=10)
+        assert invalid.returncode == 2 and b"mismatch after timing" in invalid.stderr
+    print("PASS embedded shared snapshot workers and post-timing result checks")
+
+
 if __name__ == "__main__":
     if not __debug__:
         raise RuntimeError("embedded tests require assertions")
@@ -96,3 +119,4 @@ if __name__ == "__main__":
         for label, flags in [("default", []), ("wal", ["--wal"]), ("delta", ["--wal-delta"])]:
             check(Path(tmp), label, flags)
             check_index(Path(tmp), label, flags)
+        check_workers(Path(tmp))

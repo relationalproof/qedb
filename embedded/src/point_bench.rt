@@ -35,7 +35,10 @@ fn main() {
             let point = data.prepare_point("SELECT value FROM kv WHERE id=?").unwrap();
             let mut results = vec![0i64; keys.len()];
             for i in 0..keys.len().min(1024) {
-                assert_eq!(point.get(keys[i]).unwrap_or(i64::MIN), expected[i]);
+                if point.get(keys[i]).unwrap_or(i64::MIN) != expected[i] {
+                    eprintln!("warmup mismatch for key {}", keys[i]);
+                    std::process::exit(2);
+                }
             }
             gate.wait();
             gate.wait();
@@ -44,7 +47,10 @@ fn main() {
             }
             gate.wait();
             gate.wait();
-            assert_eq!(results, expected);
+            if results != expected {
+                eprintln!("point lookup mismatch after timing");
+                std::process::exit(2);
+            }
         }));
     }
     barrier.wait();

@@ -20,13 +20,18 @@ POINT = BASE / "bazel-bin/embedded/point_bench"
 SQLITE = BUILD / "embedded-sqlite"
 
 
-def make_trace(path, count, n):
+def make_trace(path, count, n, random_hits):
     rng = random.Random(4711)
+    misses = random.Random(2026)
+    hits = 0
     with path.open("wb") as out:
         for i in range(count):
             row = rng.randrange(n)
             # The generated values never include MIN. Reserve it for misses.
-            out.write(struct.pack("<qq", row*2 + (i & 1), -(1 << 63) if i & 1 else -row))
+            miss = misses.getrandbits(1) if random_hits else i & 1
+            hits += 1 - miss
+            out.write(struct.pack("<qq", row*2 + miss, -(1 << 63) if miss else -row))
+    return hits
 
 
 def main():
@@ -38,6 +43,7 @@ def main():
     parser.add_argument("--json", type=Path)
     parser.add_argument("--skip-turso", action="store_true")
     parser.add_argument("--index", action="store_true", help="also test dense index with 1 GiB budget")
+    parser.add_argument("--random-hits", action="store_true", help="randomize hit order independently of row selection")
     parser.add_argument("--prior", type=Path, help="another QEDB point_bench executable")
     args = parser.parse_args()
     if min(args.rows, args.queries, args.repeats, *args.workers) < 1 or any(
@@ -66,7 +72,8 @@ def main():
         folder = Path(tmp)
         seed(folder, args.rows)
         trace = folder / "trace"
-        make_trace(trace, args.queries, args.rows)
+        data["hit_order"] = "random" if args.random_hits else "alternating"
+        data["hits"] = make_trace(trace, args.queries, args.rows, args.random_hits)
         for workers in args.workers:
             samples = data["samples"][str(workers)] = {k: [] for k in engines}
             names = list(engines)

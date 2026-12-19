@@ -42,7 +42,10 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             };
             let mut results = vec![0i64; keys.len()];
             for i in 0..keys.len().min(1024) {
-                assert_eq!(lookup(keys[i]), expected[i]);
+                if lookup(keys[i]) != expected[i] {
+                    eprintln!("warmup mismatch for key {}", keys[i]);
+                    std::process::exit(2);
+                }
             }
             gate.wait();
             gate.wait();
@@ -51,7 +54,10 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             }
             gate.wait();
             gate.wait();
-            assert_eq!(results, expected);
+            if results != expected {
+                eprintln!("point lookup mismatch after timing");
+                std::process::exit(2);
+            }
             drop(stmt);
             conn.execute("COMMIT").unwrap();
             conn.close().unwrap();

@@ -105,9 +105,13 @@ def main():
     parser.add_argument("--adaptive-us", type=int, help="also measure adaptive grouping with this wait cap")
     parser.add_argument("--json", type=Path)
     args = parser.parse_args()
-    if (min(args.repeats, args.writes, args.limit, *args.workers) < 1 or args.limit > 169
+    if (min(args.repeats, args.writes, args.limit, *args.workers) < 1 or args.limit > 65536
             or max(args.workers) > min(args.rows, 256)):
-        parser.error("need positive sizes, up to 169 writes/group, 256 clients and one row/client")
+        parser.error("need positive sizes, up to 65536 writes/group, 256 clients and one row/client")
+    # Earlier runners inferred publications from file growth. A group of
+    # more than 169 increments can occupy multiple QD04 frames.
+    if (args.prior or args.prior_compact) and min(args.limit, max(args.workers)) > 169:
+        parser.error("prior runner comparisons require at most 169 simultaneous writes per group")
     if args.prior_adaptive and not (args.prior and args.adaptive_us):
         parser.error("--prior-adaptive requires --prior and --adaptive-us")
     prior_compact = {"Compact " + exe.name.removeprefix("mixed-"): exe.resolve()

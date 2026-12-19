@@ -5,9 +5,14 @@ use turso_core::{
     Database, IO, MemoryIO, OpenOptions, PlatformIO, SqliteDialect, Statement, Value,
 };
 
+mod point_bench;
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut sql = Vec::new();
     let mut args = std::env::args().skip(1).peekable();
+    if args.peek().is_some_and(|arg| arg == "--point-bench") {
+        return point_bench::run();
+    }
     let prepared = args.peek().is_some_and(|arg| arg == "--prepared");
     let stream = args.peek().is_some_and(|arg| arg == "--stream");
     if prepared || stream {

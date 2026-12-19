@@ -1,0 +1,85 @@
+#!/usr/bin/env python3
+"""Compare per-thread prepared point lookup loops without per-request IPC."""
+import argparse
+import json
+import os
+import platform
+import random
+import sqlite3
+import statistics
+import struct
+import subprocess
+import tempfile
+from pathlib import Path
+
+from bench import build_turso
+from session_reads import seed
+
+BASE = Path(__file__).resolve().parent
+BUILD = BASE / "build"
+POINT = BASE / "bazel-bin/embedded/point_bench"
+SQLITE = BUILD / "embedded-sqlite"
+
+
+def make_trace(path, count, n):
+    rng = random.Random(4711)
+    with path.open("wb") as out:
+        for i in range(count):
+            row = rng.randrange(n)
+            # The generated values never include MIN. Reserve it for misses.
+            out.write(struct.pack("<qq", row*2 + (i & 1), -(1 << 63) if i & 1 else -row))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--rows", type=int, default=1_000_000)
+    parser.add_argument("--queries", type=int, default=1_048_576)
+    parser.add_argument("--workers", type=int, nargs="+", default=[1, 2, 4, 8, 16, 32])
+    parser.add_argument("--repeats", type=int, default=3)
+    parser.add_argument("--json", type=Path)
+    parser.add_argument("--skip-turso", action="store_true")
+    parser.add_argument("--prior", type=Path, help="another QEDB point_bench executable")
+    args = parser.parse_args()
+    if min(args.rows, args.queries, args.repeats, *args.workers) < 1 or any(
+        n > 1024 or args.queries % n for n in args.workers
+    ):
+        parser.error("need positive sizes and 1..1024 workers dividing the query count")
+    BUILD.mkdir(exist_ok=True)
+    subprocess.run(["./build.sh", "//embedded:point_bench"], cwd=BASE, check=True)
+    subprocess.run(["cc", "-std=c11", "-O3", "-pthread", BASE / "embedded/sqlite.c",
+                    "-lsqlite3", "-o", SQLITE], check=True)
+    data = dict(platform=platform.platform(), cpus=os.cpu_count(), sqlite=sqlite3.sqlite_version,
+                rows=args.rows, queries=args.queries, repeats=args.repeats, samples={})
+    engines = {"QEDB": ([POINT], "native"), "SQLite": ([SQLITE], "sqlite")}
+    if not args.skip_turso:
+        turso, data["turso_core"] = build_turso()
+        engines["Turso"] = ([turso, "--point-bench"], "turso")
+    if args.prior:
+        data["prior"] = args.prior.name
+        engines["Prior"] = ([args.prior.resolve()], "native")
+    with tempfile.TemporaryDirectory(dir=BUILD) as tmp:
+        folder = Path(tmp)
+        seed(folder, args.rows)
+        trace = folder / "trace"
+        make_trace(trace, args.queries, args.rows)
+        for workers in args.workers:
+            samples = data["samples"][str(workers)] = {k: [] for k in engines}
+            names = list(engines)
+            for i in range(args.repeats):
+                shift = i % len(names)
+                for name in names[shift:] + names[:shift]:
+                    cmd, db = engines[name]
+                    elapsed = int(subprocess.check_output(
+                        [*cmd, folder/db, trace, str(workers)], timeout=120, text=True))
+                    if elapsed <= 0:
+                        raise ValueError("invalid elapsed time")
+                    samples[name].append(elapsed)
+                    print(workers, i, name, round(args.queries * 1e9 / elapsed), flush=True)
+            print("median queries/s", workers, {k: round(args.queries * 1e9 / statistics.median(v))
+                                               for k, v in samples.items()}, flush=True)
+            if args.json:
+                args.json.write_text(json.dumps(data, indent=2) + "\n")
+
+
+if __name__ == "__main__":
+    main()

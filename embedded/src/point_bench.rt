@@ -1,0 +1,52 @@
+#![dialect(Rust)]
+
+// Timed work is one prepared lookup and one result store per key. All
+// engines read the same little-endian pairs and verify after the stop gate.
+use qedb_embed::{Format, Snapshot};
+use std::sync::{Arc, Barrier};
+use std::thread;
+use std::time::Instant;
+
+fn main() {
+    let mut args = std::env::args().skip(1);
+    let file = args.next().unwrap();
+    let trace = std::fs::read(args.next().unwrap()).unwrap();
+    let workers = args.next().unwrap().parse::<usize>().unwrap();
+    assert!(workers > 0 && !trace.is_empty() && trace.len() % (16 * workers) == 0);
+    let snapshot = Arc::new(Snapshot::open(&file, Format::Delta).unwrap());
+    let barrier = Arc::new(Barrier::new(workers + 1));
+    let mut threads = Vec::new();
+    for part in trace.chunks_exact(trace.len() / workers) {
+        let mut keys = Vec::new();
+        let mut expected = Vec::new();
+        for row in part.chunks_exact(16) {
+            keys.push(i64::from_le_bytes(row[..8].try_into().unwrap()));
+            expected.push(i64::from_le_bytes(row[8..].try_into().unwrap()));
+        }
+        let data = snapshot.clone();
+        let gate = barrier.clone();
+        threads.push(thread::spawn(move || {
+            let point = data.prepare_point("SELECT value FROM kv WHERE id=?").unwrap();
+            let mut results = vec![0i64; keys.len()];
+            for i in 0..keys.len().min(1024) {
+                assert_eq!(point.get(keys[i]).unwrap_or(i64::MIN), expected[i]);
+            }
+            gate.wait();
+            gate.wait();
+            for (slot, key) in results.iter_mut().zip(keys.iter()) {
+                *slot = point.get(*key).unwrap_or(i64::MIN);
+            }
+            gate.wait();
+            assert_eq!(results, expected);
+        }));
+    }
+    barrier.wait();
+    let start = Instant::now();
+    barrier.wait();
+    barrier.wait();
+    let elapsed = start.elapsed();
+    for handle in threads {
+        handle.join().unwrap();
+    }
+    println!("{}", elapsed.as_nanos());
+}

@@ -1,7 +1,12 @@
-load("@rattle//bazel:rules.bzl", "rattle_binary")
+load("@rattle//bazel:rules.bzl", "rattle_binary", "rattle_library")
 
 rattle_binary(
     name = "qedb",
     o3 = True,
+    deps = ["@rattle//library/std"],
+)
+
+rattle_library(
+    name = "qedb_embed",
     deps = ["@rattle//library/std"],
 )

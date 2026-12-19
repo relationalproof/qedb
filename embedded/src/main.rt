@@ -1,0 +1,54 @@
+#![dialect(Rust)]
+
+use qedb_embed::{DbResult, Format, Snapshot};
+use std::io::{self, BufRead, Write};
+
+fn run() -> DbResult<()> {
+    let mut args = std::env::args().skip(1);
+    let path = args.next().ok_or("missing file")?;
+    let format = match args.next().as_deref() {
+        Some("default") => Format::Default,
+        Some("wal") => Format::Wal,
+        Some("delta") => Format::Delta,
+        _ => return Err("expected default, wal or delta"),
+    };
+    let snapshot = Snapshot::open(&path, format)?;
+    let sql = args
+        .next()
+        .unwrap_or_else(|| "SELECT value FROM kv WHERE id=?".to_string());
+    let point = snapshot.prepare_point(&sql)?;
+    let mut out = io::BufWriter::new(io::stdout());
+    writeln!(out, "READY").map_err(|_| "stdout")?;
+    out.flush().map_err(|_| "stdout")?;
+    for line in io::stdin().lock().lines() {
+        let line = line.map_err(|_| "stdin")?;
+        let mut fields = line.split_ascii_whitespace();
+        let low = fields
+            .next()
+            .ok_or("expected key")?
+            .parse::<i64>()
+            .map_err(|_| "bad key")?;
+        if let Some(high) = fields.next() {
+            if fields.next().is_some() {
+                return Err("expected at most two keys");
+            }
+            let high = high.parse::<i64>().map_err(|_| "bad key")?;
+            let mut cursor = snapshot.scan(low, high);
+            while let Some((id, value)) = cursor.next() {
+                writeln!(out, "{}|{}", id, value).map_err(|_| "stdout")?;
+            }
+        } else if let Some(value) = point.get(low) {
+            writeln!(out, "{}", value).map_err(|_| "stdout")?;
+        }
+        writeln!(out, "OK").map_err(|_| "stdout")?;
+        out.flush().map_err(|_| "stdout")?;
+    }
+    Ok(())
+}
+
+fn main() {
+    if let Err(err) = run() {
+        eprintln!("lookup: {}", err);
+        std::process::exit(1);
+    }
+}

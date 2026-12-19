@@ -1,0 +1,66 @@
+#!/usr/bin/env python3
+"""Cross-crate read API and pinned snapshot tests for every native format."""
+import random
+import sqlite3
+import subprocess
+import tempfile
+from contextlib import closing
+from pathlib import Path
+
+from compat import CREATE, GET, MAX, MIN, rows
+
+BASE = Path(__file__).resolve().parent
+ENGINE = BASE / "bazel-bin/qedb"
+LOOKUP = BASE / "bazel-bin/embedded/lookup"
+
+
+def reject(cmd):
+    proc = subprocess.run(cmd, input="", text=True, capture_output=True, timeout=5)
+    assert proc.returncode == 1 and not proc.stdout, (cmd, proc)
+
+
+def check(tmp, mode, flags):
+    db = tmp / mode
+    write = [ENGINE, "--db", db, *flags]
+    lookup = [LOOKUP, db, mode]
+    reject(lookup)
+    assert not db.exists()
+    subprocess.run(write, input="", text=True, check=True)
+    reject(lookup)
+    rng = random.Random(4711)
+    keys = [MIN, MAX, *range(-1400, 1401, 3)]
+    rng.shuffle(keys)
+    seed = "BEGIN;" + CREATE + ";" + "".join(
+        f"INSERT INTO kv VALUES({k},{v});" for k, v in zip(keys, reversed(keys))) + "COMMIT;"
+    subprocess.run(write, input=seed, text=True, check=True)
+    reject([LOOKUP, db, "wal" if mode != "wal" else "delta"])
+    for sql in ("SELECT value FROM kv WHERE id=7", "SELECT id FROM kv WHERE id=?",
+                "SELECT value FROM kv WHERE id BETWEEN ? AND ?", "SELECT * FROM kv",
+                GET + ";DELETE FROM kv WHERE id=1", "UPDATE kv SET value=1 WHERE id=?"):
+        reject([*lookup, sql])
+    with closing(sqlite3.connect(":memory:")) as ref:
+        ref.executescript(seed)
+        point = [MIN, MAX, MIN+1, MAX-1, 0, *keys, *range(-70, 70)]
+        spans = [(MIN, MAX), (MAX, MIN), (MAX, MAX), (MIN, MIN), (-75, 3), (777, 1100)]
+        expected = "".join(rows(ref.execute(GET, (k,))) + "OK\n" for k in point)
+        expected += "".join(rows(ref.execute(
+            "SELECT * FROM kv WHERE id BETWEEN ? AND ? ORDER BY id", span)) + "OK\n" for span in spans)
+        source = "".join(f"{k}\n" for k in point) + "".join(f"{a} {b}\n" for a,b in spans)
+        with subprocess.Popen([*lookup, " sEleCt VALUE from kv where id = ? ; "],
+                              stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as pinned:
+            assert pinned.stdout.readline() == "READY\n"
+            edits = f"UPDATE kv SET value=17 WHERE id={MIN};DELETE FROM kv WHERE id={MAX};"
+            subprocess.run([*write, "--checkpoint"], input=edits, text=True, check=True, timeout=10)
+            actual, _ = pinned.communicate(source, timeout=10)
+            assert pinned.returncode == 0 and actual == expected
+    reopened = subprocess.check_output(lookup, input=f"{MIN}\n{MAX}\n", text=True)
+    assert reopened == "READY\n17\nOK\nOK\n"
+    print("PASS embedded prepared lookup, scans, bounds, invalid plans and pinned reopen", mode)
+
+
+if __name__ == "__main__":
+    if not __debug__:
+        raise RuntimeError("embedded tests require assertions")
+    with tempfile.TemporaryDirectory() as tmp:
+        for label, flags in [("default", []), ("wal", ["--wal"]), ("delta", ["--wal-delta"])]:
+            check(Path(tmp), label, flags)

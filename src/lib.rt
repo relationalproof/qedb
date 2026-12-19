@@ -1,0 +1,63 @@
+#![dialect(Rust)]
+
+// Read-only Rattle embedding. Both this library and the CLI compile the
+// same page layout, recovery, SQL parser and tree code.
+mod disk;
+mod layout;
+mod pager;
+mod sql;
+mod tree;
+
+pub use disk::Format;
+pub use tree::Cursor;
+use tree::Rows;
+
+pub type DbResult<T> = Result<T, &'static str>;
+
+pub struct Snapshot {
+    rows: Rows,
+}
+
+impl Snapshot {
+    // Recovery and structural validation happen once. Release the shared
+    // file lock before returning. Later commits require a new snapshot.
+    pub fn open(path: &str, format: Format) -> DbResult<Self> {
+        let (store, pager) = disk::Store::open(path, 1, format, false, true)?;
+        drop(store);
+        let rows = Rows { pager };
+        rows.validate()?;
+        if rows.pager.root == 0 {
+            return Err("no table");
+        }
+        Ok(Self { rows })
+    }
+
+    pub fn get(&self, id: i64) -> Option<i64> {
+        self.rows.point(id)
+    }
+
+    pub fn scan(&self, low: i64, high: i64) -> Cursor<'_> {
+        self.rows.scan(low, high)
+    }
+
+    // Once the statement shape is checked, the only possible binding is
+    // the key. No SQL text, argument array or result buffer on execution.
+    pub fn prepare_point(&self, text: &str) -> DbResult<PointQuery<'_>> {
+        let sql = text.trim_ascii();
+        let plan = sql::prepare(sql.strip_suffix(';').unwrap_or(sql))?;
+        if !plan.is_point_lookup() {
+            return Err("expected SELECT value FROM kv WHERE id=?");
+        }
+        Ok(PointQuery { snapshot: self })
+    }
+}
+
+pub struct PointQuery<'a> {
+    snapshot: &'a Snapshot,
+}
+
+impl PointQuery<'_> {
+    pub fn get(&self, id: i64) -> Option<i64> {
+        self.snapshot.get(id)
+    }
+}

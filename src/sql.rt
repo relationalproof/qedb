@@ -47,6 +47,18 @@ pub struct Prepared {
 }
 
 impl Prepared {
+    pub fn is_point_lookup(&self) -> bool {
+        self.arity == 1
+            && matches!(
+                self.plan,
+                Statement::Select(
+                    Projection::Value,
+                    Operand::Parameter(0),
+                    Operand::Parameter(0)
+                )
+            )
+    }
+
     pub fn bind(&self, args: &[i64]) -> DbResult<Statement<i64>> {
         if args.len() != self.arity {
             return Err("wrong parameter count");

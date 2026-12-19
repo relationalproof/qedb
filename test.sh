@@ -2,6 +2,8 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 ./build.sh
+./build.sh //embedded:lookup
+python3 check_embed.py
 python3 check_proof.py
 python3 check.py ./bazel-bin/qedb
 python3 compat.py ./bazel-bin/qedb

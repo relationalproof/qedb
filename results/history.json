@@ -54,5 +54,6 @@
   ["window-disk.json", "Pipeline waits", "16ecf46"],
   ["frame-writes.json", "Page batches", "0e6f968"],
   ["frame-repeat.json", "Page batches repeat", "0e6f968"],
-  ["direct-load.json", "Ready groups under load", "e5b5341"]
+  ["direct-load.json", "Ready groups under load", "e5b5341"],
+  ["direct-disk.json", "Ready groups", "e5b5341"]
 ]

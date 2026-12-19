@@ -205,8 +205,14 @@ fn main() {
     if action == "churn" || action == "pipe-churn" {
         return churn(writer, policy == "index", action == "pipe-churn");
     }
-    writer.build_point_index(4096).unwrap();
-    let db = if policy == "adaptive" {
+    let pipeline = policy.starts_with("pipeline");
+    let split = policy == "split" || pipeline;
+    if policy != "pipeline-tree" {
+        writer.build_point_index(4096).unwrap();
+    }
+    let db = if pipeline {
+        writer.into_pipelined(4)
+    } else if policy == "adaptive" {
         // Leave room in group two for the adaptive wait to expire.
         writer.into_adaptive(5, 250)
     } else {
@@ -218,7 +224,7 @@ fn main() {
     assert_eq!(db.get(0), Ok(Some(0)));
     let mut growth = vec![Edit::Increment(0, 2)];
     let mut rollback = vec![Edit::Delete(0)];
-    if policy == "split" {
+    if split {
         // Grow several leaves in a single publication. The rollback
         // collapses the new root before hitting the duplicate key.
         for id in 2..1000 {
@@ -233,6 +239,14 @@ fn main() {
     let c = db.submit(vec![Edit::Increment(0, 4)]).unwrap();
     println!("queued");
     io::stdout().flush().unwrap();
+    if action == "fail-first" {
+        for receipt in [a, b, bad, overflow, c] {
+            assert!(receipt.wait().is_err());
+        }
+        assert!(db.get(0).is_err() && db.submit(vec![Edit::Delete(0)]).is_err());
+        println!("done");
+        return;
+    }
     a.wait().unwrap();
     rendezvous("published");
     assert_eq!(db.get(0), Ok(Some(1)));
@@ -245,7 +259,9 @@ fn main() {
     println!("pinned");
     io::stdout().flush().unwrap();
     if fail {
-        assert!(b.wait().is_err() && c.wait().is_err() && later.wait().is_err());
+        for receipt in [b, bad, overflow, c, later] {
+            assert!(receipt.wait().is_err());
+        }
         let before = answers;
         assert!(db.get_many(&probes, &mut answers).is_err());
         assert_eq!(answers, before);
@@ -258,9 +274,9 @@ fn main() {
         c.wait().unwrap();
         assert_eq!(db.get(0), Ok(Some(7)));
         db.get_many(&probes, &mut answers).unwrap();
-        let last = if policy == "split" { Some(-999) } else { None };
+        let last = if split { Some(-999) } else { None };
         assert_eq!(answers, [Some(7), last, Some(i64::MAX), Some(7)]);
-        if policy == "split" {
+        if split {
             for id in 2..1000 {
                 assert_eq!(db.get(id), Ok(Some(-id)));
             }

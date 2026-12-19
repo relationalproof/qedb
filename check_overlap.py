@@ -55,6 +55,16 @@ def embedded_test(package):
                     std::io::Read::read_exact(&mut gate, &mut cmd).unwrap();
                     assert_eq!(cmd[0], b'Y');
                 }"""))
+    # Signal after the first transaction of each group has run, even
+    # when the publisher is still waiting at its previous sync.
+    path = package / "src/grouped/pipeline.rt"
+    source = path.read_text()
+    applied = "replies.push((req, result));"
+    assert source.count(applied) == 1
+    path.write_text(source.replace(applied, applied + """
+                if replies.len() == 1 {
+                    eprintln!("staged");
+                }"""))
     folder = package / "embedded"
     shutil.copytree("embedded", folder)
     build = folder / "BUILD.bazel"
@@ -71,6 +81,9 @@ def grouped_writer(exe, test, tmp, flags, fail, policy, options):
     subprocess.run(cli, input=seed, text=True, check=True)
     size = db.stat().st_size
     refill = policy.startswith("refill")
+    pipeline = policy.startswith("pipeline")
+    split = policy == "split" or pipeline
+    action = ("ok", "fail-first", "fail")[fail]
     env = dict(os.environ, QEDB_SYNC_GATE=gate)
     if refill:
         env["QEDB_REFILL_GATE"] = gate
@@ -78,26 +91,40 @@ def grouped_writer(exe, test, tmp, flags, fail, policy, options):
         listener.settimeout(5)
         listener.bind(gate)
         listener.listen()
-        with subprocess.Popen([test, db, mode, "fail" if fail else "ok", policy, *options],
-                              env=env,
+        with subprocess.Popen([test, db, mode, action, policy, *options],
+                              env=env, stderr=subprocess.PIPE if pipeline else None,
                               stdin=subprocess.PIPE, stdout=subprocess.PIPE, bufsize=0) as child:
-            def expect(msg):
-                assert select.select([child.stdout], [], [], 5)[0], msg
-                assert child.stdout.readline() == msg + b"\n", msg
+            def expect(msg, stream=child.stdout):
+                assert select.select([stream], [], [], 5)[0], msg
+                line = stream.readline()
+                assert line == msg + b"\n", (msg, line)
             try:
                 expect(b"first")
                 with closing(listener.accept()[0]) as first:
+                    first_size = db.stat().st_size
                     child.stdin.write(b"go\n")
                     expect(b"queued")
-                    assert not select.select([child.stdout], [], [], .03)[0]
-                    first.sendall(b"Y")
+                    if pipeline:
+                        expect(b"staged", child.stderr)
+                        expect(b"staged", child.stderr)
+                        assert db.stat().st_size == first_size
+                    assert not select.select([child.stdout, listener], [], [], .03)[0]
+                    first.sendall(b"N" if fail == 1 else b"Y")
+                if fail == 1:
+                    expect(b"done")
+                    assert child.wait(5) == 0
+                    result = subprocess.check_output(cli, input=SCAN, text=True)
+                    assert result in [f"0|{v}\n1|9223372036854775807\n" for v in (0, 1)]
+                    return
                 if not refill:
                     expect(b"published")
                 with closing(listener.accept()[0]) as second:
                     child.stdin.write(b"go\n")
                     expect(b"pinned")
-                    assert not select.select([child.stdout], [], [], .03)[0]
-                    if mode == "delta" and policy != "split":
+                    if pipeline:
+                        expect(b"staged", child.stderr)
+                    assert not select.select([child.stdout, listener], [], [], .03)[0]
+                    if mode == "delta" and not split:
                         assert db.stat().st_size == size + (1 if refill else 2)*4096
                     second.sendall(b"N" if fail else b"Y")
                 if not fail:
@@ -112,7 +139,7 @@ def grouped_writer(exe, test, tmp, flags, fail, policy, options):
     result = subprocess.check_output(cli, input=SCAN, text=True)
     tail = "1|9223372036854775807\n"
     second = "0|7\n" + tail
-    if policy == "split":
+    if split:
         second += "".join(f"{k}|{-k}\n" for k in range(2, 1000))
     if refill:
         if fail:
@@ -253,8 +280,10 @@ if __name__ == "__main__":
             collect_during_sync(Path(sys.argv[1]).resolve(), test, Path(tmp))
         for flags in [(), ("--wal",), ("--wal-delta",)]:
             for policy, options in (("eager", []), ("adaptive", []), ("split", []), ("split", ["--compact"]),
-                                    ("refill", []), ("refill-adaptive", [])):
-                for fail in (False, True):
+                                    ("refill", []), ("refill-adaptive", []),
+                                    ("pipeline", []), ("pipeline-tree", ["--compact"])):
+                failures = (0, 1, 2) if policy.startswith("pipeline") else (0, 2)
+                for fail in failures:
                     with tempfile.TemporaryDirectory() as tmp:
                         grouped_writer(Path(sys.argv[1]).resolve(), grouped, Path(tmp), flags, fail, policy, options)
             print("PASS embedded group isolation, sync failure, receipts and shutdown", *flags)

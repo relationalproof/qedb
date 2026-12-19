@@ -202,6 +202,14 @@ impl Writer {
     }
 
     pub fn write(&mut self, edits: &[Edit]) -> DbResult<()> {
+        self.apply_batch(edits, None)
+    }
+
+    fn apply_batch(
+        &mut self,
+        edits: &[Edit],
+        publication: Option<&mut pager::Publication>,
+    ) -> DbResult<()> {
         self.view()?;
         let rows = &mut self.view.rows;
         // A lone update computes its result before the only value store.
@@ -221,7 +229,7 @@ impl Writer {
         }
         // A failed sync leaves the outcome uncertain. Never expose the
         // candidate state, retry the log append or accept another batch.
-        if let Err(error) = rows.pager.commit(&mut self.log) {
+        if let Err(error) = rows.pager.commit_tracked(&mut self.log, publication) {
             self.failed = true;
             return Err(error);
         }

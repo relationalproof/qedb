@@ -59,6 +59,35 @@ pub struct Pager {
     pub active: bool,
 }
 
+// Only the embedded publisher keeps a single read-only replica. Record
+// committed edits across the group without retaining intermediate pages.
+#[derive(Default)]
+pub(crate) struct Publication {
+    ids: Vec<usize>,
+    free_changed: bool,
+}
+
+impl Publication {
+    // Called under the reader write lock only after the whole group syncs.
+    // The log can contain repeated ids. Always install their final version.
+    pub fn install(&mut self, source: &Pager, reader: &mut Pager) {
+        let old_len = reader.pages.len();
+        reader.pages.extend_from_slice(&source.pages[old_len..]);
+        reader.marked.resize(source.pages.len(), Mark::Clean);
+        for &id in &self.ids {
+            if id < old_len && !Arc::ptr_eq(&reader.pages[id], &source.pages[id]) {
+                reader.pages[id] = source.pages[id].clone();
+            }
+        }
+        if self.free_changed {
+            reader.free.clone_from(&source.free);
+        }
+        reader.root = source.root;
+        self.ids.clear();
+        self.free_changed = false;
+    }
+}
+
 impl Pager {
     pub fn from_pages(root: usize, pages: Vec<Page>) -> Self {
         let mut pager = Pager {
@@ -144,6 +173,10 @@ impl Pager {
     }
 
     fn invalidate(&mut self, id: usize) {
+        // An uncached branch can remain shared with published readers.
+        if self.pages[id].summary.is_none() && self.pages[id].count == 0 {
+            return;
+        }
         let page = Arc::make_mut(&mut self.pages[id]);
         page.summary = None;
         page.count = 0;
@@ -319,9 +352,21 @@ impl Pager {
     }
 
     pub fn commit(&mut self, store: &mut Option<Log>) -> DbResult<()> {
+        self.commit_tracked(store, None)
+    }
+
+    pub fn commit_tracked(
+        &mut self,
+        store: &mut Option<Log>,
+        publication: Option<&mut Publication>,
+    ) -> DbResult<()> {
         if !self.dirty.is_empty() {
             if let Some(file) = store {
                 file.append(self.root, &self.pages, &self.dirty, &self.update_slots)?;
+            }
+            if let Some(group) = publication {
+                group.ids.extend_from_slice(&self.dirty);
+                group.free_changed |= self.free_changed;
             }
         }
         self.reset();

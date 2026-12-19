@@ -11,6 +11,51 @@ fn rendezvous(message: &str) {
     assert!(io::stdin().read_line(&mut line).unwrap() > 0);
 }
 
+// Cross two tree levels, retire every old leaf, and reuse the free list.
+// Probe the published reader after each transition, before any reopen.
+fn churn(mut writer: Writer, indexed: bool) {
+    const N: i64 = 34000;
+    writer
+        .write(&[Edit::Insert(0, 0), Edit::Insert(N, -N)])
+        .unwrap();
+    if indexed {
+        writer.build_point_index(1 << 20).unwrap();
+    }
+    let db = writer.into_grouped(8).unwrap();
+    db.write((1..N).map(|k| Edit::Insert(k, -k)).collect())
+        .unwrap();
+    for k in 0..=N {
+        assert_eq!(db.get(k), Ok(Some(-k)));
+    }
+    let mut failed: Vec<_> = (0..N).map(Edit::Delete).collect();
+    failed.push(Edit::Insert(N, 12));
+    assert_eq!(db.write(failed), Err("duplicate primary key"));
+    for k in 0..=N {
+        assert_eq!(db.get(k), Ok(Some(-k)));
+    }
+    db.write((0..=N).map(Edit::Delete).collect()).unwrap();
+    for k in 0..=N {
+        assert_eq!(db.get(k), Ok(None));
+    }
+    let mut refill: Vec<_> = (0..=N).rev().map(|k| Edit::Insert(k, 2 * k)).collect();
+    refill.push(Edit::Insert(0, -44));
+    assert_eq!(db.write(refill), Err("duplicate primary key"));
+    assert_eq!(db.get(0), Ok(None));
+    db.write((0..=N).rev().map(|k| Edit::Insert(k, 2 * k)).collect())
+        .unwrap();
+    for k in 0..=N {
+        assert_eq!(db.get(k), Ok(Some(2 * k)));
+    }
+    // Outside the index span, reads must fall back to the updated tree.
+    db.write(vec![Edit::Insert(-1, 99), Edit::Update(N, 8)])
+        .unwrap();
+    assert_eq!(db.get(-1), Ok(Some(99)));
+    for k in 0..N {
+        assert_eq!(db.get(k), Ok(Some(2 * k)));
+    }
+    assert_eq!(db.get(N), Ok(Some(8)));
+}
+
 fn main() {
     let mut args = std::env::args().skip(1);
     let path = args.next().unwrap();
@@ -20,8 +65,12 @@ fn main() {
         "delta" => Format::Delta,
         _ => panic!(),
     };
-    let fail = args.next().unwrap() == "fail";
+    let action = args.next().unwrap();
+    let fail = action == "fail";
     let mut writer = Writer::open(&path, format).unwrap();
+    if action == "churn" {
+        return churn(writer, args.next().as_deref() == Some("index"));
+    }
     writer.build_point_index(4096).unwrap();
     let db = if args.next().as_deref() == Some("adaptive") {
         // Leave room in group two for the adaptive wait to expire.

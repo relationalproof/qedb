@@ -73,6 +73,7 @@ impl Writer {
 
     fn serve(mut self, rx: Receiver<Request>, published: Published, limit: usize, cap: usize) {
         let mut batch = Vec::new();
+        let mut pages = crate::pager::Publication::default();
         let mut previous = 0;
         let mut last_burst = None;
         while let Ok(first) = rx.recv() {
@@ -109,7 +110,7 @@ impl Writer {
             let mut failure = None;
             let mut changed = false;
             for (req, result) in &mut batch {
-                *result = self.write(&req.edits);
+                *result = self.apply_batch(&req.edits, Some(&mut pages));
                 if self.failed {
                     failure = result.err();
                     break;
@@ -129,10 +130,9 @@ impl Writer {
                 return;
             }
             if changed {
-                let pager = self.view.rows.pager.clone();
                 let mut guard = published.write().unwrap();
                 let snapshot = guard.as_mut().unwrap();
-                snapshot.rows.pager = pager;
+                pages.install(&self.view.rows.pager, &mut snapshot.rows.pager);
                 for (req, result) in &batch {
                     if result.is_ok() {
                         snapshot.refresh(&req.edits);

@@ -114,6 +114,23 @@ def check(path, mode, flags):
     print("PASS writer atomic edits, conflicts, overflow, locks, reopen and failed commit", mode)
 
 
+def churn(tmp):
+    with closing(sqlite3.connect(":memory:")) as oracle:
+        oracle.execute(CREATE)
+        oracle.executemany("INSERT INTO kv VALUES(?,?)", ((i, i*2) for i in range(34001)))
+        oracle.execute("INSERT INTO kv VALUES(-1,99)")
+        oracle.execute("UPDATE kv SET value=8 WHERE id=34000")
+        expected = rows(oracle.execute(SCAN))
+    for mode, flags in [("default", []), ("wal", ["--wal"]), ("delta", ["--wal-delta"])]:
+        for index in ("tree", "index"):
+            db = tmp / f"churn-{mode}-{index}"
+            subprocess.run([ROOT / "bazel-bin/embedded/group_check", db, mode, "churn", index],
+                           timeout=30, check=True)
+            cmd = [ENGINE, "--db", db, *flags, "--check", "--read-only"]
+            assert subprocess.check_output(cmd, input=SCAN + ";", text=True, timeout=15) == expected
+    print("PASS incremental publication through splits, rollback, root collapse, page reuse and reopen")
+
+
 def concurrent(tmp):
     from embedded_mixed import MIXED, make_trace, seed, verify
 
@@ -149,3 +166,4 @@ if __name__ == "__main__":
         for mode, flags in [("default", []), ("wal", ["--wal"]), ("delta", ["--wal-delta"])]:
             check(Path(tmp) / mode, mode, flags)
         concurrent(Path(tmp))
+        churn(Path(tmp))

@@ -13,7 +13,13 @@ fn main() {
     let trace = std::fs::read(args.next().unwrap()).unwrap();
     let workers = args.next().unwrap().parse::<usize>().unwrap();
     assert!(workers > 0 && !trace.is_empty() && trace.len() % (16 * workers) == 0);
-    let snapshot = Arc::new(Snapshot::open(&file, Format::Delta).unwrap());
+    let mut snapshot = Snapshot::open(&file, Format::Delta).unwrap();
+    if let Some(budget) = args.next() {
+        let start = Instant::now();
+        let payload = snapshot.build_point_index(budget.parse().unwrap()).unwrap();
+        println!("{} {}", payload, start.elapsed().as_nanos());
+    }
+    let snapshot = Arc::new(snapshot);
     let barrier = Arc::new(Barrier::new(workers + 1));
     let mut threads = Vec::new();
     for part in trace.chunks_exact(trace.len() / workers) {
@@ -37,6 +43,7 @@ fn main() {
                 *slot = point.get(*key).unwrap_or(i64::MIN);
             }
             gate.wait();
+            gate.wait();
             assert_eq!(results, expected);
         }));
     }
@@ -45,6 +52,7 @@ fn main() {
     barrier.wait();
     barrier.wait();
     let elapsed = start.elapsed();
+    barrier.wait();
     for handle in threads {
         handle.join().unwrap();
     }

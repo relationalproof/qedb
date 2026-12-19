@@ -7,6 +7,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <time.h>
+#include <string.h>
 
 static const char *file;
 static pthread_barrier_t gate;
@@ -47,6 +48,7 @@ static void *worker(void *arg) {
     for (size_t i = start; i < start + per_worker; i++)
         actual[i] = lookup(stmt, keys[i]);
     pthread_barrier_wait(&gate);
+    pthread_barrier_wait(&gate);
     for (size_t i = start; i < start + per_worker; i++)
         if (actual[i] != expected[i]) exit(2);
     check(sqlite3_finalize(stmt));
@@ -62,7 +64,12 @@ static int64_t now_ns(void) {
 }
 
 int main(int argc, char **argv) {
-    if (argc != 4) return 1;
+    if (argc == 2 && !strcmp(argv[1], "--version")) {
+        puts(sqlite3_libversion());
+        return 0;
+    }
+    const uint16_t one = 1;
+    if (argc != 4 || *(const unsigned char *)&one != 1) return 1;
     file = argv[1];
     long workers = strtol(argv[3], NULL, 10);
     FILE *input = fopen(argv[2], "rb");
@@ -89,6 +96,7 @@ int main(int argc, char **argv) {
     pthread_barrier_wait(&gate);
     pthread_barrier_wait(&gate);
     int64_t elapsed = now_ns() - start;
+    pthread_barrier_wait(&gate);
     for (long i = 0; i < workers; i++)
         if (pthread_join(threads[i], NULL)) return 1;
     pthread_barrier_destroy(&gate);

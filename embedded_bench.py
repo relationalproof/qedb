@@ -5,7 +5,6 @@ import json
 import os
 import platform
 import random
-import sqlite3
 import statistics
 import struct
 import subprocess
@@ -38,6 +37,7 @@ def main():
     parser.add_argument("--repeats", type=int, default=3)
     parser.add_argument("--json", type=Path)
     parser.add_argument("--skip-turso", action="store_true")
+    parser.add_argument("--index", action="store_true", help="also test dense index with 1 GiB budget")
     parser.add_argument("--prior", type=Path, help="another QEDB point_bench executable")
     args = parser.parse_args()
     if min(args.rows, args.queries, args.repeats, *args.workers) < 1 or any(
@@ -45,15 +45,20 @@ def main():
     ):
         parser.error("need positive sizes and 1..1024 workers dividing the query count")
     BUILD.mkdir(exist_ok=True)
+    subprocess.run(["./build.sh"], cwd=BASE, check=True)
     subprocess.run(["./build.sh", "//embedded:point_bench"], cwd=BASE, check=True)
     subprocess.run(["cc", "-std=c11", "-O3", "-pthread", BASE / "embedded/sqlite.c",
                     "-lsqlite3", "-o", SQLITE], check=True)
-    data = dict(platform=platform.platform(), cpus=os.cpu_count(), sqlite=sqlite3.sqlite_version,
+    data = dict(platform=platform.platform(), cpus=os.cpu_count(),
+                sqlite=subprocess.check_output([SQLITE, "--version"], text=True).strip(),
                 rows=args.rows, queries=args.queries, repeats=args.repeats, samples={})
     engines = {"QEDB": ([POINT], "native"), "SQLite": ([SQLITE], "sqlite")}
     if not args.skip_turso:
         turso, data["turso_core"] = build_turso()
         engines["Turso"] = ([turso, "--point-bench"], "turso")
+    if args.index:
+        engines["Indexed"] = ([POINT], "native")
+        data["index_build_ns"] = []
     if args.prior:
         data["prior"] = args.prior.name
         engines["Prior"] = ([args.prior.resolve()], "native")
@@ -69,8 +74,19 @@ def main():
                 shift = i % len(names)
                 for name in names[shift:] + names[:shift]:
                     cmd, db = engines[name]
-                    elapsed = int(subprocess.check_output(
-                        [*cmd, folder/db, trace, str(workers)], timeout=120, text=True))
+                    invocation = [*cmd, folder/db, trace, str(workers)]
+                    if name == "Indexed":
+                        invocation.append(str(1 << 30))
+                    output = subprocess.check_output(invocation, timeout=120, text=True).split()
+                    if name == "Indexed":
+                        size, setup, elapsed = map(int, output)
+                        span = 2 * args.rows - 1
+                        if size != 8 * (span + (span + 63) // 64):
+                            raise ValueError("unexpected index payload")
+                        data["index_bytes"] = size
+                        data["index_build_ns"].append(setup)
+                    else:
+                        elapsed, = map(int, output)
                     if elapsed <= 0:
                         raise ValueError("invalid elapsed time")
                     samples[name].append(elapsed)

@@ -50,6 +50,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                 *slot = lookup(*key);
             }
             gate.wait();
+            gate.wait();
             assert_eq!(results, expected);
             drop(stmt);
             conn.execute("COMMIT").unwrap();
@@ -61,6 +62,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     barrier.wait();
     barrier.wait();
     let elapsed = start.elapsed();
+    barrier.wait();
     for handle in threads {
         handle.join().unwrap();
     }

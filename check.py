@@ -301,6 +301,72 @@ def test_checksums(folder, *mode):
     print("PASS full-block checksum oracle and damaged page and marker padding")
 
 
+def test_delta(folder):
+    db = folder / "changes.qedb"
+    args = ("--db", db, "--wal-delta")
+    run("", "--wal-delta", fail=True)
+    run("", *args, "--wal", fail=True)
+    run("BEGIN;" + CREATE + "INSERT INTO kv VALUES(3,0);COMMIT;", *args)
+    original = db.read_bytes()
+    assert original[:4] == b"QD04"
+    run(SCAN, "--db", db, "--wal", fail=True)
+    run(SCAN, "--db", db, fail=True)
+    for count in (1, 168, 169, 170, 338, 339):
+        db.write_bytes(original)
+        updates = "".join(f"UPDATE kv SET value={i+1} WHERE id=3;" for i in range(count))
+        run(updates, *args, "--group-commit", "500")
+        assert db.stat().st_size == len(original) + ((count+168)//169)*4096
+        assert run(SCAN, *args) == f"3|{count}\n"
+    new = db.read_bytes()
+    # End header first, then any subset of the three frames.
+    for mask in range(7):
+        image = bytearray(new)
+        for i in range(3):
+            if not mask & (1 << i):
+                start = len(original) + i*4096
+                image[start:start+4096] = bytes(4096)
+        db.write_bytes(image)
+        assert run(SCAN, *args) == "3|0\n"
+    db.write_bytes(new[:-1])
+    assert run(SCAN, *args) == "3|0\n"
+    run("UPDATE kv SET value=-1 WHERE id=3;", *args)
+    assert run(SCAN, *args) == "3|-1\n"
+
+    # A complete checksum cannot authorize an invalid reference or count.
+    for offset, value in [(16, 0), (16, 170), (32, 0), (32, 999), (36, 1), (40, 4)]:
+        image = bytearray(new)
+        pos = len(original) + offset
+        image[pos:pos+4] = value.to_bytes(4, "little")
+        digest = 0
+        for i in range(len(original), len(image), 4096):
+            value = checksum(image[i:i+4096])
+            image[i+24:i+32] = value.to_bytes(8, "little")
+            digest = ((digest ^ value) * 1099511628211) % (1 << 64)
+        image[16:24] = digest.to_bytes(8, "little")
+        image[24:32] = checksum(image[:4096]).to_bytes(8, "little")
+        db.write_bytes(image)
+        run(SCAN, *args, fail=True)
+
+    def short_write():
+        signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+        resource.setrlimit(resource.RLIMIT_FSIZE, (limit, limit))
+
+    for offset in (0, 4095, 4096, 8193):
+        limit = len(original) + offset
+        db.write_bytes(original)
+        result = subprocess.run([ENGINE, *args, "--group-commit", "500"], input=updates,
+                                text=True, capture_output=True, timeout=10, preexec_fn=short_write)
+        assert result.returncode == 1 and "I/O error" in result.stderr, result
+        assert run(SCAN, *args) == "3|0\n"
+    # A later SQL failure still publishes earlier complete transactions.
+    run("UPDATE kv SET value=45 WHERE id=3;BEGIN;UPDATE kv SET value=1 WHERE id=3;BROKEN;",
+        *args, "--group-commit", "32", fail=True)
+    assert run(SCAN, *args) == "3|45\n"
+    run("", *args, "--checkpoint")
+    assert db.stat().st_size == len(original) and run(SCAN, *args) == "3|45\n"
+    print("PASS delta packing, format isolation, frame loss, invalid references, short writes and retry")
+
+
 def test_deep_checkpoint(folder):
     args = ("--wal", "--db", folder / "deep-checkpoint.qedb")
     ref = sqlite3.connect(":memory:")
@@ -625,5 +691,10 @@ if __name__ == "__main__":
             test_publication(directory, *flags)
             test_write_failure(directory, *flags)
             test_group_commit(directory, *flags)
+        delta = folder / "delta"
+        delta.mkdir()
+        test_delta(delta)
+        test_checkpoint(delta, "--wal-delta")
+        test_churn(delta, "--wal-delta")
         test_deep_checkpoint(folder)
         test_wal_reordering(folder)

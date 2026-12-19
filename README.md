@@ -103,6 +103,21 @@ prefix. Damage to the latest group can look like an interrupted write and
 lose that group. Tests simulate reordered writes and inject short writes.
 Power-loss safety remains unproven. Use disposable data.
 
+### Packed WAL updates
+
+Choose `--db FILE --wal-delta` on a fresh file to enable experimental QD04.
+Pass the same option on every reopen, including manual checkpoints. QD04,
+QW03 and QH02 reject each other's headers. QD04 follows the same single-sync
+publication and recovery policy as QW03.
+
+A transaction whose only edit is one successful UPDATE can use a 24-byte
+record containing leaf number, slot, key and value. Replay checks the leaf,
+slot and exact key before applying each record in order. One 4 KiB frame
+holds up to 169 such commits from one group. Individual publication uses
+one frame per update. Other writes flush buffered records before logging
+full pages and a commit marker. Checkpoints always contain complete pages.
+The Rattle `delta_offset` contract checks every record boundary.
+
 ### Reclaiming log space
 
 Run a manual checkpoint on an existing database with the matching format.
@@ -131,8 +146,8 @@ checkpoint policy.
 The default synchronizes each write transaction. For a batch that can wait
 until completion for acknowledgement, `--db FILE --group-commit N` shares
 one publication across up to N write transactions (two syncs by default,
-one with `--wal`). Each keeps a separate
-log marker. QEDB publishes the pending group before any SELECT, at batch
+one with either WAL format). Each transaction has a marker or a packed
+update record. QEDB publishes the pending group before any SELECT, at batch
 end, or before reporting a subsequent SQL error. An unfinished transaction
 is still rolled back. After a crash an entire unpublished group may be lost.
 Use the default when each COMMIT must be independently durable. The option
@@ -182,10 +197,11 @@ snapshot interchange, randomized transactions and simulated interruptions
 during page and header writes. We force short writes on initialized files
 to check recovery. These tests do not establish power-loss safety.
 
-The [proof test](check_proof.py) checks four deliberately broken builds.
+The [proof test](check_proof.py) checks five deliberately broken builds.
 Rattle must reject a split that drops an entry, an overflow check that
 ignores an earlier maximum, a merge that omits the left prefix offset and
-a recovery decision that accepts an unvalidated previous group.
+a recovery decision that accepts an unvalidated previous group. It must
+also reject a 170th update that exceeds the delta frame.
 
 The [recovery contract](src/layout.rt) proves that, given frame validation
 results, recovery chooses the complete latest group or a validated predecessor

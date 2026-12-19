@@ -155,3 +155,17 @@ pub fn recovery_end(start: usize, end: usize, complete: bool, prior: usize, prio
     }
     None
 }
+
+// A delta block contains a 32-byte header and complete 24-byte changes.
+// The index names the next record to write or read.
+#[total]
+pub fn delta_offset(index: usize) -> Option<usize>
+    ensures bounds { (n : ℕ) → result ≡ Some n → (n ≡ 32 + index * 24) × (n + 24 ≤ 4096) }
+    ensures full { 4096 < 32 + (index + 1) * 24 → result ≡ None }
+    ensures fits { 32 + (index + 1) * 24 ≤ 4096 → result ≡ Some (32 + index * 24) }
+{
+    if index < 169 {
+        return Some(32 + index * 24);
+    }
+    None
+}

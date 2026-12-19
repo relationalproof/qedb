@@ -16,19 +16,35 @@ const FREE: usize = 0;
 const LEAF: usize = 1;
 const BRANCH: usize = 2;
 const COMMIT: usize = 3;
+const DELTA: usize = 4;
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Format {
+    Default,
+    Wal,
+    Delta,
+}
+
+struct Change {
+    page: usize,
+    index: usize,
+    key: i64,
+    value: i64,
+}
 
 pub struct Store {
     file: File,
     blocks: usize,
     active: usize,
     legacy: bool,
-    wal: bool,
+    format: Format,
     published: usize,
     digest: u64,
     sync_before_reuse: bool,
     repair: Option<Head>,
     group_size: usize,
     pending: usize,
+    changes: Vec<Change>,
 }
 
 fn put(bytes: &mut [u8], at: usize, n: usize) {
@@ -69,6 +85,11 @@ fn padded_checksum(bytes: &[u8]) -> i64 {
 fn frame_size(kind: usize, count: usize) -> usize {
     if kind == COMMIT {
         32
+    } else if kind == DELTA {
+        match layout::delta_offset(count.saturating_sub(1)) {
+            Some(at) => at + 24,
+            None => BLOCK,
+        }
     } else if layout::fits(count) {
         32 + count * 16
     } else {
@@ -95,10 +116,14 @@ struct Head {
 }
 
 impl Head {
-    fn encode(&self, slot: usize, wal: bool) -> Vec<u8> {
+    fn encode(&self, slot: usize, format: Format) -> Vec<u8> {
         let mut buf = vec![0; BLOCK];
-        if wal {
-            buf[..4].copy_from_slice(b"QW03");
+        if format != Format::Default {
+            buf[..4].copy_from_slice(if format == Format::Delta {
+                b"QD04"
+            } else {
+                b"QW03"
+            });
             put(&mut buf, 12, self.start);
             buf[16..24].copy_from_slice(&self.digest.to_le_bytes());
         } else {
@@ -111,13 +136,13 @@ impl Head {
         buf
     }
 
-    fn decode(buf: &[u8], slot: usize, wal: bool) -> Option<Self> {
+    fn decode(buf: &[u8], slot: usize, format: Format) -> Option<Self> {
         let h = Head {
             blocks: get(buf, 8),
             start: get(buf, 12),
             digest: integer(buf, 16) as u64,
         };
-        if h.encode(slot, wal).as_slice() == buf
+        if h.encode(slot, format).as_slice() == buf
             && (h.start < h.blocks || (h.start == 0 && h.blocks == 0 && h.digest == 0))
         {
             Some(h)
@@ -190,7 +215,7 @@ impl Store {
     pub fn open(
         path: &str,
         group_size: usize,
-        wal: bool,
+        format: Format,
         checkpoint: bool,
     ) -> DbResult<(Self, Pager)> {
         let mut file = OpenOptions::new()
@@ -213,16 +238,16 @@ impl Store {
                 start: 0,
                 digest: 0,
             };
-            file.write_all(&empty.encode(0, wal)).map_err(|_| IO)?;
-            file.write_all(&empty.encode(1, wal)).map_err(|_| IO)?;
+            file.write_all(&empty.encode(0, format)).map_err(|_| IO)?;
+            file.write_all(&empty.encode(1, format)).map_err(|_| IO)?;
             file.sync_all().map_err(|_| IO)?;
             // Persist the directory entry before accepting the first transaction.
             directory(path)?.sync_all().map_err(|_| IO)?;
         } else {
             let mut headers = vec![0; 2 * BLOCK];
             file.read_exact(&mut headers).map_err(|_| BAD)?;
-            let a = Head::decode(&headers[..BLOCK], 0, wal);
-            let b = Head::decode(&headers[BLOCK..], 1, wal);
+            let a = Head::decode(&headers[..BLOCK], 0, format);
+            let b = Head::decode(&headers[BLOCK..], 1, format);
             let selected = match (a, b) {
                 (Some(x), Some(y)) if x.blocks >= y.blocks => Some((x, b, 0)),
                 (Some(x), None) => Some((x, None, 0)),
@@ -232,15 +257,15 @@ impl Store {
             if let Some((newest, previous, slot)) = selected {
                 active = slot;
                 blocks = newest.blocks;
-                if wal {
+                if format != Format::Default {
                     // Decode privately and expose the pager only after validation.
-                    recovered = Self::candidate(&mut file, newest, length)?;
+                    recovered = Self::candidate(&mut file, newest, length, format)?;
                     let complete = recovered.is_some();
                     let mut prior = 0;
                     if !complete {
                         if let Some(h) = previous {
                             prior = h.blocks;
-                            recovered = Self::candidate(&mut file, h, length)?;
+                            recovered = Self::candidate(&mut file, h, length, format)?;
                         }
                     }
                     blocks = layout::recovery_end(
@@ -258,7 +283,7 @@ impl Store {
                     }
                 }
             } else {
-                if wal
+                if format != Format::Default
                     || &headers[..4] != b"QED1"
                     || length % 4096 != 0
                     || length / 4096 > u32::MAX as u64
@@ -278,7 +303,7 @@ impl Store {
         }
         let pager = match recovered {
             Some(pager) => pager,
-            None => Self::replay(&mut file, blocks, None)?,
+            None => Self::replay(&mut file, blocks, None, format)?,
         };
         Ok((
             Store {
@@ -286,31 +311,42 @@ impl Store {
                 blocks,
                 active,
                 legacy,
-                wal,
+                format,
                 published: blocks,
                 digest: 0,
-                sync_before_reuse: wal && length != 0,
+                sync_before_reuse: format != Format::Default && length != 0,
                 repair,
                 group_size,
                 pending: 0,
+                changes: Vec::new(),
             },
             pager,
         ))
     }
 
-    fn candidate(file: &mut File, head: Head, length: u64) -> DbResult<Option<Pager>> {
+    fn candidate(
+        file: &mut File,
+        head: Head,
+        length: u64,
+        format: Format,
+    ) -> DbResult<Option<Pager>> {
         if length < (head.blocks as u64 + 2) * 4096 {
             return Ok(None);
         }
         seek(file, 2)?;
-        match Self::replay(file, head.blocks, Some(head)) {
+        match Self::replay(file, head.blocks, Some(head), format) {
             Ok(pager) => Ok(Some(pager)),
             Err(BAD) if !head.complete(file, length)? => Ok(None),
             Err(err) => Err(err),
         }
     }
 
-    fn replay(file: &mut File, blocks: usize, group: Option<Head>) -> DbResult<Pager> {
+    fn replay(
+        file: &mut File,
+        blocks: usize,
+        group: Option<Head>,
+        format: Format,
+    ) -> DbResult<Pager> {
         let mut digest = 0;
         let start = match group {
             Some(h) => h.start,
@@ -334,6 +370,34 @@ impl Store {
             let id = get(&data, 8);
             let next = get(&data, 12);
             let count = get(&data, 16);
+            if kind == DELTA {
+                // Each change is one committed transaction. The enclosing
+                // publication digest covers their order and every frame.
+                if format != Format::Delta
+                    || root == 0
+                    || pending != 0
+                    || id != 0
+                    || next != 0
+                    || count == 0
+                    || layout::delta_offset(count - 1).is_none()
+                {
+                    return Err(BAD);
+                }
+                for i in 0..count {
+                    let at = layout::delta_offset(i).ok_or(BAD)?;
+                    let page = get(&data, at);
+                    let index = get(&data, at + 4);
+                    let leaf = pages.get_mut(page).ok_or(BAD)?;
+                    if !leaf.leaf
+                        || index >= leaf.entries.len()
+                        || leaf.entries[index].0 != integer(&data, at + 8)
+                    {
+                        return Err(BAD);
+                    }
+                    leaf.entries[index].1 = integer(&data, at + 16);
+                }
+                continue;
+            }
             if id == 0 || id > pages.len() {
                 return Err(BAD);
             }
@@ -416,7 +480,7 @@ impl Store {
         };
         seek(file, 0)?;
         for slot in 0..2 {
-            file.write_all(&head.encode(slot, self.wal))
+            file.write_all(&head.encode(slot, self.format))
                 .map_err(|_| IO)?;
         }
         let old = current(&self.file, path, true)?;
@@ -505,12 +569,47 @@ impl Store {
         Ok(sum)
     }
 
-    pub fn append(&mut self, root: usize, pages: &[Page], dirty: &[usize]) -> DbResult<()> {
+    fn flush_changes(&mut self) -> DbResult<()> {
+        if self.changes.is_empty() {
+            return Ok(());
+        }
+        let mut buf = vec![0; BLOCK];
+        for (i, change) in self.changes.iter().enumerate() {
+            let at = layout::delta_offset(i).ok_or(BAD)?;
+            put(&mut buf, at, change.page);
+            put(&mut buf, at + 4, change.index);
+            buf[at + 8..at + 16].copy_from_slice(&change.key.to_le_bytes());
+            buf[at + 16..at + 24].copy_from_slice(&change.value.to_le_bytes());
+        }
+        // On a short write the pending group cannot be published on exit.
+        let pending = self.pending;
+        self.pending = 0;
+        seek(&mut self.file, 2 + self.blocks)?;
+        let sum = Self::write(
+            &mut self.file,
+            &mut buf,
+            self.blocks,
+            DELTA,
+            0,
+            0,
+            self.changes.len(),
+        )?;
+        self.digest = extend(self.digest, sum);
+        self.blocks += 1;
+        self.changes.clear();
+        self.pending = pending;
+        Ok(())
+    }
+
+    pub fn append(
+        &mut self,
+        root: usize,
+        pages: &[Page],
+        dirty: &[usize],
+        single: Option<usize>,
+    ) -> DbResult<()> {
         if self.legacy {
             return Err("legacy QED1 file is read-only, use --export");
-        }
-        if self.blocks + dirty.len() + 1 > u32::MAX as usize {
-            return Err("database block limit reached");
         }
         // A previous process may have died after writing a complete group
         // into the OS cache but before syncing it. Stabilize that prefix
@@ -522,19 +621,40 @@ impl Store {
                 let target = 1 - self.active;
                 seek(&mut self.file, target)?;
                 self.file
-                    .write_all(&head.encode(target, true))
+                    .write_all(&head.encode(target, self.format))
                     .map_err(|_| IO)?;
             }
             self.file.sync_all().map_err(|_| IO)?;
             self.sync_before_reuse = false;
             self.repair = None;
         }
-        let (blocks, digest) =
-            Self::frames(&mut self.file, self.blocks, self.digest, root, pages, dirty)?;
-        // Only a complete marker advances the publishable prefix. An append
-        // failure must leave the previous complete transactions publishable.
-        self.blocks = blocks;
-        self.digest = digest;
+        if self.format == Format::Delta && dirty.len() == 1 && single.is_some() {
+            if self.blocks == u32::MAX as usize {
+                return Err("database block limit reached");
+            }
+            let page = dirty[0];
+            let index = single.ok_or(BAD)?;
+            let (key, value) = pages[page].entries[index];
+            self.changes.push(Change {
+                page,
+                index,
+                key,
+                value,
+            });
+            if layout::delta_offset(self.changes.len()).is_none() {
+                self.flush_changes()?;
+            }
+        } else {
+            // Preserve order across updates, splits, merges and page reuse.
+            self.flush_changes()?;
+            if self.blocks + dirty.len() + 1 > u32::MAX as usize {
+                return Err("database block limit reached");
+            }
+            let (blocks, digest) =
+                Self::frames(&mut self.file, self.blocks, self.digest, root, pages, dirty)?;
+            self.blocks = blocks;
+            self.digest = digest;
+        }
         self.pending += 1;
         if self.pending >= self.group_size {
             self.publish()?;
@@ -546,9 +666,10 @@ impl Store {
         if self.pending == 0 {
             return Ok(());
         }
+        self.flush_changes()?;
         // The CLI exits on I/O errors. Never retry a failed sync on exit.
         self.pending = 0;
-        if !self.wal {
+        if self.format == Format::Default {
             self.file.sync_all().map_err(|_| IO)?;
         }
         let head = Head {
@@ -559,7 +680,7 @@ impl Store {
         let target = 1 - self.active;
         seek(&mut self.file, target)?;
         self.file
-            .write_all(&head.encode(target, self.wal))
+            .write_all(&head.encode(target, self.format))
             .map_err(|_| IO)?;
         self.file.sync_all().map_err(|_| IO)?;
         self.active = target;

@@ -39,6 +39,8 @@ def main():
         reject(layout, package, "prior_ok && prior == start", "prior == start",
                "goal returns-then-start-end-clause-fallback")
         print("PASS Rattle rejects fallback to an unvalidated WAL group")
+        reject(layout, package, "index < 169", "index < 170", "clause-bounds")
+        print("PASS Rattle rejects a 170th change that crosses the page boundary")
 
 
 if __name__ == "__main__":

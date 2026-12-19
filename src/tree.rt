@@ -237,7 +237,7 @@ impl Rows {
             .entries
             .binary_search_by_key(&key, |pair| pair.0)
         {
-            self.pager.edit(id).entries[i].1 = value;
+            self.pager.set_value(id, i, value);
         }
     }
 

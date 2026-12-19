@@ -65,6 +65,11 @@ CASES = {
     "bindings": {
         "rebind-limits": (CREATE, (INSERT, MIN, MAX), (INSERT, MAX, MIN),
                           (GET, MIN), (GET, MAX), (GET, 0), (GET, MIN), SCAN),
+        "delta-order": (*SEED, (UPDATE, MAX, -1), (UPDATE, MIN, -1), (UPDATE, 7, 2), (GET, -1),
+                        "BEGIN", (UPDATE, 1, -1), (UPDATE, 2, 2), "COMMIT", (GET, 2), SCAN),
+        "delta-to-split": (CREATE, "BEGIN", *((INSERT, k, -k) for k in range(254)), "COMMIT",
+                           (UPDATE, 17, 127), (INSERT, 254, -254), (UPDATE, 8, 254),
+                           (DELETE, 127), (UPDATE, 7, 128), SCAN),
         "point-gap": (CREATE, (INSERT, -3, 7), (INSERT, -1, 9), (INSERT, 0, 21),
                       (GET, -2), (GET, -1), (GET, 0), (GET, -3)),
         "point-aggregates": (CREATE, (RANGE, MAX, MAX), ("SELECT count(*) FROM kv WHERE id=?", MIN),
@@ -193,7 +198,9 @@ def check(exe, statements, expected_status):
         grouped = engine + ["--db", Path(tmp) / "group.qedb", "--group-commit", "8"]
         wal = engine + ["--db", Path(tmp) / "single.qedb", "--wal"]
         wal_grouped = engine + ["--db", Path(tmp) / "wal-group.qedb", "--wal", "--group-commit", "8"]
-        files = (disk, grouped, wal, wal_grouped)
+        delta = engine + ["--db", Path(tmp) / "delta.qedb", "--wal-delta"]
+        delta_group = engine + ["--db", Path(tmp) / "dgroup.qedb", "--wal-delta", "--group-commit", "8"]
+        files = (disk, grouped, wal, wal_grouped, delta, delta_group)
         for cmd in (engine, *files):
             actual = execute(cmd, statements)
             if actual != expected:
@@ -210,7 +217,7 @@ def check(exe, statements, expected_status):
 
 def main():
     exe = Path(sys.argv[1]).resolve()
-    print(f"SQLite {sqlite3.sqlite_version} differential cases (memory, both disk formats, grouped, reopen)")
+    print(f"SQLite {sqlite3.sqlite_version} differential cases (memory, three disk formats, grouped, reopen)")
     total = passed = 0
     for group, cases in {**CASES, "errors": ERRORS}.items():
         count = 0

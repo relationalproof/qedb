@@ -8,7 +8,7 @@ mod snapshot;
 mod sql;
 mod tree;
 
-use disk::Store;
+use disk::{Format, Store};
 use sql::{Projection, Statement};
 use std::io::{self, Read, Write};
 use tree::Rows;
@@ -134,15 +134,22 @@ fn run() -> DbResult<()> {
     let mut check = false;
     let mut prepared = false;
     let mut checkpoint = false;
-    let mut wal = false;
+    let mut format = Format::Default;
     let mut args = std::env::args().skip(1);
     while let Some(flag) = args.next() {
         if flag == "--checkpoint" {
             checkpoint = true;
             continue;
         }
-        if flag == "--wal" {
-            wal = true;
+        if flag == "--wal" || flag == "--wal-delta" {
+            if format != Format::Default {
+                return Err("choose one WAL format");
+            }
+            format = if flag == "--wal" {
+                Format::Wal
+            } else {
+                Format::Delta
+            };
             continue;
         }
         if flag == "--prepared" {
@@ -174,19 +181,19 @@ fn run() -> DbResult<()> {
             "--export" if export.is_none() => export = Some(path),
             _ => {
                 return Err(
-                    "usage: qedb [--db FILE [--wal] [--checkpoint] [--group-commit N] | --import FILE] [--export NEW_FILE] [--check] [--prepared]",
+                    "usage: qedb [--db FILE [--wal | --wal-delta] [--checkpoint] [--group-commit N] | --import FILE] [--export NEW_FILE] [--check] [--prepared]",
                 );
             }
         }
     }
     if let Some(path) = &native {
-        let (store, pager) = Store::open(path, group_size.unwrap_or(1), wal, checkpoint)?;
+        let (store, pager) = Store::open(path, group_size.unwrap_or(1), format, checkpoint)?;
         db.store = Some(store);
         db.rows = Rows { pager };
     } else if checkpoint {
         return Err("--checkpoint requires --db");
-    } else if wal {
-        return Err("--wal requires --db");
+    } else if format != Format::Default {
+        return Err("WAL requires --db");
     } else if group_size.is_some() {
         return Err("--group-commit requires --db");
     }

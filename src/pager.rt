@@ -45,6 +45,7 @@ pub struct Pager {
     pub(crate) pages: Vec<Page>,
     free: Vec<usize>,
     dirty: Vec<usize>,
+    single_update: Option<usize>,
     marked: Vec<Mark>,
     saved_cache: Vec<(usize, Option<Summary>, usize)>,
     free_changed: bool,
@@ -64,6 +65,7 @@ impl Pager {
             pages,
             free: Vec::new(),
             dirty: Vec::new(),
+            single_update: None,
             before: Vec::new(),
             saved_len: 0,
             saved_root: 0,
@@ -196,7 +198,18 @@ impl Pager {
         Ok((self.pages[id].count, sum))
     }
 
+    // Only the first and only physical edit in a transaction can be a
+    // single-row delta. Every subsequent edit or allocation cancels it.
+    pub fn set_value(&mut self, id: usize, index: usize, value: i64) {
+        let first = self.dirty.is_empty();
+        self.edit(id).entries[index].1 = value;
+        if first {
+            self.single_update = Some(index);
+        }
+    }
+
     pub fn edit(&mut self, id: usize) -> &mut Page {
+        self.single_update = None;
         if self.marked[id] != Mark::Dirty {
             if self.active && id < self.saved_len {
                 self.before.push((id, self.pages[id].clone()));
@@ -211,6 +224,7 @@ impl Pager {
     }
 
     pub fn allocate(&mut self, page: Page) -> usize {
+        self.single_update = None;
         if let Some(id) = self.free.pop() {
             self.free_changed = true;
             *self.edit(id) = page;
@@ -250,6 +264,7 @@ impl Pager {
         self.free_changed = false;
         self.before.clear();
         self.dirty.clear();
+        self.single_update = None;
         self.active = false;
     }
 
@@ -280,7 +295,7 @@ impl Pager {
     pub fn commit(&mut self, store: &mut Option<Store>) -> DbResult<()> {
         if !self.dirty.is_empty() {
             if let Some(file) = store {
-                file.append(self.root, &self.pages, &self.dirty)?;
+                file.append(self.root, &self.pages, &self.dirty, self.single_update)?;
             }
         }
         self.reset();

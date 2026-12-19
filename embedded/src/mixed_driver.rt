@@ -9,6 +9,24 @@ pub struct Worker {
 }
 
 impl Worker {
+    // The latency sample covers a whole producer round, through
+    // the last receipt. Each trace entry remains a separate transaction.
+    pub fn run_rounds(self, width: usize, mut execute: impl FnMut(&[(i64, i64)])) -> Vec<u64> {
+        assert!(width > 0 && self.ops.len() % width == 0);
+        assert!(self.ops.iter().all(|&(_, value)| value == i64::MIN));
+        let mut latency = Vec::with_capacity(self.ops.len() / width);
+        self.gate.wait();
+        self.gate.wait();
+        for group in self.ops.chunks_exact(width) {
+            let start = Instant::now();
+            execute(group);
+            latency.push(start.elapsed().as_nanos() as u64);
+        }
+        self.gate.wait();
+        self.gate.wait();
+        latency
+    }
+
     pub fn run(self, mut execute: impl FnMut(i64, bool) -> i64) -> Vec<u64> {
         let mut latency = Vec::with_capacity(self.ops.len());
         let mut answers = Vec::with_capacity(self.ops.len());

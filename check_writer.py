@@ -249,6 +249,21 @@ def compact_recovery(tmp):
     print("PASS compact full delta frame, repeated slots, fallback, repair and plain reopen")
 
 
+def producer_rounds(tmp):
+    from shared_bench import MODES, make_trace, save_oracle, seed_native, trial
+
+    folder = tmp / "producer-rounds"
+    folder.mkdir()
+    seed_native(folder / "seed", 256, "--wal-delta")
+    for workers, width, limit in [(1, 8, 8), (4, 3, 5), (4, 4, 8)]:
+        save_oracle(folder / "oracle", make_trace(folder / "trace", workers, 256, 3 * width, 0))
+        for mode in MODES.values():
+            sample = trial(folder, mode, workers, width, limit, 3, 256)
+            if mode.startswith("shared") and 2 * width > limit:
+                assert sample["groups"] == workers * 3
+    print("PASS producer rounds, single and shared receipts, WAL frames and reopen")
+
+
 def shared_groups(tmp):
     for policy in ("immediate", "adaptive", "pipeline", "adaptive-pipeline", "parallel"):
         db = tmp / f"shared-{policy}"
@@ -505,6 +520,7 @@ if __name__ == "__main__":
         compact_transactions(Path(tmp))
         direct_limit(Path(tmp))
         shared_groups(Path(tmp))
+        producer_rounds(Path(tmp))
         group_trials(Path(tmp))
         packed_transactions(Path(tmp), "packed")
         packed_transactions(Path(tmp), "inline")

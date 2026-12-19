@@ -30,6 +30,14 @@ fn main() {
     let threads = mode.parse::<usize>().unwrap();
     let limit = args.next().unwrap().parse::<usize>().unwrap();
     let mode = args.next();
+    let round = match mode.as_deref() {
+        Some("separate" | "shared" | "separate-pipeline" | "shared-pipeline") => {
+            let width = args.next().unwrap().parse::<usize>().unwrap();
+            assert!(width > 0 && width <= limit && limit <= 169 && format == Format::Delta);
+            Some((width, matches!(mode.as_deref(), Some("shared" | "shared-pipeline"))))
+        }
+        _ => None,
+    };
     let start = std::time::Instant::now();
     let mut writer = if mode.as_deref() == Some("compact") {
         Writer::open_compact(&path, format)
@@ -47,7 +55,8 @@ fn main() {
     let db = Arc::new(
         match mode.as_deref() {
             None | Some("index" | "compact" | "plain") => writer.into_grouped(limit),
-            Some("pipeline") => writer.into_pipelined(limit),
+            Some("separate" | "shared") => writer.into_grouped(limit),
+            Some("pipeline" | "separate-pipeline" | "shared-pipeline") => writer.into_pipelined(limit),
             Some("parallel-replies") => writer.into_pipelined_with_parallel_replies(limit),
             Some("adaptive-pipeline") => {
                 writer.into_adaptive_pipeline(limit, args.next().unwrap().parse().unwrap())
@@ -62,6 +71,24 @@ fn main() {
     mixed_driver::measure(&trace, threads, |worker| {
         let db = db.clone();
         thread::spawn(move || {
+            if let Some((width, shared)) = round {
+                return worker.run_rounds(width, |updates| {
+                    if shared {
+                        let group = updates.iter().map(|&(key, _)| vec![Edit::Increment(key, 1)]).collect();
+                        for result in db.submit_group(group).unwrap().wait().unwrap() {
+                            result.unwrap();
+                        }
+                    } else {
+                        let mut pending = Vec::with_capacity(width);
+                        for &(key, _) in updates {
+                            pending.push(db.submit(vec![Edit::Increment(key, 1)]).unwrap());
+                        }
+                        for receipt in pending {
+                            receipt.wait().unwrap();
+                        }
+                    }
+                });
+            }
             worker.run(|key, write| {
                 if write {
                     db.write(vec![Edit::Increment(key, 1)]).unwrap();

@@ -20,9 +20,10 @@ from sessions import SqlError, server
 
 BASE = Path(__file__).resolve().parent
 EXE = BASE / "bazel-bin/qedb"
-ATOMIC = ("Overlap", "Prior", "Pipeline", "Atomic", "Adaptive", "SQLiteAtomic", "TursoAtomic")
+OVERLAP = ("Overlap", "PriorOverlap")
+ATOMIC = (*OVERLAP, "Prior", "Pipeline", "Atomic", "Adaptive", "SQLiteAtomic", "TursoAtomic")
 DEFAULT = ("SQLite", "Single", "Grouped", "SQLiteBatch", "Pairs", "Hot", "Atomic", "SQLiteAtomic")
-MODES = (*DEFAULT, "Overlap", "TursoAtomic", "Adaptive", "Pipeline", "Prior")
+MODES = (*DEFAULT, *OVERLAP, "TursoAtomic", "Adaptive", "Pipeline", "Prior")
 BATCHED = ("SQLiteBatch", "SQLiteAtomic", "TursoAtomic")
 
 
@@ -185,7 +186,7 @@ def trial(mode, n, seconds, warmup, wait_us, db, turso=None, group_limit=None, d
     size = n // 8 if mode == "Hot" or mode in ATOMIC else n
     seed = "BEGIN;" + CREATE + ";" + "".join(f"INSERT INTO kv VALUES({i},0);" for i in range(size)) + "COMMIT;"
     counts, tickets = [0]*n, [[] for _ in range(n)]
-    exe = prior if mode == "Prior" else EXE
+    exe = prior if mode in ("Prior", "PriorOverlap") else EXE
     cmd = [exe, "--db", db, "--wal-delta"]
     with ExitStack() as stack:
         if mode == "TursoAtomic":
@@ -208,9 +209,9 @@ def trial(mode, n, seconds, warmup, wait_us, db, turso=None, group_limit=None, d
         else:
             subprocess.run(cmd, input=seed, text=True, check=True)
             flags = [] if mode == "Single" else ["--group-commit", str(limit), "--group-wait-us", str(wait_us)]
-            if mode == "Overlap":
+            if mode in OVERLAP:
                 flags.append("--overlap")
-            if mode in ("Pipeline", "Prior", "Overlap"):
+            if mode in ("Pipeline", "Prior") or mode in OVERLAP:
                 flags.append("--pipeline")
             if mode == "Adaptive":
                 flags.append("--adaptive-group")
@@ -224,7 +225,7 @@ def trial(mode, n, seconds, warmup, wait_us, db, turso=None, group_limit=None, d
             measure(clients, mode, warmup, counts, tickets, depth)
         if mode != "SQLite":
             prev = stats(mode, clients[0])
-        if mode == "Overlap":
+        if mode in OVERLAP:
             start = list(map(int, clients[0].execute("WALSTATS").split("|")))
             if start[:2] != [prev[1], prev[1]]:
                 raise ValueError("warmup did not drain")
@@ -237,7 +238,7 @@ def trial(mode, n, seconds, warmup, wait_us, db, turso=None, group_limit=None, d
         if mode != "SQLite":
             writes, groups = stats(mode, clients[0])
             result["groups"] = groups - prev[1]
-            if mode == "Overlap":
+            if mode in OVERLAP:
                 prepared, published, overlapped = map(int, clients[0].execute("WALSTATS").split("|"))
                 result["overlapped"] = overlapped - start[2]
                 if prepared != published or published != groups or not 0 <= result["overlapped"] <= result["groups"]:
@@ -281,7 +282,8 @@ def main():
         parser.error("need a positive multiple of eight clients, positive duration and repeats, nonnegative warmup and wait")
     if args.group_limit is not None and args.group_limit < 2:
         parser.error("group limit must be at least two")
-    if "Prior" in args.modes and (args.prior is None or not args.prior.is_file()):
+    compare = any(mode in ("Prior", "PriorOverlap") for mode in args.modes)
+    if compare and (args.prior is None or not args.prior.is_file()):
         parser.error("Prior requires --prior PATH")
     if args.depth < 1 or (args.group_limit or args.clients) % args.depth:
         parser.error("depth must be positive and divide the group limit")
@@ -294,7 +296,7 @@ def main():
                 seconds=args.seconds, warmup=args.warmup, repeats=args.repeats, wait_us=args.wait_us,
                 group_limit=args.group_limit or args.clients, depth=args.depth, samples=samples)
     (BASE / "build").mkdir(exist_ok=True)
-    if "Prior" in args.modes:
+    if compare:
         data["prior"] = args.prior.name
     turso = None
     if "TursoAtomic" in args.modes:

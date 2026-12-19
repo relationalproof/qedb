@@ -52,8 +52,49 @@ def reply_studies(data, path, label, revision):
                    series=series)
 
 
+def producer_studies(data, path, label, revision):
+    rows, rounds, repeats = data["rows"], data["rounds"], data["repeats"]
+    directory, limit = data["directory"], data["limit"]
+    modes = {"Shared", "Separate", "Shared pipeline", "Separate pipeline"}
+    if (not 1 <= limit <= 169 or min(rows, rounds, repeats) < 1 or repeats % len(modes)
+            or not data["samples"]):
+        raise ValueError("invalid producer study")
+    for case in data["samples"]:
+        workers, width, ops = case["workers"], case["width"], case["operations"]
+        if (not 1 <= workers <= 256 or not 1 <= width <= limit or ops != workers * width * rounds
+                or set(case["results"]) != modes):
+            raise ValueError("invalid producer workload")
+        series = {}
+        for name, runs in case["results"].items():
+            capacity = min(workers * width, limit)
+            maximum = ops
+            if name.startswith("Shared"):
+                capacity -= capacity % width
+                maximum //= width
+            if any(not r["round_p50_ns"] <= r["round_p99_ns"] <= r["ns"]
+                   or not rounds <= r["groups"] <= maximum or ops > r["groups"] * capacity
+                   for r in runs):
+                raise ValueError("invalid producer latency or publication count")
+
+            def metric(field, reciprocal=None):
+                return summary([r[field] for r in runs], repeats, reciprocal)
+            series[name] = dict(rate=metric("ns", ops * 1e9), group=metric("groups", ops),
+                                round_p50=metric("round_p50_ns"), round_p99=metric("round_p99_ns"),
+                                cpu=[v / ops for v in metric("cpu_us")], rss=metric("rss_kib"))
+        storage = "disk" if directory == "build" else directory
+        title = f"{workers} producer{'s' if workers != 1 else ''} · {width} per round · {storage}"
+        yield dict(kind="Mixed", title=title, detail=f"QD04 · Limit {limit} · {rounds} rounds/producer",
+                   label=label, revision=revision, file=path.name, rows=rows, ops=ops,
+                   repeats=repeats, env=[data["platform"], None, None],
+                   key=["Producers", directory, workers, width, limit, rows, ops, data["platform"]],
+                   series=series)
+
+
 def study(path, label, revision):
     data = json.loads(path.read_text())
+    if data.get("shared_groups"):
+        yield from producer_studies(data, path, label, revision)
+        return
     if data.get("parallel_replies"):
         yield from reply_studies(data, path, label, revision)
         return

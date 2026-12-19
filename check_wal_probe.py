@@ -201,7 +201,39 @@ def ready_dashboard():
     print("PASS separate ready transaction history and updates per publication")
 
 
+def producer_dashboard():
+    # With three transactions per producer, a five-slot publication
+    # cannot hold two whole submissions. Separate receipts can split.
+    results = {}
+    for mode in ("Separate", "Separate pipeline", "Shared", "Shared pipeline"):
+        groups = 4 if mode.startswith("Shared") else 3
+        results[mode] = [dict(ns=100, round_p50_ns=10, round_p99_ns=40,
+                              groups=groups, cpu_us=2, rss_kib=64) for _ in range(4)]
+    case = dict(workers=2, width=3, operations=12, results=results)
+    data = dict(shared_groups=True, rows=256, directory="build", limit=5, repeats=4,
+                rounds=2, platform="test", samples=[case])
+    with tempfile.TemporaryDirectory() as folder:
+        path = Path(folder) / "producer.json"
+        path.write_text(json.dumps(data))
+        study, = dashboard.study(path, "rounds", "local")
+        assert study["series"]["Shared"]["group"] == [3, 3, 3]
+        assert study["series"]["Separate"]["group"] == [4, 4, 4]
+        run = results["Shared"][0]
+        for obj, key, bad in [(case, "operations", 11), (data, "limit", 2), (run, "groups", 3),
+                              (run, "groups", 5), (run, "round_p99_ns", 5)]:
+            old, obj[key] = obj[key], bad
+            path.write_text(json.dumps(data))
+            obj[key] = old
+            try:
+                list(dashboard.study(path, "invalid", "local"))
+            except ValueError:
+                continue
+            raise AssertionError("accepted inconsistent producer study")
+    print("PASS per-round latency and whole-group capacity in producer studies")
+
+
 def main():
+    producer_dashboard()
     ready_dashboard()
     pipeline_variants()
     pipeline_waits()

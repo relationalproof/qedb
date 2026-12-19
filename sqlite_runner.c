@@ -16,8 +16,8 @@ static int emit(void *context, int columns, char **values, char **names) {
 }
 
 #ifdef PREPARED
-// Bind the exact two-integer forms emitted by the study. Use sqlite3_exec
-// for setup, transaction control, the final scan and checksum queries.
+// Reuse statements for the exact forms emitted by the study. Use sqlite3_exec
+// for setup, transaction control and the final scan.
 #include <errno.h>
 
 typedef struct {
@@ -25,16 +25,20 @@ typedef struct {
     sqlite3_stmt *stmt;
 } Template;
 
-static int bind_pair(sqlite3 *db, Template *t, char *args) {
-    char *end;
-    errno = 0;
-    sqlite3_int64 a = strtoll(args, &end, 10);
-    if (errno || end == args || strncmp(end, t->between, strlen(t->between))) return SQLITE_ERROR;
-    args = end + strlen(t->between);
-    sqlite3_int64 b = strtoll(args, &end, 10);
-    if (errno || end == args || strcmp(end, t->suffix)) return SQLITE_ERROR;
+static int execute_template(sqlite3 *db, Template *t, char *args) {
     if (!t->stmt && sqlite3_prepare_v2(db, t->sql, -1, &t->stmt, NULL)) return SQLITE_ERROR;
-    if (sqlite3_bind_int64(t->stmt, 1, a) || sqlite3_bind_int64(t->stmt, 2, b)) return SQLITE_ERROR;
+    if (t->between) {
+        char *end;
+        errno = 0;
+        sqlite3_int64 a = strtoll(args, &end, 10);
+        if (errno || end == args || strncmp(end, t->between, strlen(t->between))) return SQLITE_ERROR;
+        args = end + strlen(t->between);
+        sqlite3_int64 b = strtoll(args, &end, 10);
+        if (errno || end == args || strcmp(end, t->suffix)) return SQLITE_ERROR;
+        if (sqlite3_bind_int64(t->stmt, 1, a) || sqlite3_bind_int64(t->stmt, 2, b)) return SQLITE_ERROR;
+    } else if (*args) {
+        return SQLITE_ERROR;
+    }
     int rc;
     while ((rc = sqlite3_step(t->stmt)) == SQLITE_ROW) {
         if (sqlite3_column_type(t->stmt, 0) != SQLITE_NULL)
@@ -50,6 +54,8 @@ static int prepared(sqlite3 *db, char *sql) {
         {"INSERT INTO kv VALUES(", ",", ")", "INSERT INTO kv VALUES(?,?)", NULL},
         {"SELECT SUM(value) FROM kv WHERE id BETWEEN ", " AND ", "",
          "SELECT SUM(value) FROM kv WHERE id BETWEEN ? AND ?", NULL},
+        {"SELECT SUM(value) FROM kv", NULL, NULL, "SELECT SUM(value) FROM kv", NULL},
+        {"SELECT COUNT(*) FROM kv", NULL, NULL, "SELECT COUNT(*) FROM kv", NULL},
         {"UPDATE kv SET value=", " WHERE id=", "", "UPDATE kv SET value=? WHERE id=?", NULL},
     };
     size_t count = sizeof forms / sizeof forms[0];
@@ -60,7 +66,7 @@ static int prepared(sqlite3 *db, char *sql) {
         for (i = 0; i < count; ++i) {
             size_t n = strlen(forms[i].prefix);
             if (!strncmp(s, forms[i].prefix, n)) {
-                rc = bind_pair(db, &forms[i], s + n);
+                rc = execute_template(db, &forms[i], s + n);
                 break;
             }
         }

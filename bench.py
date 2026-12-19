@@ -103,20 +103,21 @@ def execute(cmd, source):
     return (perf_counter_ns() - start) / 1e6, result.stdout
 
 
-def measure(engines, script, repeats, disk, wal=False):
+def measure(engines, script, repeats, disk, wal=False, oracle=None):
+    sqlite = oracle if oracle is not None else engines["SQLite"]
     times = {name: [] for name in engines}
     with tempfile.TemporaryFile() as source:
         source.write(script.encode())
         # Check final contents outside the timed runs, including every read.
         source.write(SCAN.encode())
-        reference = run("SQLite", engines["SQLite"], source, disk, True, wal)[1]
+        reference = run("SQLite", sqlite, source, disk, True, wal)[1]
         for name, exe in engines.items():
             if name != "SQLite" and run(name, exe, source, disk, True, wal)[1] != reference:
                 raise ValueError(f"full result sets differ for {name}")
         source.seek(0)
         source.truncate()
         source.write((script + SUMMARY).encode())
-        expected = run("SQLite", engines["SQLite"], source, disk, wal=wal)[1]
+        expected = run("SQLite", sqlite, source, disk, wal=wal)[1]
         for i in range(repeats + 1):
             order = list(engines)
             shift = i % len(order)

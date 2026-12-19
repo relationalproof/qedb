@@ -32,6 +32,32 @@ def ranges(n, queries, seed):
         yield f"sum {width}" + (" + updates" if mixed else ""), statements
 
 
+def subtrees(n, queries, seed):
+    _, load = next(ranges(n, queries, seed))
+    yield "load", load
+    for width in (100, 4096, 65536):
+        if width > n:
+            continue
+        bounds = random.Random(seed + width)
+        starts = (bounds.randrange(n - width + 1) for _ in range(queries))
+        yield f"sum {width}", load + [
+            f"SELECT SUM(value) FROM kv WHERE id BETWEEN {k} AND {k + width - 1};" for k in starts
+        ]
+    total = "SELECT SUM(value) FROM kv;"
+    yield "sum all", load + [total] * queries
+    yield "count all", load + ["SELECT COUNT(*) FROM kv;"] * queries
+    for rollback in (False, True):
+        rng = random.Random(seed + 1)
+        statements = load.copy()
+        for i in range(queries):
+            if rollback:
+                statements.append("BEGIN;")
+            statements.extend([f"UPDATE kv SET value={-i} WHERE id={rng.randrange(n)};", total])
+            if rollback:
+                statements.append("ROLLBACK;")
+        yield "update + sum" + (" + undo" if rollback else ""), statements
+
+
 def commits(rows):
     # Put CREATE in the first transaction. Each engine publishes the same
     # number of SQL transactions without an extra schema-only commit.
@@ -48,8 +74,12 @@ def commits(rows):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--commits", action="store_true",
-                        help="disk study with individual, grouped and larger SQL transactions")
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--subtrees", action="store_true", help="wide and full-tree reads with write controls")
+    parser.add_argument("--paired", action="store_true",
+                        help="time only the current and previous QEDB, retaining SQLite validation")
+    modes.add_argument("--commits", action="store_true",
+                       help="disk study with individual, grouped and larger SQL transactions")
     parser.add_argument("--rows", type=int, default=20000)
     parser.add_argument("--queries", type=int, default=5000)
     parser.add_argument("--seed", type=int, default=4711)
@@ -60,6 +90,8 @@ def main():
     args = parser.parse_args()
     if args.rows < 4096 or args.queries < 1 or args.repeats < 1:
         parser.error("need at least 4096 rows, one query and one repeat")
+    if args.paired and not args.baseline:
+        parser.error("--paired requires --baseline")
     if args.commits and (args.baseline or args.rows % 10000):
         parser.error("--commits requires a multiple of 10000 rows and no --baseline")
     (BASE / "build").mkdir(exist_ok=True)
@@ -68,6 +100,8 @@ def main():
         if args.baseline:
             engines["previous"] = args.baseline.resolve()
         for name, flags in (("SQLite", []), ("SQLite bound", ["-DPREPARED"])):
+            if args.paired and name == "SQLite bound":
+                continue
             exe = Path(tmp) / name
             subprocess.run(["cc", "-O3", "-Wall", "-Wextra", *flags, BASE / "sqlite_runner.c",
                             "-lsqlite3", "-o", exe], check=True)
@@ -75,13 +109,18 @@ def main():
         version = subprocess.check_output([engines["SQLite"], "--version"], text=True).strip()
         data = dict(system=platform.platform(), rows=args.rows, queries=args.queries, seed=args.seed,
                     repeats=args.repeats, sqlite=version, milliseconds={})
-        if not args.skip_turso:
+        oracle = engines["SQLite"]
+        if args.paired:
+            del engines["SQLite"]
+        elif not args.skip_turso:
             engines["Turso"], data["turso_core"] = build_turso()
         data["storage"] = "disk" if args.commits else "memory"
         if args.commits:
             del data["queries"], data["seed"]
             data["sqlite_and_turso"] = "WAL + FULL"
             batches = commits(args.rows)
+        elif args.subtrees:
+            batches = subtrees(args.rows, args.queries, args.seed)
         else:
             batches = ranges(args.rows, args.queries, args.seed)
         print("Median ms including load")
@@ -91,7 +130,8 @@ def main():
                 for group in (10, 100):
                     commands[f"QEDB group {group}"] = (engines["QEDB"], "--group-commit", str(group))
             print(f"{'workload':24}" + "".join(f"{key:>16}" for key in commands))
-            times = measure(commands, "\n".join(statements), args.repeats, args.commits, wal=args.commits)
+            times = measure(commands, "\n".join(statements), args.repeats, args.commits,
+                            wal=args.commits, oracle=oracle)
             data["milliseconds"][name] = times
             print(f"{name:24}" + "".join(f"{statistics.median(t):16.2f}" for t in times.values()),
                   flush=True)

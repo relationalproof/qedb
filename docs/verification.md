@@ -145,6 +145,13 @@ recomputed checksums and short writes across two 128 KiB buffer flushes.
 The [writer tests](../check_writer.py) compare QP05 direct and pipelined
 files byte for byte when each transaction has its own sync.
 
+After building the CLI, run `python3 check_packed_large.py` separately
+to exercise a four-byte page ID. The test creates a 16,777,217-row
+temporary database and uses both signed 64-bit endpoints in a single
+22-byte record. It checks the record bytes and reopens before and after
+checkpoint. Allow space for the large SQL input and in-memory tree, plus
+both database files during replacement.
+
 The codec, minimum selection, casts to smaller widths and page ownership
 are covered by execution tests. The [snapshot suite](../check_embed.py)
 compares compact point reads and scans with SQLite at each width boundary

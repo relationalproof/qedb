@@ -91,8 +91,9 @@ checks [Rattle contracts](src/layout.rt) for page operations, signed sum
 bounds, delta record layout, recovery decisions, key versions,
 read interval merging, signed counter arithmetic, point index offsets,
 adaptive wait budgets, repack sizes, compact column offsets, leaf
-directory distances and rank table capacity. Fifteen deliberately
-broken variants must fail verification. The proofs cover specific
+directory distances, rank table capacity and buffered WAL record offsets.
+Sixteen deliberately broken variants must fail verification.
+The proofs cover specific
 properties. They do not establish correctness of the entire engine.
 
 The [compatibility goal](GOAL.md) requires every declared case to match

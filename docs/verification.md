@@ -73,7 +73,7 @@ still leave its own complete group recoverable. The tests require all
 previously acknowledged groups to survive, and exclude later staged
 groups from recovery. Background publication has no end-to-end proof.
 
-The [proof test](../check_proof.py) checks fifteen deliberately broken builds.
+The [proof test](../check_proof.py) checks sixteen deliberately broken builds.
 Rattle must reject a split that drops an entry, an overflow check that
 ignores an earlier maximum, a merge that omits the left prefix offset and
 a recovery decision that accepts an unvalidated previous group. It must
@@ -120,6 +120,17 @@ most one word per row and limits the row count to 255. Eligible spans
 are always accepted. Bit construction and lookup are covered by
 execution tests, including every gap across a nearly empty table,
 the density cutoff and signed endpoints.
+
+The sixteenth mutant places successive buffered WAL frames 4,095
+bytes apart. The `delta_batch_offset` contract checks the exact record
+position and its end within the selected 4 KiB frame, with a maximum
+buffer size of 128 KiB. It accepts all 169 slots of all 32 frames.
+The bitmap, sorting fallback and I/O loop are execution-tested.
+The [storage tests](../check.py) check that a repeated slot has one
+record per transaction, compare the reopened state against SQLite and
+inject corruption and short writes around both 32-frame boundaries in
+a 73-frame publication. A [Linux probe](../wal_io.py) compares complete
+files and write syscall counts against an earlier CLI.
 
 The codec, minimum selection, casts to smaller widths and page ownership
 are covered by execution tests. The [snapshot suite](../check_embed.py)

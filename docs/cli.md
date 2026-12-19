@@ -100,14 +100,27 @@ QW03 and QH02 reject each other's headers. QD04 follows the same single-sync
 publication and recovery policy as QW03.
 
 A transaction with up to 4,096 physical value updates and no structural
-edits can use a 24-byte record per update containing leaf number, slot,
-key and final value. Repeated updates to one key can repeat its final
-value. Replay checks the leaf, slot and exact key before applying it.
+edits can log one 24-byte record per distinct leaf and slot. The
+writer applies all edits in order, including overflow checks. At commit
+it deduplicates slot references and records each key and final value.
+When the page directory has at most 1,024 entries and at most four
+entries per update, a bitmap uses 32 bytes per page for up to 32 KiB.
+Larger or sparser batches use in-place sorting of slot references.
+The 4,096-update limit counts edits before deduplication.
+Transactions sharing a publication keep separate
+records even when they change the same key. Replay checks the leaf,
+slot and exact key before applying each value.
 
 One 4 KiB frame holds up to 169 records. The writer reserves enough
 frames for the entire transaction, including any earlier buffered
 updates. The publication digest covers every frame. Recovery accepts
 or rejects the whole group. Group limits still count transactions.
+
+The writer buffers up to 32 consecutive delta frames (128 KiB) per
+store and issues a contiguous write when the buffer fills, before
+a page image or at publication. Each frame retains its own checksum.
+A full buffer can reach disk mid-transaction. Only the group header
+publishes it. The on-disk QD04 layout and sync policy are unchanged.
 
 The writer uses full images when a transaction changes the tree
 structure, exceeds the tracking limit or would need more delta frames

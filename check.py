@@ -2,6 +2,8 @@
 """Compare QEDB with SQLite, including files in both directions."""
 import fcntl
 import random
+import resource
+import signal
 import sqlite3
 import subprocess
 import sys
@@ -210,6 +212,33 @@ def test_publication(folder):
     print("PASS interrupted page and commit header writes, subsequent commit")
 
 
+def test_write_failure(folder):
+    # Let the OS cut off the page or marker append in the writer process.
+    # A short write followed by EFBIG must fail the commit and leave the
+    # published prefix readable, including after another process takes over.
+    db = folder / "short-write.qedb"
+    args = ("--db", db)
+    run("BEGIN;" + CREATE + "INSERT INTO kv VALUES(1,7);COMMIT;", *args)
+    old = db.read_bytes()
+    for offset in (0, 2048, 4096, 8191):
+        limit = len(old) + offset
+
+        def restrict_writer():
+            signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+            resource.setrlimit(resource.RLIMIT_FSIZE, (limit, limit))
+
+        db.write_bytes(old)
+        result = subprocess.run([ENGINE, *args], input="BEGIN;UPDATE kv SET value=9 WHERE id=1;COMMIT;",
+                                text=True, capture_output=True, timeout=10, preexec_fn=restrict_writer)
+        assert result.returncode == 1 and "I/O error" in result.stderr, result
+        assert db.stat().st_size == limit
+        assert db.read_bytes()[:len(old)] == old
+        assert run(SCAN, *args) == "1|7\n"
+        run("UPDATE kv SET value=11 WHERE id=1;", *args)
+        assert run(SCAN, *args) == "1|11\n"
+    print("PASS OS-enforced short writes, failed commit and retry after reopen")
+
+
 def test_churn(folder):
     db = folder / "churn.qedb"
     rng = random.Random(8842)
@@ -243,3 +272,4 @@ if __name__ == "__main__":
         test_pager(folder)
         test_churn(folder)
         test_publication(folder)
+        test_write_failure(folder)

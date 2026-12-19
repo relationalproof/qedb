@@ -48,6 +48,12 @@ transaction boundary is a complete edit slice. It also checks overflow
 rejection, exclusive locks, failed writes and recovery. These tests cover
 the embedding API separately from the declared SQL case count.
 
+The [grouped API](docs/embedded.md#sharing-a-writer-across-threads)
+keeps each request atomic. Mixed workloads check every point result
+and the final state after reopen. The [sync gate](check_overlap.py)
+checks publication, rollback and error handling under controlled schedules.
+These concurrency checks are separate from the SQL case count.
+
 ## Boundaries
 
 The `UNSUPPORTED` probes cover examples SQLite accepts and QEDB rejects.

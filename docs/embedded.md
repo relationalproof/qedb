@@ -130,3 +130,61 @@ EOF_WRITER
 
 See [the write benchmark](../results/embedded-writes.md) for WAL growth,
 throughput and the cost of maintaining a dense index.
+
+## Sharing a writer across threads
+
+Convert an exclusive writer with `Writer::into_grouped(limit)`. This
+consumes the writer and starts one publication thread. A limit from
+1 through 65,536 bounds both the queue length and the number of requests
+taken in one group. A full queue blocks submission. The worker takes the
+first request and drains available work up to the limit without waiting
+for a timer. Requests that arrive during sync can share the next sync.
+
+```rust
+use qedb_embed::{DbResult, Edit, Format, Writer};
+use std::sync::Arc;
+use std::thread;
+
+fn count(path: &str) -> DbResult<()> {
+    let mut writer = Writer::open(path, Format::Delta)?;
+    writer.write(&[Edit::Replace(7, 0)])?;
+    writer.build_point_index(4096)?;
+    let shared = Arc::new(writer.into_grouped(64)?);
+    let mut threads = Vec::new();
+    for _ in 0..8 {
+        let db = shared.clone();
+        threads.push(thread::spawn(move || {
+            db.write(vec![Edit::Increment(7, 1)])
+        }));
+    }
+    for worker in threads {
+        worker.join().unwrap()?;
+    }
+    assert_eq!(shared.get(7)?, Some(8));
+    Ok(())
+}
+```
+
+Each `write(Vec<Edit>)` is a separate logical transaction. The worker
+applies requests in queue order. An invalid transaction rolls back
+independently. Later requests can commit in the same publication.
+A single update or increment computes its new value before changing the
+leaf. This lets QEDB skip its undo image. Existing readers still require
+copy-on-write protection and each published view copies the directory
+of page references.
+
+`submit(Vec<Edit>)` returns a receipt once the queue accepts a request.
+Call `receipt.wait()` to learn the outcome. Dropping a receipt leaves
+the request in the queue. Dropping the last writer handle drains the
+queue and joins the worker, so a subsequent open can acquire the lock.
+A rejected append or failed sync disables the handle. Affected requests
+return errors and callers should reopen and inspect the recovered state.
+
+`get(id)` reads the last published snapshot, including while the next
+sync is running. Each call can see a different publication. Successful
+writes are acknowledged after the whole group has synced and the reader
+view has been updated. Build the optional point index before conversion.
+The worker refreshes that index from the final committed state.
+
+See the [mixed workload study](../results/embedded-mixed.md) for
+throughput, write latency and the number of requests per publication.

@@ -94,3 +94,18 @@ ending exactly at the group start. Otherwise it rejects the file. Reading
 the headers, computing checksums and persisting data remain outside the proof.
 
 See the [benchmark results](../results/README.md) for commands, versions and samples.
+
+## Embedded publication tests
+
+The [sync gate](../check_overlap.py) also builds an instrumented
+[embedded writer client](../embedded/src/group_check.rt). It holds a
+publication at the last file sync, queues four more requests and checks
+the old indexed value. The second group includes two increments, a
+duplicate insert after a delete, and an overflowing increment. On success
+only the two increments publish. A subsequent queued insert must finish
+when the handle is dropped. On forced sync failure the writer refuses
+reads and later writes. Recovery may include the whole failed group but
+must exclude the subsequent insert. The [concurrent tests](../check_writer.py)
+also exercise group limits of one and three and eight writers incrementing
+the same key. These are execution tests. The arithmetic proofs do not
+establish thread safety or power-loss durability.

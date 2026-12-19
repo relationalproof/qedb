@@ -70,6 +70,8 @@ is still rolled back. After a crash an entire unpublished group may be lost.
 Use the default when each COMMIT must be independently durable. The option
 does not enable concurrent clients.
 
+## SQLite snapshots
+
 Only use `--import` with a closed, checkpointed SQLite snapshot of the schema
 above using 4 KiB pages. QEDB does not read SQLite sidecar files. Export
 requires a fresh path. Use disposable data while recovery is experimental.
@@ -82,8 +84,14 @@ The [page layout contracts](src/layout.rt) specify this rule and the space
 needed for the child pointers and keys on a 4 KiB page. Additional contracts
 bound the native split sizes and preserve entry order through splits, joins,
 insertions and removals on successful return. Rattle checks these properties
-at build time. The whole tree, SQL semantics and transaction recovery remain
-outside the proofs.
+at build time.
+
+For range sums, QEDB caches each complete leaf's total and the minimum
+and maximum of its partial sums. The verified `add_summary` function checks
+that adding the incoming sum keeps every value between the supplied extrema
+inside the signed 64-bit range. This catches intermediate overflow even when
+the final sum would fit. Building and invalidating the cache, the whole tree,
+SQL semantics and transaction recovery remain outside the proofs.
 
 ## Tests and benchmarks
 
@@ -94,7 +102,8 @@ snapshot interchange, randomized transactions and simulated interruptions
 during page and header writes. We force short writes on initialized files
 to check recovery. These tests do not establish power-loss safety.
 
-The [proof test](check_proof.py) builds a copy that deliberately drops an
-entry and requires the split contract to reject it.
+The [proof test](check_proof.py) checks two deliberately broken builds.
+Rattle must reject a split that drops an entry and a sum that checks the
+final total while ignoring an earlier maximum.
 
 See the [benchmark results](results/README.md) for commands, versions and samples.

@@ -78,3 +78,29 @@ pub fn remove(entries: &mut Vec<(i64, i64)>, index: usize) -> (i64, i64)
 {
     entries.remove(index)
 }
+
+// If the supplied extrema cover the leaf's prefixes, a successful addition
+// keeps every one in range. Subtract the initial value from the bounds so
+// even arbitrary i128 extrema cannot overflow the check itself.
+#[total]
+pub fn add_summary(start: i64, low: i128, high: i128, total: i128) -> Option<i64>
+    ensures value { (v : ℤ) → result ≡ Some v → v ≡ start +ℤ total }
+    ensures safe {
+        (v : ℤ) → result ≡ Some v → (p : ℤ) → low ≤ℤ p → p ≤ℤ high →
+        (pos 0 ≤ℤ start +ℤ p +ℤ pos (2 ^ 63)) × (start +ℤ p <ℤ pos (2 ^ 63))
+    }
+    ensures complete {
+        low ≤ℤ total → total ≤ℤ high →
+        pos 0 ≤ℤ start +ℤ low +ℤ pos (2 ^ 63) → start +ℤ high <ℤ pos (2 ^ 63) →
+        result ≡ Some (start +ℤ total)
+    }
+{
+    let initial = start as i128;
+    if low < (i64::MIN as i128) - initial || high > (i64::MAX as i128) - initial {
+        return None;
+    }
+    if total < low || total > high {
+        return None;
+    }
+    Some((initial + total) as i64)
+}

@@ -1,9 +1,21 @@
 #!/usr/bin/env python3
-"""Negative control for Rattle verification. Run after a successful build."""
+"""Negative controls for Rattle verification. Run after a successful build."""
 import shutil
 import subprocess
 import tempfile
 from pathlib import Path
+
+
+def reject(layout, package, original, defect, goal):
+    source = layout.read_text()
+    if source.count(original) != 1:
+        raise RuntimeError(f"Update the proof mutation for {goal}")
+    layout.write_text(source.replace(original, defect))
+    result = subprocess.run(["./build.sh", f"//{package}:qedb"], text=True,
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    if result.returncode == 0 or goal not in result.stdout:
+        raise RuntimeError(f"Expected a proof failure for {goal}\n" + result.stdout)
+    layout.write_text(source)
 
 
 def main():
@@ -13,19 +25,15 @@ def main():
         shutil.copy("BUILD.bazel", package)
         for folder in ("src", "proofs"):
             shutil.copytree(folder, package / folder)
-
         layout = package / "src/layout.rt"
-        source = layout.read_text()
         split = "    entries.split_off(pivot)"
-        if source.count(split) != 1:
-            raise RuntimeError("Update the split mutation for the current implementation")
-        layout.write_text(source.replace(split, "    let _ = entries.pop();\n" + split))
-
-        result = subprocess.run(["./build.sh", f"//{package}:qedb"], text=True,
-                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-        if result.returncode == 0 or "layout-split-returns-clause-contents-goal" not in result.stdout:
-            raise RuntimeError("Expected a split preservation proof failure\n" + result.stdout)
-    print("PASS Rattle rejects a split that drops one entry")
+        reject(layout, package, split, "    let _ = entries.pop();\n" + split,
+               "layout-split-returns-clause-contents-goal")
+        print("PASS Rattle rejects a split that drops one entry")
+        # Allow a final sum that fits even when an earlier prefix does not.
+        reject(layout, package, "high > (i64::MAX as i128) - initial",
+               "total > (i64::MAX as i128) - initial", "goal returns-clause-safe")
+        print("PASS Rattle rejects a SUM guard that misses prefix overflow")
 
 
 if __name__ == "__main__":

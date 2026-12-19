@@ -100,11 +100,8 @@ impl Pager {
                 s
             }
         };
-        let start = incoming as i128;
-        if start + summary.low < i64::MIN as i128 || start + summary.high > i64::MAX as i128 {
-            return Err("integer overflow");
-        }
-        Ok((start + summary.total) as i64)
+        crate::layout::add_summary(incoming, summary.low, summary.high, summary.total)
+            .ok_or("integer overflow")
     }
 
     pub fn edit(&mut self, id: usize) -> &mut Page {

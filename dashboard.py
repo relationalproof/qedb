@@ -112,6 +112,12 @@ def study(path, label, revision):
             title = f"{case} update{'s' if case != '1' else ''} per transaction"
             if rows != 4096:
                 title += f" · {rows:,} rows"
+            if "working_set" in data:
+                active = data["working_set"]
+                if type(active) is not int or active < 1 or rows % active:
+                    raise ValueError("invalid write working set")
+                settings.append(active)
+                title += f" · {active:,} active keys"
             detail = f"{data['transactions']} synchronous commits"
         if ops < 1 or "QEDB" not in results:
             raise ValueError("missing QEDB control")

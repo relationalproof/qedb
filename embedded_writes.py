@@ -41,7 +41,9 @@ def main():
     parser.add_argument("--batches", type=int, nargs="+", default=[1, 32, 128])
     parser.add_argument("--transactions", type=int, default=48)
     parser.add_argument("--repeats", type=int, default=5)
-    parser.add_argument("--prior", type=Path)
+    parser.add_argument("--prior", type=Path, action="append", default=[],
+                        help="previous direct writer executable, repeatable")
+    parser.add_argument("--working-set", type=int, help="sample this many evenly spaced rows")
     parser.add_argument("--pipelined", action="store_true",
                         help="compare queued and pipelined writes with two outstanding transactions")
     parser.add_argument("--compact", action="store_true", help="also run the compact writer")
@@ -50,6 +52,11 @@ def main():
     args = parser.parse_args()
     if min(args.rows, args.transactions, args.repeats, *args.batches) <= 0:
         parser.error("all sizes must be positive")
+    active = args.rows if args.working_set is None else args.working_set
+    if active < 1 or args.rows % active:
+        parser.error("--working-set must be positive and divide --rows")
+    if len({p.name for p in args.prior}) != len(args.prior):
+        parser.error("prior writers need distinct filenames")
     BUILD.mkdir(exist_ok=True)
     subprocess.run(["./build.sh"], cwd=BASE, check=True)
     subprocess.run(["./build.sh", "//embedded:write_bench"], cwd=BASE, check=True)
@@ -68,9 +75,18 @@ def main():
     if args.prior_compact:
         previous = "Compact " + args.prior_compact.name.removeprefix("write-")
         engines[previous] = ([args.prior_compact.resolve()], "native")
-    if args.prior:
-        engines["Prior"] = ([args.prior.resolve()], "native")
-        data["prior"] = args.prior.name
+    if active != args.rows:
+        data["working_set"] = active
+    for prior in args.prior:
+        if len(args.prior) == 1:
+            name = "Prior"
+            data["prior"] = prior.name
+        else:
+            name = "Prior " + prior.name.removeprefix("write-")
+            if name in engines:
+                parser.error("prior writers need distinct labels")
+        engines[name] = ([prior.resolve()], "native")
+    data["distinct_per_transaction"] = {}
     with tempfile.TemporaryDirectory(dir=BUILD) as tmp:
         folder = Path(tmp)
         seed(folder, args.rows)
@@ -80,11 +96,17 @@ def main():
             values = [-i for i in range(args.rows)]
             values[0] += 1  # One warmup transaction for every engine.
             count = batch * args.transactions
+            distinct = data["distinct_per_transaction"][str(batch)] = []
+            stride = args.rows // active
             with trace.open("wb") as out:
-                for _ in range(count):
-                    i = rng.randrange(args.rows)
-                    values[i] += 1
-                    out.write(struct.pack("<q", 2*i))
+                for _ in range(args.transactions):
+                    touched = set()
+                    for _ in range(batch):
+                        i = rng.randrange(active) * stride
+                        touched.add(i)
+                        values[i] += 1
+                        out.write(struct.pack("<q", 2*i))
+                    distinct.append(len(touched))
             expected = "".join(f"{2*i}|{v}\n" for i, v in enumerate(values))
             samples = data["samples"][str(batch)] = {k: [] for k in engines}
             names = list(engines)
@@ -112,8 +134,11 @@ def main():
                         ns, growth = map(int, result.split())
                         if ns <= 0 or growth < 0:
                             raise ValueError("invalid timing or WAL growth")
-                        if name in ("QEDB", "Compact", "Indexed", "Grouped", "Pipelined") and batch <= 169 and growth != 4096 * args.transactions:
-                            raise ValueError("expected one delta frame per synchronous transaction")
+                        if name in ("QEDB", "Compact", "Indexed", "Grouped", "Pipelined") and batch <= 4096:
+                            # Dense transactions may use even fewer page images.
+                            maximum = sum((n + 168) // 169 for n in distinct)
+                            if growth % 4096 or not args.transactions <= growth // 4096 <= maximum:
+                                raise ValueError("unexpected WAL growth for distinct updated keys")
                         verify(name, path, expected, turso)
                         samples[name].append(dict(ns=ns, growth=growth))
                         print(batch, rep, name, round(count * 1e9 / ns), growth, flush=True)

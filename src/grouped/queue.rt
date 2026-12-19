@@ -33,6 +33,8 @@ pub(super) struct Queue {
 pub(super) struct Inbox {
     queue: Arc<Queue>,
     head: u64,
+    room: usize,
+    continuing: bool,
 }
 
 pub(super) fn bounded(limit: usize) -> (Arc<Queue>, Inbox) {
@@ -58,7 +60,7 @@ pub(super) fn bounded(limit: usize) -> (Arc<Queue>, Inbox) {
         last,
         slots,
     });
-    (queue.clone(), Inbox { queue, head: start })
+    (queue.clone(), Inbox { queue, head: start, room: limit, continuing: false })
 }
 
 impl Queue {
@@ -66,19 +68,33 @@ impl Queue {
         &self.slots[(ticket % self.slots.len() as u64) as usize]
     }
 
-    pub(super) fn send(&self, request: Request) -> DbResult<()> {
+    pub(super) fn capacity(&self) -> usize {
+        self.slots.len()
+    }
+
+    pub(super) fn reserve(&self, count: usize) -> u64 {
         // Only the ticket order is shared here. Each slot's mutex
         // synchronizes the request and its subsequent reuse.
-        let ticket = if self.last == u64::MAX {
+        if self.last == u64::MAX {
             // Natural overflow ends a complete lap at power-of-two widths.
-            self.next.fetch_add(1, Ordering::Relaxed)
+            self.next.fetch_add(count as u64, Ordering::Relaxed)
         } else {
             self.next
                 .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| {
-                    Some(advance_ticket(n, 1, self.last))
+                    Some(advance_ticket(n, count as u64, self.last))
                 })
                 .unwrap()
-        };
+        }
+    }
+
+    pub(super) fn send(&self, request: Request) -> DbResult<()> {
+        self.place(self.reserve(1), 0, request)
+    }
+
+    pub(super) fn place(&self, first: u64, offset: usize, request: Request) -> DbResult<()> {
+        // The run is at most one lap. Any blocking predecessor is
+        // strictly before the run, even when we fill it in reverse.
+        let ticket = advance_ticket(first, offset as u64, self.last);
         let slot = self.slot(ticket);
         let mut state = slot.state.lock().unwrap();
         if state.closed {
@@ -142,7 +158,12 @@ impl Inbox {
     }
 
     pub(super) fn recv(&mut self) -> Option<Request> {
+        self.room = self.queue.capacity();
         self.take(None)
+    }
+
+    pub(super) fn continuing(&self) -> bool {
+        self.continuing
     }
 
     pub(super) fn try_recv(&mut self) -> Option<Request> {
@@ -172,6 +193,14 @@ impl Inbox {
                 }
             }
         }
+        // Leave a run at the head for the next publication if it
+        // cannot fit in this one. Never skip over its first ticket.
+        let required = state.request.as_ref()?.reply.required();
+        if required > self.room {
+            return None;
+        }
+        self.room -= 1;
+        self.continuing = required > 1;
         let request = state.request.take()?;
         let width = self.queue.slots.len() as u64;
         state.ticket = advance_ticket(self.head, width, self.queue.last);

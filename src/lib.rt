@@ -4,7 +4,7 @@
 // same page layout, recovery, SQL parser and tree code.
 mod disk;
 mod grouped;
-pub use grouped::{GroupedWriter, Receipt};
+pub use grouped::{GroupReceipt, GroupedWriter, Receipt};
 mod layout;
 mod pager;
 mod sql;

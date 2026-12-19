@@ -323,6 +323,50 @@ def bursts(exe, test, tmp, pipeline=False):
     assert subprocess.check_output(cli, input=SCAN, text=True) == f"0|{sum(sizes) + int(pipeline)}\n"
 
 
+def shared_gate(exe, test, tmp, policy, fail):
+    db, gate = tmp / "data", str(tmp / "shared")
+    cli = [exe, "--db", db, "--wal-inline", "--check"]
+    subprocess.run(cli, input=CREATE+";INSERT INTO kv VALUES(0,0);", text=True, check=True)
+    env = dict(os.environ, QEDB_QUEUE_GATE=gate, QEDB_SYNC_GATE=gate)
+    with socket.socket(socket.AF_UNIX) as listener:
+        listener.settimeout(10)
+        listener.bind(gate)
+        listener.listen()
+        cmd = [test, db, "inline", "fail" if fail else "ok", "shared-gate", policy]
+        with subprocess.Popen(cmd, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                              stderr=subprocess.PIPE, bufsize=0) as child:
+            def expect(msg, stream=child.stdout):
+                assert select.select([stream], [], [], 10)[0], msg
+                assert stream.readline() == msg + b"\n", msg
+            try:
+                expect(b"started")
+                with closing(listener.accept()[0]) as reserved:
+                    child.stdin.write(b"go\n")
+                    # Run two spans the last two tickets and tickets 0..2.
+                    # Its tail cannot enter until the first three drain.
+                    expect(b"2", child.stderr)
+                    assert not select.select([listener, child.stdout], [], [], .02)[0]
+                    reserved.sendall(b"Y")
+                with closing(listener.accept()[0]) as first:
+                    expect(b"admitted")
+                    child.stdin.write(b"go\n")
+                    assert not select.select([child.stdout], [], [], .02)[0]
+                    first.sendall(b"N" if fail else b"Y")
+                if not fail:
+                    with closing(listener.accept()[0]) as second:
+                        expect(b"first")
+                        child.stdin.write(b"go\n")
+                        assert not select.select([child.stdout], [], [], .02)[0]
+                        second.sendall(b"Y")
+                expect(b"done")
+                assert child.wait(10) == 0
+            finally:
+                if child.poll() is None:
+                    child.kill()
+    actual = subprocess.check_output(cli, input=SCAN, text=True)
+    assert actual in (("0|0\n", "0|2\n") if fail else ("0|32\n",))
+
+
 def queue_order(exe, test, tmp, fail):
     db, gate = tmp / "data", str(tmp / "queue")
     cli = [exe, "--db", db, "--wal-inline", "--check"]
@@ -630,6 +674,11 @@ if __name__ == "__main__":
         for fail in (False, True):
             with tempfile.TemporaryDirectory() as tmp:
                 queue_order(Path(sys.argv[1]).resolve(), grouped, Path(tmp), fail)
+        for policy in ("immediate", "adaptive", "pipeline", "adaptive-pipeline", "parallel"):
+            for fail in (False, True):
+                with tempfile.TemporaryDirectory() as tmp:
+                    shared_gate(Path(sys.argv[1]).resolve(), grouped, Path(tmp), policy, fail)
+        print("PASS group reservation across ticket wrap, blocked admission, visibility and sync failure")
         print("PASS stalled producer, ticket wrap, FIFO, full queue and blocked sender failure")
         with tempfile.TemporaryDirectory() as tmp:
             collect_during_sync(Path(sys.argv[1]).resolve(), test, Path(tmp))

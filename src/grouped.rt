@@ -36,6 +36,12 @@ struct Request {
     reply: Reply,
 }
 
+impl Request {
+    fn new(edits: Vec<Edit>, reply: Reply) -> Self {
+        Request { edits, reply }
+    }
+}
+
 // Each request has one result and one consumer. Unlike the submission
 // queue, a receipt needs neither message buffering nor a polling phase.
 enum Status {
@@ -64,9 +70,30 @@ impl Completion {
     }
 }
 
+// All members of a reservation reach the publisher together, in
+// ticket order. Only the last one signals the caller. A failed or
+// abandoned reservation delivers no individual success results.
+struct Outcomes {
+    results: Mutex<Vec<DbResult<()>>>,
+    done: Arc<Completion>,
+}
+
+pub struct GroupReceipt(Arc<Outcomes>);
+
+impl GroupReceipt {
+    pub fn wait(self) -> DbResult<Vec<DbResult<()>>> {
+        Receipt(self.0.done.clone()).wait()?;
+        Ok(std::mem::take(&mut *self.0.results.lock().unwrap()))
+    }
+}
+
+enum Target {
+    One(Arc<Completion>),
+    Member(Arc<Outcomes>, usize),
+}
+
 // A dropped queue or failed pipeline can abandon outstanding requests.
-// Hand back an error even if the publisher never saw this request.
-struct Reply(Option<Arc<Completion>>);
+struct Reply(Option<Target>);
 
 impl Reply {
     fn pair() -> (Reply, Receipt) {
@@ -74,24 +101,51 @@ impl Reply {
             status: Mutex::new(Status::Pending),
             ready: Condvar::new(),
         });
-        (Reply(Some(completion.clone())), Receipt(completion))
+        (Reply(Some(Target::One(completion.clone()))), Receipt(completion))
+    }
+
+    fn required(&self) -> usize {
+        match self.0.as_ref().unwrap() {
+            Target::One(_) => 1,
+            Target::Member(_, remaining) => *remaining,
+        }
     }
 
     fn defer(mut self, result: DbResult<()>) -> Option<Arc<Completion>> {
-        let completion = self.0.take().unwrap();
-        completion.store(result).then_some(completion)
+        match self.0.take().unwrap() {
+            Target::One(c) => c.store(result).then_some(c),
+            Target::Member(group, remaining) => {
+                group.results.lock().unwrap().push(result);
+                if remaining == 1 && group.done.store(Ok(())) {
+                    return Some(group.done.clone());
+                }
+                None
+            }
+        }
     }
 
-    fn send(mut self, result: DbResult<()>) {
-        self.0.take().unwrap().finish(result);
+    fn send(self, result: DbResult<()>) {
+        if let Some(c) = self.defer(result) {
+            c.ready.notify_one();
+        }
+    }
+
+    fn fail(mut self, error: &'static str) {
+        self.abandon(error);
+    }
+
+    fn abandon(&mut self, error: &'static str) {
+        match self.0.take() {
+            Some(Target::One(c)) => c.finish(Err(error)),
+            Some(Target::Member(group, 1)) => group.done.finish(Err(error)),
+            _ => {}
+        }
     }
 }
 
 impl Drop for Reply {
     fn drop(&mut self) {
-        if let Some(completion) = self.0.take() {
-            completion.finish(Err(CLOSED));
-        }
+        self.abandon(CLOSED);
     }
 }
 
@@ -292,6 +346,12 @@ impl Writer {
                 let budget = Duration::from_micros(us as u64);
                 let target = crate::layout::collection_target(limit, older_size, last_size, recent);
                 while batch.len() < limit {
+                    // Finish a reservation already accepted, even if
+                    // the deadline expired after its first transaction.
+                    if rx.continuing() {
+                        batch.push((rx.try_recv().unwrap(), Ok(())));
+                        continue;
+                    }
                     // Keep one deadline across all arrivals.
                     let Some(left) = budget.checked_sub(start.elapsed()) else {
                         break;
@@ -345,7 +405,7 @@ impl Writer {
             if let Some(error) = failure {
                 *published.write().unwrap() = None;
                 for (req, _) in batch.drain(..) {
-                    req.reply.send(Err(error));
+                    req.reply.fail(error);
                 }
                 // Disconnect queued and blocked senders. Never retry a
                 // failed log or acknowledge a later, unprocessed write.
@@ -410,7 +470,7 @@ impl GroupedWriter {
         Ok(())
     }
 
-    pub fn submit(&self, edits: Vec<Edit>) -> DbResult<Receipt> {
+    fn prepare_submit(&self) -> DbResult<()> {
         if self.publisher.is_some() && self.view.read().map_err(|_| CLOSED)?.is_none() {
             return Err(CLOSED);
         }
@@ -419,8 +479,36 @@ impl GroupedWriter {
                 initial.queued.store(true, Ordering::Release);
             }
         }
+        Ok(())
+    }
+
+    // Reserve one contiguous run. Populate the head last, so once
+    // visible it is safe to drain the whole run without another wait.
+    pub fn submit_group(&self, transactions: Vec<Vec<Edit>>) -> DbResult<GroupReceipt> {
+        let count = transactions.len();
+        if count == 0 || count > self.queue.capacity() {
+            return Err("invalid group size");
+        }
+        self.prepare_submit()?;
+        let group = Arc::new(Outcomes {
+            results: Mutex::new(Vec::with_capacity(count)),
+            done: Arc::new(Completion {
+                status: Mutex::new(Status::Pending),
+                ready: Condvar::new(),
+            }),
+        });
+        let first = self.queue.reserve(count);
+        for (i, edits) in transactions.into_iter().enumerate().rev() {
+            let reply = Reply(Some(Target::Member(group.clone(), count - i)));
+            self.queue.place(first, i, Request::new(edits, reply))?;
+        }
+        Ok(GroupReceipt(group))
+    }
+
+    pub fn submit(&self, edits: Vec<Edit>) -> DbResult<Receipt> {
+        self.prepare_submit()?;
         let (reply, receipt) = Reply::pair();
-        self.queue.send(Request { edits, reply })?;
+        self.queue.send(Request::new(edits, reply))?;
         Ok(receipt)
     }
 

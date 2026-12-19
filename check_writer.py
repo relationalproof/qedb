@@ -249,6 +249,17 @@ def compact_recovery(tmp):
     print("PASS compact full delta frame, repeated slots, fallback, repair and plain reopen")
 
 
+def shared_groups(tmp):
+    for policy in ("immediate", "adaptive", "pipeline", "adaptive-pipeline", "parallel"):
+        db = tmp / f"shared-{policy}"
+        cli = [ENGINE, "--db", db, "--wal-inline", "--check"]
+        subprocess.run(cli, input=CREATE+";INSERT INTO kv VALUES(0,0);", text=True, check=True)
+        subprocess.run([ROOT / "bazel-bin/embedded/group_check", db, "inline", "ok", "shared", policy],
+                       timeout=20, check=True)
+        assert subprocess.check_output(cli, input=SCAN+";", text=True) == "0|107\n"
+    print("PASS concurrent group receipts, group limits, rejected edits, drop and shutdown")
+
+
 def direct_limit(tmp):
     # All 65,536 transactions update the same key. A transaction boundary
     # must preserve each record, including across the 32-frame buffer.
@@ -493,6 +504,7 @@ if __name__ == "__main__":
         compact_recovery(Path(tmp))
         compact_transactions(Path(tmp))
         direct_limit(Path(tmp))
+        shared_groups(Path(tmp))
         group_trials(Path(tmp))
         packed_transactions(Path(tmp), "packed")
         packed_transactions(Path(tmp), "inline")

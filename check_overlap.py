@@ -131,6 +131,26 @@ def embedded_test(package):
     # when the publisher is still waiting at its previous sync.
     path = package / "src/grouped/pipeline.rt"
     source = path.read_text()
+    # Force both notification paths without depending on thread scheduling.
+    # The busy channel has a live receiver that never polls.
+    offer = "drop(wake.try_send(signals));"
+    assert source.count(offer) == 1
+    source = source.replace(offer, """match std::env::var("QEDB_DELIVERY").as_deref() {
+                Ok("helper") => {
+                    assert_eq!(signals.0.len(), 2);
+                    assert!(wake.send(signals).is_ok());
+                    eprintln!("helper");
+                }
+                Ok("busy") => {
+                    assert_eq!(signals.0.len(), 2);
+                    let (busy, _hold) = mpsc::sync_channel(0);
+                    let rejected = busy.try_send(signals);
+                    assert!(rejected.is_err());
+                    drop(rejected);
+                    eprintln!("busy");
+                }
+                _ => drop(wake.try_send(signals)),
+            }""")
     applied = "replies.push((req, result));"
     assert source.count(applied) == 1
     path.write_text(source.replace(applied, applied + """
@@ -277,7 +297,8 @@ def queue_order(exe, test, tmp, fail):
     assert reopened in (("0|0\n", "0|6\n") if fail else ("0|609\n",))
 
 
-def grouped_writer(exe, test, tmp, flags, fail, policy, options, drain=False, parallel=False):
+def grouped_writer(exe, test, tmp, flags, fail, policy, options, drain=False,
+                   parallel=False, delivery=None):
     db, gate = tmp / "data", str(tmp / "gate")
     mode = {"--wal": "wal", "--wal-delta": "delta", "--wal-packed": "packed", "--wal-inline": "inline"}.get(next(iter(flags), None), "default")
     cli = [exe, "--db", db, *flags, "--check"]
@@ -289,6 +310,9 @@ def grouped_writer(exe, test, tmp, flags, fail, policy, options, drain=False, pa
     split = policy == "split" or pipeline
     action = ("ok", "fail-first", "fail")[fail]
     env = dict(os.environ, QEDB_SYNC_GATE=gate)
+    if delivery:
+        assert parallel and not fail and policy == "pipeline-parallel"
+        env["QEDB_DELIVERY"] = delivery
     if parallel:
         assert pipeline and not drain and fail in (0, 2)
         env["QEDB_WAITERS"] = "1"
@@ -353,6 +377,8 @@ def grouped_writer(exe, test, tmp, flags, fail, policy, options, drain=False, pa
                     if drain:
                         expect(b"closed", child.stderr)
                     second.sendall(b"N" if fail else b"Y")
+                if delivery:
+                    expect(delivery.encode(), child.stderr)
                 if parallel:
                     for _ in range(5 if fail else 4):
                         expect(b"returned")
@@ -532,12 +558,12 @@ if __name__ == "__main__":
             for policy, options in (("eager", []), ("adaptive", []), ("split", []), ("split", ["--compact"]),
                                     ("refill", []), ("refill-adaptive", []),
                                     ("pipeline", []), ("pipeline-tree", ["--compact"]),
-                                    ("pipeline-adaptive", [])):
+                                    ("pipeline-adaptive", []), ("pipeline-parallel", [])):
                 failures = (0, 1, 2) if policy.startswith("pipeline") else (0, 2)
                 for fail in failures:
                     with tempfile.TemporaryDirectory() as tmp:
                         grouped_writer(Path(sys.argv[1]).resolve(), grouped, Path(tmp), flags, fail, policy, options)
-            for policy in ("pipeline", "pipeline-adaptive"):
+            for policy in ("pipeline", "pipeline-adaptive", "pipeline-parallel"):
                 for fail in (0, 2):
                     with tempfile.TemporaryDirectory() as tmp:
                         grouped_writer(Path(sys.argv[1]).resolve(), grouped, Path(tmp), flags,
@@ -545,7 +571,11 @@ if __name__ == "__main__":
                     with tempfile.TemporaryDirectory() as tmp:
                         grouped_writer(Path(sys.argv[1]).resolve(), grouped, Path(tmp), flags,
                                        fail, policy, [], parallel=True)
-            print("PASS embedded group isolation, sync failure, receipts and shutdown", *flags)
+            for delivery in ("helper", "busy"):
+                with tempfile.TemporaryDirectory() as tmp:
+                    grouped_writer(Path(sys.argv[1]).resolve(), grouped, Path(tmp), flags,
+                                   0, "pipeline-parallel", [], parallel=True, delivery=delivery)
+            print("PASS embedded group isolation, sync failure, parallel replies and shutdown", *flags)
             for fail in (0, 1, 2):
                 with tempfile.TemporaryDirectory() as tmp:
                     check(Path(sys.argv[1]).resolve(), test, Path(tmp), flags, fail)

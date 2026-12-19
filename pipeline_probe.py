@@ -33,9 +33,9 @@ def instrument(folder):
     patch(name, "let mut window = None;", "let mut window = None; let mut samples = Vec::new();")
     patch(name, "let Ok(group) = groups.recv() else { return };",
           "let Ok(group) = groups.recv() else { break };")
-    patch(name, """        complete(replies, &wake);
+    patch(name, """        complete(replies, wake.as_ref());
     }""", """        let installed = Instant::now();
-        complete(replies, &wake);
+        complete(replies, wake.as_ref());
         samples.push((store.sync_ns, store.sync_end, installed, Instant::now(), timings));
     }
     let Some(first) = samples.first() else { return };

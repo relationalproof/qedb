@@ -390,6 +390,8 @@ fn main() {
     }
     let db = if policy == "pipeline-adaptive" {
         writer.into_adaptive_pipeline(4, 250)
+    } else if policy == "pipeline-parallel" {
+        writer.into_pipelined_with_parallel_replies(4)
     } else if pipeline {
         writer.into_pipelined(4)
     } else if policy == "adaptive" {

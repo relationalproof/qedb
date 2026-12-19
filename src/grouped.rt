@@ -77,6 +77,11 @@ impl Reply {
         (Reply(Some(completion.clone())), Receipt(completion))
     }
 
+    fn defer(mut self, result: DbResult<()>) -> Option<Arc<Completion>> {
+        let completion = self.0.take().unwrap();
+        completion.store(result).then_some(completion)
+    }
+
     fn send(mut self, result: DbResult<()>) {
         self.0.take().unwrap().finish(result);
     }
@@ -127,7 +132,7 @@ impl Writer {
     }
 
     pub fn into_adaptive(self, limit: usize, max_wait_us: usize) -> DbResult<GroupedWriter> {
-        self.start_grouped(limit, max_wait_us, false)
+        self.start_grouped(limit, max_wait_us, None)
     }
 
     // One group may be prepared while the preceding group syncs.
@@ -141,14 +146,19 @@ impl Writer {
         limit: usize,
         max_wait_us: usize,
     ) -> DbResult<GroupedWriter> {
-        self.start_grouped(limit, max_wait_us, true)
+        self.start_grouped(limit, max_wait_us, Some(pipeline::Delivery::Publisher))
+    }
+
+    // Opt in when waking many writers dominates the cost of a sync.
+    pub fn into_pipelined_with_parallel_replies(self, limit: usize) -> DbResult<GroupedWriter> {
+        self.start_grouped(limit, 0, Some(pipeline::Delivery::Parallel))
     }
 
     fn start_grouped(
         mut self,
         limit: usize,
         max_wait_us: usize,
-        pipelined: bool,
+        pipeline: Option<pipeline::Delivery>,
     ) -> DbResult<GroupedWriter> {
         if max_wait_us > 1000 {
             return Err("maximum group wait exceeds 1000 microseconds");
@@ -177,8 +187,9 @@ impl Writer {
         let published = view.clone();
         let (queue, rx) = queue::bounded(limit);
         let mut foreground = None;
-        let (worker, publisher) = if pipelined {
-            let (worker, publisher) = pipeline::start(self, rx, published, limit, max_wait_us)?;
+        let (worker, publisher) = if let Some(delivery) = pipeline {
+            let (worker, publisher) =
+                pipeline::start(self, rx, published, limit, max_wait_us, delivery)?;
             (worker, Some(publisher))
         } else if max_wait_us == 0 {
             let initial = Arc::new(Foreground {

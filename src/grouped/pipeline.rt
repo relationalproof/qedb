@@ -35,12 +35,18 @@ struct Group {
     replies: Vec<(Request, DbResult<()>)>,
 }
 
+pub(super) enum Delivery {
+    Publisher,
+    Parallel,
+}
+
 pub(super) fn start(
     mut writer: Writer,
     requests: Inbox,
     view: Published,
     limit: usize,
     cap: usize,
+    delivery: Delivery,
 ) -> DbResult<(thread::JoinHandle<()>, thread::JoinHandle<()>)> {
     let store = writer.log.as_mut().ok_or(CLOSED)?.stage()?;
     // A readiness token allows one handoff. Disconnecting on sync
@@ -49,16 +55,19 @@ pub(super) fn start(
     let (send, groups) = mpsc::sync_channel(0);
     let publisher = thread::Builder::new()
         .spawn(move || {
-            let (wake, pending) = mpsc::sync_channel::<Signals>(0);
-            let helper = thread::Builder::new().spawn(move || {
-                while let Ok(signals) = pending.recv() {
-                    drop(signals);
+            if matches!(delivery, Delivery::Parallel) && limit >= 4 {
+                let (wake, pending) = mpsc::sync_channel::<Signals>(0);
+                if let Ok(helper) = thread::Builder::new().spawn(move || {
+                    while let Ok(signals) = pending.recv() {
+                        drop(signals);
+                    }
+                }) {
+                    publish(store, view, ready, groups, cap, Some(wake));
+                    let _ = helper.join();
+                    return;
                 }
-            });
-            publish(store, view, ready, groups, cap, wake);
-            if let Ok(handle) = helper {
-                let _ = handle.join();
             }
+            publish(store, view, ready, groups, cap, None);
         })
         .map_err(|_| "cannot start WAL publisher")?;
     let worker =
@@ -130,14 +139,13 @@ impl Drop for Signals {
     }
 }
 
-fn complete(replies: Vec<(Request, DbResult<()>)>, wake: &SyncSender<Signals>) {
+fn complete(replies: Vec<(Request, DbResult<()>)>, wake: Option<&SyncSender<Signals>>) {
     let mut replies = replies.into_iter();
-    if replies.len() >= 4 {
+    if let Some(wake) = wake.filter(|_| replies.len() >= 4) {
         let count = replies.len() / 2;
         let mut signals = Signals(Vec::new());
-        for (mut req, result) in replies.by_ref().take(count) {
-            let completion = req.reply.0.take().unwrap();
-            if completion.store(result) {
+        for (req, result) in replies.by_ref().take(count) {
+            if let Some(completion) = req.reply.defer(result) {
                 signals.0.push(completion);
             }
         }
@@ -158,7 +166,7 @@ fn publish(
     ready: SyncSender<Option<Window>>,
     groups: Receiver<Group>,
     cap: usize,
-    wake: SyncSender<Signals>,
+    wake: Option<SyncSender<Signals>>,
 ) {
     let mut window = None;
     while ready.send(window.take()).is_ok() {
@@ -201,6 +209,6 @@ fn publish(
                 });
             }
         }
-        complete(replies, &wake);
+        complete(replies, wake.as_ref());
     }
 }

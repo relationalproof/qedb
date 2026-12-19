@@ -259,16 +259,26 @@ of the first two syncs is failed in turn in separate runs. The test
 checks receipts and reopens the file to exclude every later edit.
 It runs on all five formats with indexed and compact tree readers.
 The same failure schedule covers the adaptive pipeline with an index.
-Another 20 schedules close admission while a partial successor is
+The optional parallel reply mode repeats the indexed pipeline schedules.
+Another 30 schedules close admission while a partial successor is
 waiting. They require shutdown to drain that group on success, resolve
 all pending receipts on failure and preserve the expected rows after
-reopen across both pipeline policies and all five formats.
-A further 20 schedules start five concurrent waiters across two groups.
+reopen across all three pipeline policies and all five formats.
+
+A further 30 schedules start five concurrent waiters across two groups.
 The test build reports each registration before the parent releases
 the second sync. Four results must arrive after that sync, including
 the specific duplicate and overflow errors. The fifth must wait for
 the third sync. A failed second sync must reject all five and keep
-the third group's key out of the reopened file.
+the third group's key out of the reopened file. The second group's
+four waiters must all see the I/O error. The successor must receive
+the closed-writer error.
+
+Ten more schedules force either a handoff to the notification thread
+or a rejected handoff to a busy receiver, once per file format. Each
+requires two pending wakeups on the first half of the group. Only the
+test build forces delivery paths. The ordinary writer tests exercise
+the mode at limits of 1, 3, 4, 8 and 65,536, including the small-group fallback.
 
 While sync is paused, the gate checks that the public group count has
 not advanced. A failed publication closes both reads and counter queries.

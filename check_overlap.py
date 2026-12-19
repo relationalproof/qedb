@@ -156,6 +156,11 @@ def embedded_test(package):
     # previous publication is exactly one cap old. A timed receive
     # reports the attempt without depending on timer precision.
     for anchor, replacement in [
+        ("        if send\n            .send(Group {", """        if early && std::env::var("QEDB_ADMISSION_GATE").is_ok() {
+            eprintln!("offered");
+        }
+        if send
+            .send(Group {"""),
         ("let mut older = 0;", """let mut older = 0;
     let bursts = std::env::var("QEDB_BURSTS").is_ok();
     let mut round = 0;"""),
@@ -407,13 +412,13 @@ def shared_gate(exe, test, tmp, policy, fail):
     assert actual in (("0|0\n", "0|2\n") if fail else ("0|32\n",))
 
 
-def parked_producer(exe, test, tmp, policy, mode, fail):
+def parked_producer(exe, test, tmp, policy, mode, action):
     db, gate = tmp / "data", str(tmp / "admission")
     cli = [exe, "--db", db, "--wal-delta", "--check"]
     subprocess.run(cli, input=CREATE+";INSERT INTO kv VALUES(0,0);", text=True, check=True)
     size = db.stat().st_size
     env = dict(os.environ, QEDB_QUEUE_GATE=gate, QEDB_SYNC_GATE=gate, QEDB_ADMISSION_GATE=gate)
-    cmd = [test, db, "delta", "fail" if fail else "ok", mode, policy]
+    cmd = [test, db, "delta", action, mode, policy]
     with socket.socket(socket.AF_UNIX) as listener:
         listener.settimeout(10)
         listener.bind(gate)
@@ -435,21 +440,33 @@ def parked_producer(exe, test, tmp, policy, mode, fail):
                         head.sendall(b"Y")
                         with closing(listener.accept()[0]) as first:
                             assert db.stat().st_size == size + 4096
-                            first.sendall(b"Y")
-                        with closing(listener.accept()[0]) as second:
-                            # The entire second publication reached sync
-                            # while the producer was still inside submit.
-                            assert db.stat().st_size == size + 8192
+                            if policy in ("pipeline", "parallel"):
+                                # Freeze and offer both full groups while the
+                                # publisher is still blocked on the first sync.
+                                for _ in range(2):
+                                    expect(b"staged", child.stderr)
+                                    expect(b"offered", child.stderr)
+                                assert db.stat().st_size == size + 4096
+                            first.sendall(b"N" if action == "fail-first" else b"Y")
+                        if action == "fail-first":
                             parked.sendall(b"Y")
-                            expect(b"prefix")
-                            child.stdin.write(b"go\n")
-                            second.sendall(b"N" if fail else b"Y")
+                        else:
+                            with closing(listener.accept()[0]) as second:
+                                # The entire second publication reached sync
+                                # while the producer was still inside submit.
+                                assert db.stat().st_size == size + 8192
+                                parked.sendall(b"Y")
+                                expect(b"prefix")
+                                child.stdin.write(b"go\n")
+                                second.sendall(b"N" if action == "fail" else b"Y")
                 expect(b"done")
                 assert child.wait(10) == 0
             finally:
                 if child.poll() is None:
                     child.kill()
-    allowed = (5, 75) if fail else (75,)
+    if action == "fail-first":
+        assert db.stat().st_size == size + 4096
+    allowed = {"fail-first": (0, 5), "fail": (5, 75), "ok": (75,)}[action]
     assert subprocess.check_output(cli, input=SCAN, text=True) in [f"0|{v}\n" for v in allowed]
 
 
@@ -806,9 +823,12 @@ if __name__ == "__main__":
             for fail in (False, True):
                 with tempfile.TemporaryDirectory() as tmp:
                     shared_gate(Path(sys.argv[1]).resolve(), grouped, Path(tmp), policy, fail)
-                for mode in ("parked-batch", "parked-group"):
+            actions = ("ok", "fail", "fail-first") if policy in ("pipeline", "parallel") else ("ok", "fail")
+            for mode in ("parked-batch", "parked-group"):
+                for action in actions:
                     with tempfile.TemporaryDirectory() as tmp:
-                        parked_producer(Path(sys.argv[1]).resolve(), grouped, Path(tmp), policy, mode, fail)
+                        parked_producer(Path(sys.argv[1]).resolve(), grouped, Path(tmp), policy, mode, action)
+        print("PASS full successor offered during sync, discarded on failure without file growth")
         print("PASS two full queue laps, parked producer, receipt outcomes, failed sync and reopen")
         print("PASS group reservation across ticket wrap, blocked admission, visibility and sync failure")
         for policy in ("immediate", "pipeline", "adaptive-pipeline", "parallel"):

@@ -49,8 +49,9 @@ pub(super) fn start(
     delivery: Delivery,
 ) -> DbResult<(thread::JoinHandle<()>, thread::JoinHandle<()>)> {
     let store = writer.log.as_mut().ok_or(CLOSED)?.stage()?;
-    // A readiness token allows one handoff. Disconnecting on sync
-    // failure prevents even a completely prepared successor from writing.
+    // Send one token before each receive. The group channel must stay
+    // unbuffered: only the publisher can accept a prepared successor,
+    // and only after the previous publication succeeded.
     let (ready, permit) = mpsc::sync_channel(1);
     let (send, groups) = mpsc::sync_channel(0);
     let publisher = thread::Builder::new()
@@ -71,7 +72,7 @@ pub(super) fn start(
         })
         .map_err(|_| "cannot start WAL publisher")?;
     let worker =
-        thread::Builder::new().spawn(move || prepare(writer, requests, limit, permit, send));
+        thread::Builder::new().spawn(move || prepare(writer, requests, limit, cap != 0, permit, send));
     match worker {
         Ok(handle) => Ok((handle, publisher)),
         Err(_) => {
@@ -85,6 +86,7 @@ fn prepare(
     mut writer: Writer,
     mut requests: Inbox,
     limit: usize,
+    adaptive: bool,
     permit: Receiver<Option<Window>>,
     send: SyncSender<Group>,
 ) {
@@ -94,6 +96,7 @@ fn prepare(
         let mut pages = Publication::default();
         let mut replies = Vec::new();
         let mut next = Some(first);
+        let mut early = false;
         // Drain available work while the publisher syncs. After handoff
         // permission, drain again and optionally wait for stragglers.
         for pass in 0..2 {
@@ -101,6 +104,12 @@ fn prepare(
             let window = if pass == 0 {
                 None
             } else {
+                // No spare slots or adaptive history to update. Offer the
+                // frozen group directly instead of waking up to send it.
+                if !adaptive && replies.len() == limit {
+                    early = true;
+                    break;
+                }
                 let Ok(grant) = permit.recv() else { return };
                 // Only consecutive, live publication windows train the
                 // target. A recordless group or an idle gap resets it.
@@ -140,6 +149,11 @@ fn prepare(
             })
             .is_err()
         {
+            return;
+        }
+        // A successful rendezvous implies this token was already sent.
+        // Consume it before considering the next (possibly partial) group.
+        if early && permit.recv().is_err() {
             return;
         }
     }

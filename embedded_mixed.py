@@ -103,7 +103,7 @@ def main():
     parser.add_argument("--prior-inline", type=Path,
                         help="compare prior QI06 in immediate mode and, with --pipelined, pipeline mode")
     parser.add_argument("--prior-adaptive", action="store_true",
-                        help="also apply the adaptive wait cap to --prior and --prior-inline")
+                        help="also apply the wait cap to prior builds, including the prior QI06 pipeline")
     parser.add_argument("--prior-compact", action="append", type=Path, default=[],
                         help="also measure this prior mixed executable in compact mode, repeatable")
     parser.add_argument("--compact", action="store_true", help="compare column compression and time both native opens")
@@ -177,6 +177,8 @@ def main():
                 engines["Prior inline pipeline"] = ([args.prior_inline.resolve()], "inline")
             if args.adaptive_us:
                 engines["Inline adaptive pipeline"] = ([MIXED], "inline")
+                if args.prior_adaptive and args.prior_inline:
+                    engines["Prior inline adaptive pipeline"] = ([args.prior_inline.resolve()], "inline")
     if args.serial:
         engines["Serial"] = ([MIXED], "native")
     with tempfile.TemporaryDirectory(dir=BUILD) as tmp:
@@ -214,7 +216,8 @@ def main():
                                 invocation.append("pipeline")
                             if name == "Indexed":
                                 invocation.append("index")
-                            if name in ("Adaptive pipeline", "Inline adaptive pipeline"):
+                            if name in ("Adaptive pipeline", "Inline adaptive pipeline",
+                                        "Prior inline adaptive pipeline"):
                                 invocation.extend(["adaptive-pipeline", str(args.adaptive_us)])
                             if name in ("Adaptive", "Prior adaptive", "Inline adaptive", "Prior inline adaptive"):
                                 invocation.extend(["adaptive", str(args.adaptive_us)])

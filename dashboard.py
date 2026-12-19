@@ -202,6 +202,8 @@ def study(path, label, revision):
                 metrics["open"] = summary([r["open_ns"] for r in opens], repeats)
             if name == "Adaptive":
                 name = f"Adaptive {data['adaptive_us']} µs"
+            elif name == "Prior inline adaptive pipeline":
+                name = "Prior QI06 adaptive pipeline " + data["prior_inline"].removeprefix("mixed-")
             elif name == "Prior inline pipeline":
                 name = "Prior QI06 pipeline " + data["prior_inline"].removeprefix("mixed-")
             elif name == "Prior inline adaptive":

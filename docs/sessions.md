@@ -34,6 +34,27 @@ Any client can stop the service with `SHUTDOWN`. Socket mode is 0600.
 Use this experimental interface only with trusted clients. A crash may
 leave a socket path behind. Startup refuses to overwrite an existing path.
 
+## Group commit
+
+Use `--serve SOCKET --group-commit N` to let up to N commit requests from
+independent sessions share one publication. The default is one. With N
+above one, the coordinator drains queued requests. Optionally add
+`--group-wait-us W` to spend up to W microseconds waiting for more arrivals
+after the first request. The default wait is zero. A lone request will
+finish without waiting for a full group. The wait budget excludes disk I/O.
+
+The coordinator checks conflicts in queue order, including changes accepted
+earlier in the same group. Each accepted transaction retains its own marker
+or delta record. Readers see the previous snapshot until publication
+succeeds. No success is sent before the file sync. On storage failure the
+service exits. Reopen and check the outcome of unacknowledged requests.
+
+The local control command `STATS` returns `writes|groups` since startup.
+Writes count accepted nonempty write sets, including no-op updates. Groups
+count publications containing accepted requests. These are logical counts,
+not measurements of physical device flushes. A group with no dirty pages
+can complete without a disk sync.
+
 ## Isolation
 
 BEGIN pins the current page versions. Each session reads its own changes

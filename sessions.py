@@ -48,7 +48,7 @@ class Client:
 
 
 @contextlib.contextmanager
-def server(exe, db, *flags, clients=2, preexec_fn=None):
+def server(exe, db, *flags, clients=2, preexec_fn=None, expected_error=None):
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp) / "sessions"
         proc = subprocess.Popen([exe, "--db", db, "--serve", path, *flags],
@@ -83,8 +83,10 @@ def server(exe, db, *flags, clients=2, preexec_fn=None):
                 proc.wait()
             errors = proc.stderr.read()
             proc.stderr.close()
-            if errors:
-                print(errors.decode(), file=sys.stderr)
+            if expected_error:
+                assert expected_error in errors, errors
+            elif errors:
+                raise RuntimeError(errors.decode())
 
 
 def reject(c, sql, message):
@@ -161,9 +163,82 @@ def isolation(exe, db, *flags):
     print("PASS session snapshots, disjoint edits, ABA conflicts, atomic abort, disconnect and reopen", *flags)
 
 
+def grouped(exe, db):
+    import resource
+    import signal
+
+    flags = ("--wal-delta", "--group-commit", "4", "--group-wait-us", "250000")
+    cmds = [exe, "--db", db, "--wal-delta"]
+    seed = CREATE + ";" + "".join(f"INSERT INTO kv VALUES({i},0);" for i in range(4))
+    subprocess.run(cmds, input=seed, text=True, check=True)
+    base = db.stat().st_size
+    with server(exe, db, *flags, clients=5) as (clients, proc, path):
+        writers, reader = clients[:4], clients[4]
+        reader.execute("BEGIN")
+        for i, c in enumerate(writers):
+            c.execute("BEGIN")
+            c.execute(f"UPDATE kv SET value={i+1} WHERE id={i}")
+        for c in writers:
+            c.send("COMMIT")
+        for c in writers:
+            assert c.receive() == ""
+        # One packed frame and one publication across four sockets.
+        assert reader.execute("STATS") == "4|1\n"
+        assert db.stat().st_size == base + 4096
+        assert reader.execute("SELECT SUM(value) FROM kv") == "0\n"
+        reader.execute("COMMIT")
+        assert reader.execute("SELECT SUM(value) FROM kv") == "10\n"
+        # Two racing transactions target each key. Validate against earlier
+        # accepted requests inside the same group before any are made visible.
+        for i, c in enumerate(writers):
+            c.execute("BEGIN")
+            c.execute(f"UPDATE kv SET value=55 WHERE id={i//2}")
+        for c in writers:
+            c.send("COMMIT")
+        replies = []
+        for c in writers:
+            try:
+                replies.append(c.receive())
+            except SqlError as err:
+                replies.append(str(err))
+        for pair in [replies[:2], replies[2:]]:
+            assert sorted(pair) == ["", "write conflict"], replies
+        assert reader.execute("STATS") == "6|2\n"
+        # An isolated writer must get its response without filling the group.
+        reader.execute("UPDATE kv SET value=56 WHERE id=1")
+        assert reader.execute("STATS") == "7|3\n"
+        expected = "0|55\n1|56\n2|3\n3|4\n"
+        assert reader.execute(SCAN) == expected
+        # Process death after OK must leave every acknowledged write readable.
+        proc.kill()
+        proc.wait(5)
+    assert subprocess.check_output(cmds, input=SCAN, text=True) == expected
+
+    limit = db.stat().st_size + 64
+
+    def stop_after_prefix():
+        signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+        resource.setrlimit(resource.RLIMIT_FSIZE, (limit, limit))
+
+    with server(exe, db, *flags, clients=4, preexec_fn=stop_after_prefix,
+                expected_error=b"QEDB I/O error") as (clients, proc, _):
+        for i, c in enumerate(clients):
+            c.send(f"UPDATE kv SET value=999 WHERE id={i}")
+        assert proc.wait(5) == 1
+        for c in clients:
+            try:
+                c.receive()
+            except (EOFError, ConnectionResetError, SqlError):
+                continue
+            raise AssertionError("acknowledged a failed append")
+    assert subprocess.check_output(cmds, input=SCAN, text=True) == expected
+    print("PASS cross-session groups, same-group conflicts, timeout, death after OK and failed group")
+
+
 if __name__ == "__main__":
     if not __debug__:
         raise RuntimeError("session tests require assertions")
     with tempfile.TemporaryDirectory() as tmp:
+        grouped(Path(sys.argv[1]).resolve(), Path(tmp) / "groups")
         for i, mode in enumerate([(), ("--wal",), ("--wal-delta",)]):
             isolation(Path(sys.argv[1]).resolve(), Path(tmp) / str(i), *mode)

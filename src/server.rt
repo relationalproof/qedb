@@ -15,6 +15,7 @@ use std::sync::{
     mpsc::{self, Receiver, Sender},
 };
 use std::thread;
+use std::time::{Duration, Instant};
 
 type Sql = Statement<i64>;
 type Shared = Arc<Mutex<View>>;
@@ -23,6 +24,7 @@ const IO: &str = "session I/O error";
 const CONFLICT: &str = "write conflict";
 
 struct View {
+    groups: usize,
     version: usize,
     pages: Pager,
     readers: Arc<()>,
@@ -153,6 +155,14 @@ fn session(
             return Ok(());
         }
         let text = line.trim_ascii();
+        if text == "STATS" {
+            let (version, groups) = {
+                let view = shared.lock().map_err(|_| CLOSED)?;
+                (view.version, view.groups)
+            };
+            writeln!(stream, "{}|{}\nOK", version, groups).map_err(|_| IO)?;
+            continue;
+        }
         if text == "SHUTDOWN" {
             return queue.send(Message::Stop(stream)).map_err(|_| CLOSED);
         }
@@ -237,6 +247,7 @@ impl Coordinator {
         let mut view = self.shared.lock().map_err(|_| CLOSED)?;
         view.pages = self.db.rows.pager.clone();
         view.version = self.version;
+        view.groups += 1;
         // No earlier snapshot can submit after the last lease disappears.
         if Arc::strong_count(&view.readers) == 1 {
             self.keys.clear();
@@ -244,28 +255,61 @@ impl Coordinator {
         Ok(())
     }
 
-    fn serve(&mut self, receiver: Receiver<Message>) -> DbResult<()> {
+    fn serve(&mut self, receiver: Receiver<Message>, limit: usize, wait: Duration) -> DbResult<()> {
         loop {
-            match receiver.recv().map_err(|_| CLOSED)? {
-                Message::Commit(request) => {
-                    let result = self.install(&request)?;
-                    drop(request.stamp);
-                    if result.is_ok() {
-                        self.publish()?;
+            let mut message = receiver.recv().map_err(|_| CLOSED)?;
+            let started = Instant::now();
+            let mut replies = Vec::new();
+            let mut stop = None;
+            let prior = self.version;
+            loop {
+                match message {
+                    Message::Commit(request) => {
+                        let result = self.install(&request)?;
+                        replies.push((request.reply, result));
                     }
-                    let _ = request.reply.send(result);
+                    Message::Stop(socket) => {
+                        stop = Some(socket);
+                        break;
+                    }
                 }
-                Message::Stop(mut socket) => {
-                    let _ = socket.write_all(b"OK\n");
-                    return Ok(());
+                if replies.len() >= limit {
+                    break;
                 }
+                // Drain queued work immediately. Never restart the deadline
+                // on each arrival, or a slow stream could starve a waiter.
+                let elapsed = started.elapsed();
+                message = if elapsed >= wait {
+                    match receiver.try_recv() {
+                        Ok(m) => m,
+                        Err(_) => break,
+                    }
+                } else {
+                    match receiver.recv_timeout(wait - elapsed) {
+                        Ok(m) => m,
+                        Err(_) => break,
+                    }
+                };
+            }
+            // A failed sync terminates the service. No successful response
+            // or new reader snapshot can escape before the publication.
+            if self.version != prior {
+                self.publish()?;
+            }
+            for (reply, result) in replies {
+                let _ = reply.send(result);
+            }
+            if let Some(mut socket) = stop {
+                let _ = socket.write_all(b"OK\n");
+                return Ok(());
             }
         }
     }
 }
 
-pub fn run(db: Database, path: &str, check: bool) -> DbResult<()> {
+pub fn run(db: Database, path: &str, check: bool, limit: usize, wait_us: u64) -> DbResult<()> {
     let shared = Arc::new(Mutex::new(View {
+        groups: 0,
         version: 0,
         pages: db.rows.pager.clone(),
         readers: Arc::new(()),
@@ -291,7 +335,7 @@ pub fn run(db: Database, path: &str, check: bool) -> DbResult<()> {
             });
         }
     });
-    let result = coordinator.serve(receiver);
+    let result = coordinator.serve(receiver, limit, Duration::from_micros(wait_us));
     if let Ok(named) = fs::symlink_metadata(path) {
         if named.dev() == bound.dev() && named.ino() == bound.ino() {
             let _ = fs::remove_file(path);

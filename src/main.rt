@@ -139,6 +139,7 @@ fn run() -> DbResult<()> {
     let mut native = None;
     let mut serve = None;
     let mut group_size = None;
+    let mut wait_us = None;
     let mut export = None;
     let mut check = false;
     let mut prepared = false;
@@ -188,6 +189,9 @@ fn run() -> DbResult<()> {
                 }
                 threshold = Some(n);
             }
+            "--group-wait-us" if wait_us.is_none() => {
+                wait_us = Some(path.parse::<u64>().map_err(|_| "invalid group wait")?);
+            }
             "--group-commit" if group_size.is_none() => {
                 let n = path
                     .parse::<usize>()
@@ -216,10 +220,12 @@ fn run() -> DbResult<()> {
             || checkpoint
             || threshold.is_some()
             || export.is_some()
-            || prepared
-            || group_size.is_some())
+            || prepared)
     {
         return Err("--serve requires --db with optional WAL format and --check");
+    }
+    if wait_us.is_some() && (serve.is_none() || group_size.unwrap_or(1) <= 1) {
+        return Err("--group-wait-us requires --serve and --group-commit greater than one");
     }
     if db.read_only
         && (native.is_none() || checkpoint || threshold.is_some() || group_size.is_some())
@@ -232,7 +238,12 @@ fn run() -> DbResult<()> {
     if let Some(path) = &native {
         let (store, pager) = Store::open(
             path,
-            group_size.unwrap_or(1),
+            // The coordinator controls the only publication barrier in server mode.
+            if serve.is_some() {
+                usize::MAX
+            } else {
+                group_size.unwrap_or(1)
+            },
             format,
             checkpoint,
             db.read_only,
@@ -252,7 +263,13 @@ fn run() -> DbResult<()> {
     }
     db.rows.validate()?;
     if let Some(path) = serve {
-        return server::run(db, &path, check);
+        return server::run(
+            db,
+            &path,
+            check,
+            group_size.unwrap_or(1),
+            wait_us.unwrap_or(0),
+        );
     }
     let mut text = String::new();
     io::stdin().read_to_string(&mut text).map_err(|_| "stdin")?;

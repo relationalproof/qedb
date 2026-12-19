@@ -32,6 +32,12 @@ Commit the samples, manifest and refreshed dashboard together.
 
 ## Studies
 
+The [multi-frame WAL study](multi-frame.md) compares QEDB with SQLite
+and Turso on Btrfs. In **Mixed**, choose 128 per round and a limit of
+169, 1,024 or 2,048. **Writes** compares matched transactions with
+169, 1,024 or 2,048 increments per commit. The study also traces
+sync calls across the 32-frame buffer boundary.
+
 The [full pipeline study](full-pipeline.md) separates WAL handoff
 costs from the impact of the publication limit on Btrfs. In **Mixed**,
 choose 32 transactions per round on disk. Compare eight producers at

@@ -116,6 +116,14 @@ file in a browser to compare throughput, write latency and group sizes
 across runs. The [benchmark index](results/README.md) includes the
 commands for adding local measurements.
 
+In the [multi-frame WAL study](results/multi-frame.md), 32 producers
+submitted 128 increments per round with a 2,048-update limit on Btrfs.
+QEDB `submit_group` reached **259,049** and **273,586 updates/s** in
+two runs. SQLite reached 220,612 and 247,569, Turso 159,026 and
+195,325. QEDB isolates each increment. The SQL controls commit one or
+more whole rounds together. The study also compares a single caller
+using identical transaction boundaries across engines.
+
 The [WAL pipeline study](results/full-pipeline.md) found that with
 eight producers submitting 32 independent increments per round on
 Btrfs, raising the QD04 publication limit from 48 to 160 increased

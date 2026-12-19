@@ -21,6 +21,8 @@ pub struct Store {
     blocks: usize,
     active: usize,
     legacy: bool,
+    group_size: usize,
+    pending: usize,
 }
 
 fn put(bytes: &mut [u8], at: usize, n: usize) {
@@ -73,7 +75,7 @@ fn seek(file: &mut File, block: usize) -> DbResult<()> {
 }
 
 impl Store {
-    pub fn open(path: &str) -> DbResult<(Self, Pager)> {
+    pub fn open(path: &str, group_size: usize) -> DbResult<(Self, Pager)> {
         let mut file = OpenOptions::new()
             .read(true)
             .write(true)
@@ -185,6 +187,8 @@ impl Store {
                 blocks,
                 active,
                 legacy,
+                group_size,
+                pending: 0,
             },
             Pager::from_pages(root, pages),
         ))
@@ -193,6 +197,7 @@ impl Store {
     fn write(
         &mut self,
         bytes: &mut [u8],
+        block: usize,
         kind: usize,
         id: usize,
         next: usize,
@@ -203,11 +208,10 @@ impl Store {
         put(bytes, 8, id);
         put(bytes, 12, next);
         put(bytes, 16, count);
-        put(bytes, 20, self.blocks);
+        put(bytes, 20, block);
         let sum = checksum(bytes);
         bytes[24..32].copy_from_slice(&sum.to_le_bytes());
         self.file.write_all(bytes).map_err(|_| IO)?;
-        self.blocks += 1;
         Ok(())
     }
 
@@ -221,6 +225,7 @@ impl Store {
         // Overwrite any incomplete tail without touching the committed prefix.
         seek(&mut self.file, 2 + self.blocks)?;
         let mut buf = vec![0; BLOCK];
+        let mut block = self.blocks;
         for &id in dirty {
             let page = &pages[id];
             let kind = if page.unused() {
@@ -239,10 +244,27 @@ impl Store {
                 buf[at..at + 8].copy_from_slice(&k.to_le_bytes());
                 buf[at + 8..at + 16].copy_from_slice(&v.to_le_bytes());
             }
-            self.write(&mut buf, kind, id, page.next, page.entries.len())?;
+            self.write(&mut buf, block, kind, id, page.next, page.entries.len())?;
+            block += 1;
         }
         buf.fill(0);
-        self.write(&mut buf, COMMIT, root, pages.len(), dirty.len())?;
+        self.write(&mut buf, block, COMMIT, root, pages.len(), dirty.len())?;
+        // Only a complete marker advances the publishable prefix. An append
+        // failure must leave the previous complete transactions publishable.
+        self.blocks = block + 1;
+        self.pending += 1;
+        if self.pending >= self.group_size {
+            self.publish()?;
+        }
+        Ok(())
+    }
+
+    pub fn publish(&mut self) -> DbResult<()> {
+        if self.pending == 0 {
+            return Ok(());
+        }
+        // The CLI exits on I/O errors. Never retry a failed sync on exit.
+        self.pending = 0;
         self.file.sync_all().map_err(|_| IO)?;
         let target = 1 - self.active;
         seek(&mut self.file, target)?;

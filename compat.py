@@ -129,19 +129,22 @@ def check(exe, statements, expected_status):
         expected = oracle(sql_db, statements)
         if expected[0] != expected_status:
             raise ValueError(f"invalid oracle fixture {statements}")
-        for cmd in (engine, disk):
+        grouped = engine + ["--db", Path(tmp) / "group.qedb", "--group-commit", "8"]
+        for cmd in (engine, disk, grouped):
             actual = execute(cmd, statements)
             if actual != expected:
                 raise ValueError(f"{cmd}: expected {expected!r}, got {actual!r}")
         # A batch can end in the middle of a transaction, or after an error.
         # Closing both connections must expose exactly the same committed state.
-        if execute(disk, (SCAN,)) != oracle(sql_db, (SCAN,)):
-            raise ValueError("different state after reopen")
+        committed = oracle(sql_db, (SCAN,))
+        for cmd in (disk, grouped):
+            if execute(cmd, (SCAN,)) != committed:
+                raise ValueError(f"{cmd}: different state after reopen")
 
 
 def main():
     exe = Path(sys.argv[1]).resolve()
-    print(f"SQLite {sqlite3.sqlite_version} differential cases (memory, disk, reopen)")
+    print(f"SQLite {sqlite3.sqlite_version} differential cases (memory, disk, grouped disk, reopen)")
     total = passed = 0
     for group, cases in {**CASES, "errors": ERRORS}.items():
         count = 0

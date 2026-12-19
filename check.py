@@ -212,6 +212,49 @@ def test_publication(folder):
     print("PASS interrupted page and commit header writes, subsequent commit")
 
 
+def test_group_commit(folder):
+    db = folder / "group.qedb"
+    args = ("--db", db)
+    for invalid in ["0", "-2", "NaN"]:
+        run(CREATE, *args, "--group-commit", invalid, fail=True)
+    run(CREATE, "--group-commit", "3", fail=True)
+    assert not db.exists()
+    run(CREATE, *args)
+    old = db.read_bytes()
+
+    def heads(data):
+        return tuple(int.from_bytes(data[i+8:i+12], "little") for i in (0, 4096))
+
+    inserts = [f"BEGIN;INSERT INTO kv VALUES({i},{i});COMMIT;" for i in range(5)]
+    run("".join(inserts), *args, "--group-commit", "3")
+    new = db.read_bytes()
+    # The second header covers the last two commits published at EOF.
+    assert heads(old) == (0, 2) and heads(new) == (8, 12)
+    all_rows = display((i, i) for i in range(5))
+    first_group = display((i, i) for i in range(3))
+    assert run(SCAN, *args) == all_rows
+    # Interrupt publication after appending both groups. A torn header
+    # leaves exactly the first group visible, never a subset of the second.
+    for size in range(33):
+        end = 4096 + size
+        db.write_bytes(new[:end] + old[end:8192] + new[8192:])
+        assert run(SCAN, *args) in (first_group, all_rows)
+    db.write_bytes(old)
+    # SELECT is a publication boundary. A later syntax error must flush
+    # completed writes without leaking an in-progress transaction.
+    run("".join(inserts[:2]) + SCAN + "".join(inserts[2:]) +
+        "BEGIN;DELETE FROM kv WHERE id=3;BROKEN;", *args, "--group-commit", "8", fail=True)
+    assert heads(db.read_bytes()) == (6, 12)
+    assert run(SCAN, *args) == all_rows
+    db.write_bytes(old)
+    run("".join(inserts), *args, "--group-commit", "1")
+    single = db.read_bytes()
+    db.write_bytes(old)
+    run("".join(inserts), *args)
+    assert db.read_bytes() == single
+    print("PASS grouped commits, read barriers, partial groups, syntax errors and torn publication")
+
+
 def test_write_failure(folder):
     # Let the OS cut off the page or marker append in the writer process.
     # A short write followed by EFBIG must fail the commit and leave the
@@ -220,13 +263,12 @@ def test_write_failure(folder):
     args = ("--db", db)
     run("BEGIN;" + CREATE + "INSERT INTO kv VALUES(1,7);COMMIT;", *args)
     old = db.read_bytes()
+    def restrict_writer():
+        signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+        resource.setrlimit(resource.RLIMIT_FSIZE, (limit, limit))
+
     for offset in (0, 2048, 4096, 8191):
         limit = len(old) + offset
-
-        def restrict_writer():
-            signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
-            resource.setrlimit(resource.RLIMIT_FSIZE, (limit, limit))
-
         db.write_bytes(old)
         result = subprocess.run([ENGINE, *args], input="BEGIN;UPDATE kv SET value=9 WHERE id=1;COMMIT;",
                                 text=True, capture_output=True, timeout=10, preexec_fn=restrict_writer)
@@ -236,6 +278,17 @@ def test_write_failure(folder):
         assert run(SCAN, *args) == "1|7\n"
         run("UPDATE kv SET value=11 WHERE id=1;", *args)
         assert run(SCAN, *args) == "1|11\n"
+    # Complete a pending update, then fail inside the next marker.
+    db.write_bytes(old)
+    limit = len(old) + 8192 + 4100
+    result = subprocess.run([ENGINE, *args, "--group-commit", "8"],
+                            input="UPDATE kv SET value=8 WHERE id=1;UPDATE kv SET value=9 WHERE id=1;",
+                            text=True, capture_output=True, timeout=10, preexec_fn=restrict_writer)
+    assert result.returncode == 1 and "I/O error" in result.stderr, result
+    assert db.stat().st_size == limit
+    assert run(SCAN, *args) == "1|8\n"
+    run("UPDATE kv SET value=10 WHERE id=1;", *args)
+    assert run(SCAN, *args) == "1|10\n"
     print("PASS OS-enforced short writes, failed commit and retry after reopen")
 
 
@@ -274,3 +327,4 @@ if __name__ == "__main__":
         test_churn(folder)
         test_publication(folder)
         test_write_failure(folder)
+        test_group_commit(folder)

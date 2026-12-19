@@ -59,6 +59,17 @@ one of two alternating checksummed headers and syncs again. Reopening replays
 the longest valid published prefix. Space usage grows with each write
 transaction. There is no log compaction or concurrent access yet.
 
+### Grouping commits within one batch
+
+The default synchronizes each write transaction. For a batch that can wait
+until completion for acknowledgement, `--db FILE --group-commit N` shares
+one pair of syncs across up to N write transactions. Each keeps a separate
+log marker. QEDB publishes the pending group before any SELECT, at batch
+end, or before reporting a subsequent SQL error. An unfinished transaction
+is still rolled back. After a crash an entire unpublished group may be lost.
+Use the default when each COMMIT must be independently durable. The option
+does not enable concurrent clients.
+
 Only use `--import` with a closed, checkpointed SQLite snapshot of the schema
 above using 4 KiB pages. QEDB does not read SQLite sidecar files. Export
 requires a fresh path. Use disposable data while recovery is experimental.

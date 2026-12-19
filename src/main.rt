@@ -20,6 +20,35 @@ struct Database {
 }
 
 impl Database {
+    fn publish(&mut self) -> DbResult<()> {
+        if let Some(file) = &mut self.store {
+            file.publish()?;
+        }
+        Ok(())
+    }
+
+    fn batch(
+        &mut self,
+        text: &str,
+        check: bool,
+        out: &mut io::BufWriter<io::Stdout>,
+    ) -> DbResult<()> {
+        for part in text.split(';') {
+            if !part.trim().is_empty() {
+                let statement = sql::parse(part)?;
+                // A read can expose prior commits outside the batch.
+                if let Statement::Select(_, _, _) = statement {
+                    self.publish()?;
+                }
+                self.execute(statement, out)?;
+                if check {
+                    self.rows.validate()?;
+                }
+            }
+        }
+        Ok(())
+    }
+
     fn execute(
         &mut self,
         statement: Statement,
@@ -77,6 +106,8 @@ fn run() -> DbResult<()> {
         rows: Rows::empty(),
         store: None,
     };
+    let mut native = None;
+    let mut group_size = None;
     let mut export = None;
     let mut check = false;
     let mut args = std::env::args().skip(1);
@@ -86,12 +117,17 @@ fn run() -> DbResult<()> {
             continue;
         }
         let path = args.next().ok_or("missing file path")?;
-        let unopened = db.store.is_none() && db.rows.pager.root == 0;
+        let unopened = native.is_none() && db.rows.pager.root == 0;
         match flag.as_str() {
-            "--db" if unopened => {
-                let (store, pager) = Store::open(&path)?;
-                db.store = Some(store);
-                db.rows = Rows { pager };
+            "--db" if unopened => native = Some(path),
+            "--group-commit" if group_size.is_none() => {
+                let n = path
+                    .parse::<usize>()
+                    .map_err(|_| "invalid commit group size")?;
+                if n == 0 {
+                    return Err("invalid commit group size");
+                }
+                group_size = Some(n);
             }
             "--import" if unopened => {
                 let bytes = std::fs::read(path).map_err(|_| "cannot read snapshot")?;
@@ -101,23 +137,26 @@ fn run() -> DbResult<()> {
             "--export" if export.is_none() => export = Some(path),
             _ => {
                 return Err(
-                    "usage: qedb [--db FILE | --import FILE] [--export NEW_FILE] [--check]",
+                    "usage: qedb [--db FILE [--group-commit N] | --import FILE] [--export NEW_FILE] [--check]",
                 );
             }
         }
+    }
+    if let Some(path) = native {
+        let (store, pager) = Store::open(&path, group_size.unwrap_or(1))?;
+        db.store = Some(store);
+        db.rows = Rows { pager };
+    } else if group_size.is_some() {
+        return Err("--group-commit requires --db");
     }
     db.rows.validate()?;
     let mut text = String::new();
     io::stdin().read_to_string(&mut text).map_err(|_| "stdin")?;
     let mut out = io::BufWriter::new(io::stdout());
-    for part in text.split(';') {
-        if !part.trim().is_empty() {
-            db.execute(sql::parse(part)?, &mut out)?;
-            if check {
-                db.rows.validate()?;
-            }
-        }
-    }
+    let result = db.batch(&text, check, &mut out);
+    // Even a failed SQL statement must preserve earlier completed commits.
+    db.publish()?;
+    result?;
     out.flush().map_err(|_| "stdout")?;
     // As with closing SQLite, discard any uncommitted changes.
     if db.rows.pager.active {

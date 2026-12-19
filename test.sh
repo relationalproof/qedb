@@ -5,3 +5,4 @@ cd "$(dirname "$0")"
 python3 check_proof.py
 python3 check.py ./bazel-bin/qedb
 python3 compat.py ./bazel-bin/qedb
+python3 sessions.py ./bazel-bin/qedb

@@ -4,6 +4,7 @@ mod disk;
 mod layout;
 mod pager;
 mod prepared;
+mod server;
 mod snapshot;
 mod sql;
 mod tree;
@@ -43,11 +44,11 @@ impl Database {
         Ok(())
     }
 
-    fn execute(
+    fn execute<W: Write>(
         &mut self,
         statement: Statement<i64>,
         check: bool,
-        out: &mut io::BufWriter<io::Stdout>,
+        out: &mut W,
     ) -> DbResult<()> {
         if self.read_only {
             match statement {
@@ -69,11 +70,7 @@ impl Database {
         Ok(())
     }
 
-    fn apply(
-        &mut self,
-        statement: Statement<i64>,
-        out: &mut io::BufWriter<io::Stdout>,
-    ) -> DbResult<()> {
+    fn apply<W: Write>(&mut self, statement: Statement<i64>, out: &mut W) -> DbResult<()> {
         let rows = &mut self.rows;
         match statement {
             Statement::Begin => return rows.pager.begin(),
@@ -140,6 +137,7 @@ fn run() -> DbResult<()> {
         read_only: false,
     };
     let mut native = None;
+    let mut serve = None;
     let mut group_size = None;
     let mut export = None;
     let mut check = false;
@@ -180,6 +178,7 @@ fn run() -> DbResult<()> {
         let unopened = native.is_none() && db.rows.pager.root == 0;
         match flag.as_str() {
             "--db" if unopened => native = Some(path),
+            "--serve" if serve.is_none() => serve = Some(path),
             "--auto-checkpoint" if threshold.is_none() => {
                 let n = path
                     .parse::<usize>()
@@ -206,10 +205,21 @@ fn run() -> DbResult<()> {
             "--export" if export.is_none() => export = Some(path),
             _ => {
                 return Err(
-                    "usage: qedb [--db FILE [--read-only] [--wal | --wal-delta] [--checkpoint | --auto-checkpoint N] [--group-commit N] | --import FILE] [--export NEW_FILE] [--check] [--prepared]",
+                    "usage: qedb [--db FILE [--read-only | --serve SOCKET] [--wal | --wal-delta] [--checkpoint | --auto-checkpoint N] [--group-commit N] | --import FILE] [--export NEW_FILE] [--check] [--prepared]",
                 );
             }
         }
+    }
+    if serve.is_some()
+        && (native.is_none()
+            || db.read_only
+            || checkpoint
+            || threshold.is_some()
+            || export.is_some()
+            || prepared
+            || group_size.is_some())
+    {
+        return Err("--serve requires --db with optional WAL format and --check");
     }
     if db.read_only
         && (native.is_none() || checkpoint || threshold.is_some() || group_size.is_some())
@@ -241,6 +251,9 @@ fn run() -> DbResult<()> {
         return Err("--group-commit requires --db");
     }
     db.rows.validate()?;
+    if let Some(path) = serve {
+        return server::run(db, &path, check);
+    }
     let mut text = String::new();
     io::stdin().read_to_string(&mut text).map_err(|_| "stdin")?;
     let mut out = io::BufWriter::new(io::stdout());

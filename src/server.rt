@@ -1,0 +1,301 @@
+// Local SQL sessions. Workers read and edit private page versions. Only
+// the coordinator owns the file and installs validated write sets.
+use crate::{
+    Database, DbResult, Rows, layout,
+    pager::Pager,
+    sql::{self, Statement},
+};
+use std::collections::BTreeMap;
+use std::fs;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
+use std::os::unix::net::{UnixListener, UnixStream};
+use std::sync::{
+    Arc, Mutex,
+    mpsc::{self, Receiver, Sender},
+};
+use std::thread;
+
+type Sql = Statement<i64>;
+type Shared = Arc<Mutex<View>>;
+const CLOSED: &str = "server closed";
+const IO: &str = "session I/O error";
+const CONFLICT: &str = "write conflict";
+
+struct View {
+    version: usize,
+    pages: Pager,
+    readers: Arc<()>,
+}
+
+struct Stamp {
+    version: usize,
+    // Keep conflict history alive until this transaction finishes, including
+    // the time its write set spends waiting in the coordinator's queue.
+    _reader: Arc<()>,
+}
+
+struct Transaction {
+    db: Database,
+    stamp: Stamp,
+    writes: Vec<Sql>,
+}
+
+impl Transaction {
+    fn begin(shared: &Shared) -> DbResult<Self> {
+        let view = shared.lock().map_err(|_| CLOSED)?;
+        Ok(Transaction {
+            db: Database {
+                rows: Rows {
+                    pager: view.pages.clone(),
+                },
+                store: None,
+                read_only: false,
+            },
+            stamp: Stamp {
+                version: view.version,
+                _reader: view.readers.clone(),
+            },
+            writes: Vec::new(),
+        })
+    }
+}
+
+struct Request {
+    stamp: Option<Stamp>,
+    writes: Vec<Sql>,
+    reply: Sender<DbResult<()>>,
+}
+
+enum Message {
+    Commit(Request),
+    Stop(UnixStream),
+}
+
+fn submit(queue: &Sender<Message>, stamp: Option<Stamp>, writes: Vec<Sql>) -> DbResult<()> {
+    if writes.is_empty() {
+        return Ok(());
+    }
+    let (reply, response) = mpsc::channel();
+    queue
+        .send(Message::Commit(Request {
+            stamp,
+            writes,
+            reply,
+        }))
+        .map_err(|_| CLOSED)?;
+    response.recv().map_err(|_| CLOSED)?
+}
+
+fn dispatch(
+    statement: Sql,
+    transaction: &mut Option<Transaction>,
+    shared: &Shared,
+    queue: &Sender<Message>,
+    check: bool,
+    output: &mut Vec<u8>,
+) -> DbResult<()> {
+    match statement {
+        Statement::Begin => {
+            if transaction.is_some() {
+                return Err("transaction already active");
+            }
+            *transaction = Some(Transaction::begin(shared)?);
+            Ok(())
+        }
+        Statement::Rollback => {
+            transaction.take().ok_or("no transaction")?;
+            Ok(())
+        }
+        Statement::Commit => {
+            let tx = transaction.take().ok_or("no transaction")?;
+            submit(queue, Some(tx.stamp), tx.writes)
+        }
+        Statement::Select(_, _, _) => {
+            if let Some(tx) = transaction {
+                tx.db.execute(statement, check, output)
+            } else {
+                Transaction::begin(shared)?
+                    .db
+                    .execute(statement, check, output)
+            }
+        }
+        _ => {
+            if let Some(tx) = transaction {
+                tx.db.execute(statement, check, output)?;
+                tx.writes.push(statement);
+                Ok(())
+            } else {
+                submit(queue, None, vec![statement])
+            }
+        }
+    }
+}
+
+fn session(
+    mut stream: UnixStream,
+    shared: Shared,
+    queue: Sender<Message>,
+    check: bool,
+) -> DbResult<()> {
+    let mut reader = BufReader::new(stream.try_clone().map_err(|_| IO)?);
+    let mut transaction = None;
+    let mut line = String::new();
+    let mut output = Vec::new();
+    loop {
+        line.clear();
+        reader
+            .by_ref()
+            .take(65536)
+            .read_line(&mut line)
+            .map_err(|_| IO)?;
+        if !line.ends_with('\n') {
+            return Ok(());
+        }
+        let text = line.trim_ascii();
+        if text == "SHUTDOWN" {
+            return queue.send(Message::Stop(stream)).map_err(|_| CLOSED);
+        }
+        output.clear();
+        let sql = text.strip_suffix(';').unwrap_or(text);
+        let result = match sql::parse(sql) {
+            Ok(stmt) => dispatch(stmt, &mut transaction, &shared, &queue, check, &mut output),
+            Err(err) => Err(err),
+        };
+        match result {
+            Ok(()) => output.extend_from_slice(b"OK\n"),
+            Err(err) => {
+                // Never expose a partial SELECT or keep edits from a failed batch.
+                transaction = None;
+                output.clear();
+                writeln!(output, "ERR {}", err).map_err(|_| IO)?;
+            }
+        }
+        stream.write_all(&output).map_err(|_| IO)?;
+    }
+}
+
+struct Coordinator {
+    db: Database,
+    version: usize,
+    schema: usize,
+    keys: BTreeMap<i64, usize>,
+    shared: Shared,
+    check: bool,
+}
+
+fn key(statement: Sql) -> Option<i64> {
+    match statement {
+        Statement::Insert(id, _, _) | Statement::Update(id, _) | Statement::Delete(id) => Some(id),
+        _ => None,
+    }
+}
+
+impl Coordinator {
+    // The outer error is fatal (e.g. failed persistence). SQL errors and
+    // conflicts reject only this request and leave the coordinator usable.
+    fn install(&mut self, request: &Request) -> DbResult<DbResult<()>> {
+        if let Some(stamp) = &request.stamp {
+            for &op in &request.writes {
+                let last = match key(op) {
+                    Some(id) => self.keys.get(&id).copied().unwrap_or(0),
+                    None => self.schema,
+                };
+                if !layout::write_allowed(stamp.version, last, self.version) {
+                    return Ok(Err(CONFLICT));
+                }
+            }
+        }
+        let next = self.version.checked_add(1).ok_or("version limit")?;
+        self.db.rows.pager.begin()?;
+        // Replay logical statements against the newest tree. A private
+        // leaf image could overwrite another transaction's disjoint edit.
+        let mut sink = Vec::new();
+        for &op in &request.writes {
+            if let Err(err) = self.db.apply(op, &mut sink) {
+                self.db.rows.pager.rollback()?;
+                return Ok(Err(err));
+            }
+        }
+        if self.check {
+            self.db.rows.validate()?;
+        }
+        self.db.rows.pager.commit(&mut self.db.store)?;
+        self.version = next;
+        for &op in &request.writes {
+            if let Some(id) = key(op) {
+                self.keys.insert(id, next);
+            } else {
+                self.schema = next;
+            }
+        }
+        Ok(Ok(()))
+    }
+
+    fn publish(&mut self) -> DbResult<()> {
+        self.db.publish()?;
+        let mut view = self.shared.lock().map_err(|_| CLOSED)?;
+        view.pages = self.db.rows.pager.clone();
+        view.version = self.version;
+        // No earlier snapshot can submit after the last lease disappears.
+        if Arc::strong_count(&view.readers) == 1 {
+            self.keys.clear();
+        }
+        Ok(())
+    }
+
+    fn serve(&mut self, receiver: Receiver<Message>) -> DbResult<()> {
+        loop {
+            match receiver.recv().map_err(|_| CLOSED)? {
+                Message::Commit(request) => {
+                    let result = self.install(&request)?;
+                    drop(request.stamp);
+                    if result.is_ok() {
+                        self.publish()?;
+                    }
+                    let _ = request.reply.send(result);
+                }
+                Message::Stop(mut socket) => {
+                    let _ = socket.write_all(b"OK\n");
+                    return Ok(());
+                }
+            }
+        }
+    }
+}
+
+pub fn run(db: Database, path: &str, check: bool) -> DbResult<()> {
+    let shared = Arc::new(Mutex::new(View {
+        version: 0,
+        pages: db.rows.pager.clone(),
+        readers: Arc::new(()),
+    }));
+    let mut coordinator = Coordinator {
+        db,
+        version: 0,
+        schema: 0,
+        keys: BTreeMap::new(),
+        shared: shared.clone(),
+        check,
+    };
+    let (queue, receiver) = mpsc::channel();
+    let listener = UnixListener::bind(path).map_err(|_| "cannot bind session socket")?;
+    let bound = fs::symlink_metadata(path).map_err(|_| IO)?;
+    fs::set_permissions(path, fs::Permissions::from_mode(0o600)).map_err(|_| IO)?;
+    thread::spawn(move || {
+        while let Ok((stream, _)) = listener.accept() {
+            let sessions = shared.clone();
+            let sender = queue.clone();
+            thread::spawn(move || {
+                let _ = session(stream, sessions, sender, check);
+            });
+        }
+    });
+    let result = coordinator.serve(receiver);
+    if let Ok(named) = fs::symlink_metadata(path) {
+        if named.dev() == bound.dev() && named.ino() == bound.ino() {
+            let _ = fs::remove_file(path);
+        }
+    }
+    result
+}

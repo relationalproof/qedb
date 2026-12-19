@@ -81,6 +81,8 @@ one of two alternating checksummed headers and syncs again. Reopening replays
 the longest valid published prefix. Space usage grows with each write
 transaction. Use a manual or automatic checkpoint to reclaim space.
 
+See [concurrent local sessions](docs/sessions.md) for multi-client access.
+
 ### Read-only batch snapshots
 
 Use `--db FILE --read-only` with the matching file format. A reader takes a
@@ -223,11 +225,13 @@ snapshot interchange, randomized transactions and simulated interruptions
 during page and header writes. We force short writes on initialized files
 to check recovery. These tests do not establish power-loss safety.
 
-The [proof test](check_proof.py) checks five deliberately broken builds.
+The [proof test](check_proof.py) checks six deliberately broken builds.
 Rattle must reject a split that drops an entry, an overflow check that
 ignores an earlier maximum, a merge that omits the left prefix offset and
 a recovery decision that accepts an unvalidated previous group. It must
-also reject a 170th update that exceeds the delta frame.
+also reject a 170th update that exceeds the delta frame and a version
+check that admits stale writers. The version contract concerns supplied
+timestamps. Thread coordination and version tracking remain outside it.
 
 The [recovery contract](src/layout.rt) proves that, given frame validation
 results, recovery chooses the complete latest group or a validated predecessor

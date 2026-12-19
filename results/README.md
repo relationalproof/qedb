@@ -32,6 +32,13 @@ Commit the samples, manifest and refreshed dashboard together.
 
 ## Studies
 
+The [adaptive pipeline study](window.md) records when waiting for
+another request added work to a group and when it returned empty.
+Under **Mixed** choose **Pipeline waits** for eight or 64 clients
+to compare two QI06 adaptive pipelines, the other grouping modes,
+SQLite and Turso. The report includes paired trials through 256
+clients and the effect of a 32-slot queue.
+
 The [WAL reply study](replies.md) compares individual notifications,
 one broadcast per group and an optional helper thread. Under **Mixed**
 choose **Parallel replies** with `/dev/shm` for the tmpfs comparison

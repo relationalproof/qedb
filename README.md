@@ -113,6 +113,14 @@ file in a browser to compare throughput, write latency and group sizes
 across runs. The [benchmark index](results/README.md) includes the
 commands for adding local measurements.
 
+The [adaptive pipeline study](results/window.md) measures how
+often the preparer waits after every client has submitted a write.
+At eight clients, stopping at a repeated group size cut median
+time in timed receives from 12.71 to 4.56 ms per 512 writes.
+Throughput rose 8.5% in paired disk trials and 1.0% in a second
+comparison. At 256 clients the paired disk median fell 3.4%.
+This change applies only to the opt-in adaptive pipeline.
+
 The [WAL reply study](results/replies.md) tested an
 [optional helper thread](docs/embedded.md#parallel-replies) for
 notifying writers after a commit. At 256 clients on Linux tmpfs

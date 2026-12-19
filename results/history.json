@@ -58,5 +58,7 @@
   ["direct-disk.json", "Ready groups", "e5b5341"],
   ["shared-precheck.json", "Before failure check", "3cb92a3"],
   ["shared-tmpfs.json", "Producer groups", "76dbe4e"],
-  ["shared-disk.json", "Producer groups", "76dbe4e"]
+  ["shared-disk.json", "Producer groups", "76dbe4e"],
+  ["header-load.json", "QI06 under load", "df84dfe"],
+  ["header-writes.json", "QI06 short headers", "df84dfe"]
 ]

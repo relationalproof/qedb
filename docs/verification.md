@@ -261,6 +261,10 @@ sync exercises disconnection with a full or partially prepared group.
 The test checks receipts and reopens the file to exclude later edits.
 It runs on all five formats with indexed and compact tree readers.
 The same failure schedule covers the adaptive pipeline with an index.
+Another 20 schedules close admission while a partial successor is
+waiting. They require shutdown to drain that group on success, resolve
+all pending receipts on failure and preserve the expected rows after
+reopen across both pipeline policies and all five formats.
 While sync is paused, the gate checks that the public group count has
 not advanced. A failed publication closes both reads and counter queries.
 The writer suite also checks empty edits, missing keys, rejected inserts

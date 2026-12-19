@@ -102,6 +102,12 @@ def embedded_test(package):
                 eprintln!("waiting");
                 reported = true;
             }""")
+    closing = "self.close(false);"
+    assert source.count(closing) == 1
+    source = source.replace(closing, closing + """
+        if std::env::var("QEDB_DRAIN").is_ok() {
+            eprintln!("closed");
+        }""")
     accepted = "state.request = Some(request);"
     assert source.count(accepted) == 1
     source = source.replace(accepted, accepted + """
@@ -271,7 +277,7 @@ def queue_order(exe, test, tmp, fail):
     assert reopened in (("0|0\n", "0|6\n") if fail else ("0|609\n",))
 
 
-def grouped_writer(exe, test, tmp, flags, fail, policy, options):
+def grouped_writer(exe, test, tmp, flags, fail, policy, options, drain=False):
     db, gate = tmp / "data", str(tmp / "gate")
     mode = {"--wal": "wal", "--wal-delta": "delta", "--wal-packed": "packed", "--wal-inline": "inline"}.get(next(iter(flags), None), "default")
     cli = [exe, "--db", db, *flags, "--check"]
@@ -283,6 +289,10 @@ def grouped_writer(exe, test, tmp, flags, fail, policy, options):
     split = policy == "split" or pipeline
     action = ("ok", "fail-first", "fail")[fail]
     env = dict(os.environ, QEDB_SYNC_GATE=gate)
+    if drain:
+        assert pipeline and fail in (0, 2)
+        env["QEDB_DRAIN"] = "1"
+        action = "drain-fail" if fail else "drain"
     if refill:
         env["QEDB_REFILL_GATE"] = gate
     with socket.socket(socket.AF_UNIX) as listener:
@@ -344,9 +354,12 @@ def grouped_writer(exe, test, tmp, flags, fail, policy, options):
                         assert db.stat().st_size == size + (1 if refill else 2)*4096
                     if mode == "inline" and not split:
                         assert db.stat().st_size == size
+                    if drain:
+                        expect(b"closed", child.stderr)
                     second.sendall(b"N" if fail else b"Y")
                 if not fail:
-                    expect(b"published" if refill else b"second")
+                    if not drain:
+                        expect(b"published" if refill else b"second")
                     with closing(listener.accept()[0]) as last:
                         last.sendall(b"Y")
                 expect(b"done")
@@ -521,6 +534,11 @@ if __name__ == "__main__":
                 for fail in failures:
                     with tempfile.TemporaryDirectory() as tmp:
                         grouped_writer(Path(sys.argv[1]).resolve(), grouped, Path(tmp), flags, fail, policy, options)
+            for policy in ("pipeline", "pipeline-adaptive"):
+                for fail in (0, 2):
+                    with tempfile.TemporaryDirectory() as tmp:
+                        grouped_writer(Path(sys.argv[1]).resolve(), grouped, Path(tmp), flags,
+                                       fail, policy, [], drain=True)
             print("PASS embedded group isolation, sync failure, receipts and shutdown", *flags)
             for fail in (0, 1, 2):
                 with tempfile.TemporaryDirectory() as tmp:

@@ -309,7 +309,7 @@ fn main() {
         _ => panic!(),
     };
     let action = args.next().unwrap();
-    let fail = action == "fail";
+    let fail = action == "fail" || action == "drain-fail";
     let policy = args.next().unwrap();
     let option = args.next();
     let mut writer = if option.as_deref() == Some("--compact") {
@@ -474,6 +474,24 @@ fn main() {
         println!("pinned");
     }
     io::stdout().flush().unwrap();
+    if action.starts_with("drain") {
+        // Close admission while the third, partial group is sleeping
+        // and the publisher is paused at the second sync.
+        drop(db);
+        if fail {
+            for receipt in [b, bad, overflow, c, later] {
+                assert!(receipt.wait().is_err());
+            }
+        } else {
+            b.wait().unwrap();
+            assert_eq!(bad.wait(), Err("duplicate primary key"));
+            assert_eq!(overflow.wait(), Err("integer overflow"));
+            c.wait().unwrap();
+            later.wait().unwrap();
+        }
+        println!("done");
+        return;
+    }
     if fail {
         for receipt in [b, bad, overflow, c, later] {
             assert!(receipt.wait().is_err());

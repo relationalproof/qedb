@@ -14,8 +14,45 @@ from reader_bench import instrument_sync
 from session_reads import seed_native
 
 
-def instrument(folder):
+def pipeline_timers(patch):
+    # The preparer only uses timed receives after the preceding sync.
+    # Forward their totals with the group and print on publisher shutdown.
+    queue = "grouped/queue.rt"
+    patch(queue, "struct Inbox {", "struct Inbox { pub(super) waits: (u128, usize, usize),")
+    patch(queue, "Inbox { queue,", "Inbox { waits: (0, 0, 0), queue,")
+    patch(queue, "self.take(Some(timeout))", """let start = std::time::Instant::now();
+        let item = self.take(Some(timeout));
+        self.waits.0 += start.elapsed().as_nanos();
+        self.waits.1 += 1;
+        self.waits.2 += item.is_some() as usize;
+        item""")
+    name = "grouped/pipeline.rt"
+    patch(name, "struct Group {", "struct Group { waits: (u128, usize, usize),")
+    patch(name, ".send(Group {", ".send(Group { waits: std::mem::take(&mut requests.waits),")
+    patch(name, "let Group {", "let Group { waits,")
+    patch(name, "let mut window = None;", "let mut window = None; let mut samples = Vec::new();")
+    patch(name, "let Ok(group) = groups.recv() else { return };",
+          "let Ok(group) = groups.recv() else { break };")
+    patch(name, """        complete(replies, wake.as_ref());
+    }""", """        samples.push((replies.len(), waits, store.sync_ns));
+        complete(replies, wake.as_ref());
+    }
+    for (size, (wait, calls, arrivals), sync) in samples {
+        eprintln!("{} {} {} {} {}", size, wait, sync, calls, arrivals);
+    }""")
+
+
+def instrument(folder, pipelined=False):
     package, patch = instrument_sync(folder)
+    if pipelined:
+        pipeline_timers(patch)
+    else:
+        worker_timers(patch)
+    subprocess.run(["./build.sh", f"//{package}/embedded:mixed"], cwd=BASE, check=True)
+    return BASE / "bazel-bin" / package / "embedded/mixed"
+
+
+def worker_timers(patch):
     # Record the caller's publications in the store as well, so a transfer
     # retains the start of the trace. Dump only after the last receipt.
     patch("disk.rt", "pub sync_ns: u128,", "pub sync_ns: u128, pub groups: Vec<(usize, u128, u128)>,")
@@ -40,36 +77,44 @@ pub struct Store {""")
           """let store = self.direct().unwrap();
                 store.groups.push((batch.len(), collection, store.sync_ns));
                 let mut guard = published.write().unwrap();""")
-    subprocess.run(["./build.sh", f"//{package}/embedded:mixed"], cwd=BASE, check=True)
-    return BASE / "bazel-bin" / package / "embedded/mixed"
 
 
-def trial(exe, folder, clients, writes, limit, cap):
+def trial(exe, folder, clients, writes, limit, cap, pipelined=False):
     path = folder / "db"
     shutil.copyfile(folder / "seed", path)
     cmd = [exe, path, folder / "trace", "inline", str(clients), str(limit)]
-    if cap:
+    if pipelined:
+        cmd += ["adaptive-pipeline", str(cap)] if cap else ["pipeline"]
+    elif cap:
         cmd += ["adaptive", str(cap)]
     run = subprocess.run(cmd, capture_output=True, text=True, check=True, timeout=300)
-    sample = observations(run.stdout, run.stderr, clients, writes, limit)
+    sample = observations(run.stdout, run.stderr, clients, writes, limit, pipelined, cap)
     subprocess.run([MIXED, path, folder / "oracle", "inline", "verify", "4096"],
                    check=True, timeout=300)
     return sample
 
 
-def observations(stdout, stderr, clients, writes, limit):
+def observations(stdout, stderr, clients, writes, limit, pipelined=False, cap=0):
     ns, count, p50, p99, groups = map(int, stdout.split())
     records = [list(map(int, line.split())) for line in stderr.splitlines()]
     if (count != clients*writes or not 0 < p50 <= p99 <= ns or len(records) != groups
-            or any(len(r) != 3 for r in records) or sum(r[0] for r in records) != count
-            or any(not 1 <= n <= min(clients, limit) or t < 0 or s <= 0 for n, t, s in records)
-            or sum(t+s for _, t, s in records) > ns):
+            or any(len(r) != (5 if pipelined else 3) for r in records) or sum(r[0] for r in records) != count
+            or any(not 1 <= n <= min(clients, limit) or t < 0 or s <= 0 for n, t, s, *_ in records)
+            or sum(t+s for _, t, s, *_ in records) > ns):
         raise ValueError("invalid group observations")
+    if pipelined:
+        for i, (size, elapsed, _, calls, arrivals) in enumerate(records):
+            if (not 0 <= arrivals < size or not arrivals <= calls <= arrivals + 1
+                    or calls > 0 and (not cap or not i)
+                    or not calls and elapsed or size == limit and calls != arrivals):
+                raise ValueError("invalid timed receive counters")
     return dict(ns=ns, p50_ns=p50, p99_ns=p99, groups=records)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--pipelined", action="store_true",
+                        help="measure only timed receives in the pipeline collection window")
     parser.add_argument("--save-runner", type=Path)
     parser.add_argument("--prior", type=Path)
     parser.add_argument("--json", type=Path)
@@ -86,19 +131,23 @@ def main():
     BUILD.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=BUILD, prefix="burst_") as tmp:
         folder = Path(tmp)
-        current = instrument(folder)
+        current = instrument(folder, args.pipelined)
         if args.save_runner:
             shutil.copy(current, args.save_runner)
             return
         for target in ("//:qedb", "//embedded:mixed"):
             subprocess.run(["./build.sh", target], cwd=BASE, check=True)
-        variants = {"immediate": (current, 0), "adaptive": (current, 250)}
+        baseline = "pipeline" if args.pipelined else "immediate"
+        variants = {baseline: (current, 0), "adaptive": (current, 250)}
         if args.prior:
             variants["prior_adaptive"] = (args.prior.resolve(), 250)
         data = dict(platform=platform.platform(), rows=4096, writes_per_client=args.writes,
                     limit=args.limit, repeats=args.repeats, adaptive_us=250,
                     prior=args.prior.name if args.prior else None,
                     fields=["writes", "collection_ns", "sync_ns"], samples=[])
+        if args.pipelined:
+            data["pipelined"] = True
+            data["fields"] = ["writes", "receive_ns", "sync_ns", "timed_calls", "late_arrivals"]
         seed_native(folder / "seed", 4096, "--wal-inline")
         for n in args.workers:
             save_oracle(folder / "oracle", make_trace(folder / "trace", n, 4096, args.writes, 0))
@@ -107,7 +156,7 @@ def main():
             for _ in range(args.repeats):
                 for k in order:
                     exe, cap = variants[k]
-                    results[k].append(trial(exe, folder, n, args.writes, args.limit, cap))
+                    results[k].append(trial(exe, folder, n, args.writes, args.limit, cap, args.pipelined))
                 order = order[1:] + order[:1]
             for k, runs in results.items():
                 print(n, k, "median groups, collection ms, write p99 ms",

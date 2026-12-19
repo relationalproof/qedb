@@ -60,6 +60,27 @@ def check_bursts():
     print("PASS caller and worker group sizes, sync counts and collection times")
 
 
+def pipeline_waits():
+    stdout = "110 6 10 85 3"
+    first = "1 0 20 0 0"
+    second = "2 8 20 2 1"
+    last = "3 9 30 2 2"
+    groups = [first, second, last]
+    sample = observations(stdout, "\n".join(groups), 3, 2, 3, True, 250)
+    assert sample["groups"][1:] == [[2, 8, 20, 2, 1], [3, 9, 30, 2, 2]]
+    for index, row, cap in [(0, "1 5 20 1 0", 250), (1, second, 0), (1, "2 8 20 0 0", 250),
+                            (1, "2 8 20 3 1", 250), (1, "2 8 20 1 2", 250),
+                            (2, "3 9 30 2 1", 250), (2, "3 9 30 3 3", 250)]:
+        bad = groups.copy()
+        bad[index] = row
+        try:
+            observations(stdout, "\n".join(bad), 3, 2, 3, True, cap)
+        except ValueError:
+            continue
+        raise AssertionError("accepted invalid pipeline waits")
+    print("PASS pipeline first group, cap, full queue and late arrival counters")
+
+
 def pipeline_phases():
     # The next group can complete work during either sync or delivery.
     # Use half-open intervals and exclude edits at the upper boundaries.
@@ -116,6 +137,7 @@ def pipeline_variants():
 
 def main():
     pipeline_variants()
+    pipeline_waits()
     pipeline_phases()
     check_bursts()
     compare_barriers()

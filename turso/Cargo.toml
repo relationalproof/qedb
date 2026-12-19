@@ -6,3 +6,4 @@ publish = false
 
 [dependencies]
 turso_core = "=0.8.4"
+rusqlite = { version = "=0.37.0", optional = true }

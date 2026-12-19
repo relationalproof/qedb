@@ -1,0 +1,75 @@
+// Compiled by both the Rattle runner and the Rust controls.
+use std::sync::{Arc, Barrier};
+use std::thread::JoinHandle;
+use std::time::Instant;
+
+pub struct Worker {
+    gate: Arc<Barrier>,
+    ops: Vec<(i64, i64)>,
+}
+
+impl Worker {
+    pub fn run(self, mut execute: impl FnMut(i64, bool) -> i64) -> Vec<u64> {
+        let mut latency = Vec::with_capacity(self.ops.len());
+        let mut answers = Vec::with_capacity(self.ops.len());
+        execute(0, false);
+        self.gate.wait();
+        self.gate.wait();
+        for &(key, expected) in &self.ops {
+            if expected == i64::MIN {
+                let start = Instant::now();
+                execute(key, true);
+                latency.push(start.elapsed().as_nanos() as u64);
+            } else {
+                answers.push(execute(key, false));
+            }
+        }
+        self.gate.wait();
+        self.gate.wait();
+        let mut values = answers.into_iter();
+        for (_, expected) in self.ops {
+            if expected != i64::MIN {
+                assert_eq!(values.next(), Some(expected));
+            }
+        }
+        latency
+    }
+}
+
+pub fn measure(path: &str, threads: usize, launch: impl Fn(Worker) -> JoinHandle<Vec<u64>>) {
+    let data = std::fs::read(path).unwrap();
+    assert!(!data.is_empty() && threads > 0 && data.len() % (16 * threads) == 0);
+    let gate = Arc::new(Barrier::new(threads + 1));
+    let mut handles = Vec::new();
+    for part in data.chunks_exact(data.len() / threads) {
+        let mut ops = Vec::new();
+        for row in part.chunks_exact(16) {
+            ops.push((
+                i64::from_le_bytes(row[..8].try_into().unwrap()),
+                i64::from_le_bytes(row[8..].try_into().unwrap()),
+            ));
+        }
+        handles.push(launch(Worker {
+            gate: gate.clone(),
+            ops,
+        }));
+    }
+    gate.wait();
+    let start = Instant::now();
+    gate.wait();
+    gate.wait();
+    let elapsed = start.elapsed();
+    gate.wait();
+    let mut samples = Vec::new();
+    for h in handles {
+        samples.extend(h.join().unwrap());
+    }
+    samples.sort_unstable();
+    println!(
+        "{} {} {} {}",
+        elapsed.as_nanos(),
+        samples.len(),
+        samples[(samples.len() - 1) / 2],
+        samples[(samples.len() * 99 - 1) / 100]
+    );
+}

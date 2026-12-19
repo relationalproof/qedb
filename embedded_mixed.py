@@ -1,0 +1,104 @@
+#!/usr/bin/env python3
+"""Compare one outstanding operation per client with a shared WAL writer."""
+import argparse
+import json
+import platform
+import random
+import shutil
+import statistics
+import struct
+import subprocess
+import tempfile
+from pathlib import Path
+
+from bench import build_turso
+from embedded_writes import BASE, BUILD, verify
+from session_reads import seed
+
+MIXED = BASE / "bazel-bin/embedded/mixed"
+
+
+def make_trace(path, workers, rows, writes, ratio):
+    values = [-i for i in range(rows)]
+    values[0] += 1
+    # Give each client disjoint keys. All answers are deterministic even
+    # when requests reach the publisher in different orders.
+    with path.open("wb") as out:
+        for worker in range(workers):
+            rng = random.Random(4711 + worker)
+            keys = range(worker, rows, workers)
+            events = [True] * writes + [False] * (writes * ratio)
+            rng.shuffle(events)
+            for write in events:
+                row = rng.choice(keys)
+                if write:
+                    values[row] += 1
+                out.write(struct.pack("<qq", row * 2, -(1 << 63) if write else values[row]))
+    return "".join(f"{i*2}|{v}\n" for i, v in enumerate(values))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--workers", type=int, nargs="+", default=[8, 32])
+    parser.add_argument("--rows", type=int, default=4096)
+    parser.add_argument("--writes", type=int, default=48, help="increments per client")
+    parser.add_argument("--repeats", type=int, default=4)
+    parser.add_argument("--limit", type=int, default=64)
+    parser.add_argument("--serial", action="store_true", help="include QEDB with one sync per call")
+    parser.add_argument("--json", type=Path)
+    args = parser.parse_args()
+    if (min(args.repeats, args.writes, args.limit, *args.workers) < 1 or args.limit > 169
+            or max(args.workers) > min(args.rows, 256)):
+        parser.error("need positive sizes, up to 169 writes/group, 256 clients and one row/client")
+    BUILD.mkdir(exist_ok=True)
+    subprocess.run(["./build.sh"], cwd=BASE, check=True)
+    subprocess.run(["./build.sh", "//embedded:mixed"], cwd=BASE, check=True)
+    control, version = build_turso(mixed=True)
+    sqlite = subprocess.check_output([control, "--mixed", "version"], text=True).strip()
+    data = dict(platform=platform.platform(), sqlite=sqlite, turso_core=version,
+                writes_per_worker=args.writes, rows=args.rows, limit=args.limit,
+                repeats=args.repeats, samples=[])
+    engines = {"QEDB": ([MIXED], "native"), "SQLite": ([control, "--mixed", "sqlite"], "sqlite"),
+               "Turso": ([control, "--mixed", "turso"], "turso"), "Indexed": ([MIXED], "native")}
+    if args.serial:
+        engines["Serial"] = ([MIXED], "native")
+    with tempfile.TemporaryDirectory(dir=BUILD) as tmp:
+        folder = Path(tmp)
+        seed(folder, args.rows)
+        trace = folder / "trace"
+        for n in args.workers:
+            for ratio in (19, 1):
+                expected = make_trace(trace, n, args.rows, args.writes, ratio)
+                ops = args.writes * (ratio + 1) * n
+                reads = ratio * 100 // (ratio + 1)
+                samples = {name: [] for name in engines}
+                names = list(engines)
+                for rep in range(args.repeats):
+                    shift = rep % len(names)
+                    for name in names[shift:] + names[:shift]:
+                        cmd, source = engines[name]
+                        limit = 1 if name == "Serial" else args.limit
+                        with tempfile.TemporaryDirectory(dir=folder) as run:
+                            path = Path(run) / "db"
+                            shutil.copyfile(folder / source, path)
+                            invocation = [*cmd, path, trace, str(n), str(limit)]
+                            if name == "Indexed":
+                                invocation.append("index")
+                            raw = subprocess.check_output(invocation, timeout=90, text=True)
+                            ns, writes, p50, p99, groups = map(int, raw.split())
+                            if (ns <= 0 or writes != n * args.writes or not 0 < p50 <= p99
+                                    or not 0 < groups <= writes <= groups * min(limit, n)):
+                                raise ValueError(f"bad counters for {name}: {raw}")
+                            verify(name, path, expected, control)
+                            samples[name].append(dict(ns=ns, groups=groups, p50_ns=p50, p99_ns=p99))
+                            print(n, reads, rep, name, round(ops*1e9/ns), groups, flush=True)
+                data["samples"].append(dict(workers=n, read_pct=reads, operations=ops, results=samples))
+                print("median ops/s", n, reads, {
+                    name: round(ops*1e9/statistics.median(r["ns"] for r in group))
+                    for name, group in samples.items()}, flush=True)
+                if args.json:
+                    args.json.write_text(json.dumps(data, indent=2) + "\n")
+
+
+if __name__ == "__main__":
+    main()

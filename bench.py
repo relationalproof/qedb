@@ -52,7 +52,7 @@ def workloads(n):
     yield "insert + 200 rollbacks", load + rollback
 
 
-def build_turso():
+def build_turso(*, mixed=False):
     manifest = BASE / "turso/Cargo.toml"
     target = BASE / "build/turso"
     env = os.environ.copy()
@@ -60,7 +60,8 @@ def build_turso():
     if (Path.home() / ".cargo/bin/cargo").is_file():
         if not shutil.which("cargo") or subprocess.run(["cargo", "--version"], capture_output=True).returncode:
             env["PATH"] = str(Path.home() / ".cargo/bin") + os.pathsep + env["PATH"]
-    subprocess.run(["cargo", "build", "--locked", "--release", "--manifest-path",
+    features = ["--features", "rusqlite"] if mixed else []
+    subprocess.run(["cargo", "build", "--locked", "--release", *features, "--manifest-path",
                     manifest, "--target-dir", target], check=True, env=env)
     version = tomllib.loads(manifest.read_text())["dependencies"]["turso_core"].lstrip("=")
     return target / "release/qedb-turso-runner", version

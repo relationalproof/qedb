@@ -7,10 +7,16 @@ use turso_core::{
 
 mod point_bench;
 mod write_bench;
+#[cfg(feature = "rusqlite")]
+mod mixed;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut sql = Vec::new();
     let mut args = std::env::args().skip(1).peekable();
+    #[cfg(feature = "rusqlite")]
+    if args.peek().is_some_and(|arg| arg == "--mixed") {
+        return mixed::run();
+    }
     if args.peek().is_some_and(|arg| arg == "--write-bench") {
         return write_bench::run();
     }

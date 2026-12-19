@@ -116,6 +116,13 @@ file in a browser to compare throughput, write latency and group sizes
 across runs. The [benchmark index](results/README.md) includes the
 commands for adding local measurements.
 
+The [WAL pipeline study](results/full-pipeline.md) found that with
+eight producers submitting 32 independent increments per round on
+Btrfs, raising the QD04 publication limit from 48 to 160 increased
+throughput **3.34×** and **3.30×** in two rotating comparisons.
+The new handoff shortened publisher waits, with mixed throughput
+results at fixed limits. The limit remains a caller choice.
+
 The [queue admission study](results/queue-admission.md) compares
 two QEDB builds under contention. With 32 producers submitting 32
 transactions per round on tmpfs, `submit_batch` rose from 404,146 to

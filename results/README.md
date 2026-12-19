@@ -32,6 +32,12 @@ Commit the samples, manifest and refreshed dashboard together.
 
 ## Studies
 
+The [full pipeline study](full-pipeline.md) separates WAL handoff
+costs from the impact of the publication limit on Btrfs. In **Mixed**,
+choose 32 transactions per round on disk. Compare eight producers at
+limits 48, 160 and 169, or 32 producers at limit 160. The study also
+reports rotating comparisons with and without timing hooks.
+
 The [queue admission study](queue-admission.md) compares two builds
 with the same transactions and publication rules. In **Mixed**, choose
 8 producers, 32 per round, limit 48 and 16 rounds for the two Btrfs

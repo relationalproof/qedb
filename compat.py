@@ -9,6 +9,17 @@ from pathlib import Path
 CREATE = "CREATE TABLE kv(id INTEGER PRIMARY KEY, value INTEGER NOT NULL)"
 SCAN = "SELECT * FROM kv ORDER BY id"
 SEED = (CREATE, "INSERT INTO kv VALUES(-1,5)", "INSERT INTO kv VALUES(2,-7)")
+TOTAL = "SELECT sum(value) FROM kv"
+# Sequential inserts make keys 127..253 a complete interior leaf.
+LEAVES = (CREATE, "BEGIN", *(f"INSERT INTO kv VALUES({i},0)" for i in range(508)), "COMMIT")
+MAX = (1 << 63) - 1
+MIN = -(1 << 63)
+
+
+def set_value(key, value):
+    return f"UPDATE kv SET value={value} WHERE id={key}"
+
+
 # Every case starts in a new database. Entries in this manifest must run.
 CASES = {
     "schema": {
@@ -37,10 +48,19 @@ CASES = {
         "count-empty": (CREATE, "SELECT count(*) FROM kv"),
         "count-range": (*SEED, "SELECT count(*) FROM kv WHERE id BETWEEN 0 AND 2"),
         "sum-empty": (CREATE, "SELECT sum(value) FROM kv"),
+        "sum-wide-local-prefix": (*LEAVES, set_value(0, -1), set_value(127, MAX),
+                                  set_value(128, 1), TOTAL, TOTAL),
+        "sum-cached-offset": (*LEAVES, set_value(0, 1), set_value(127, MIN),
+                              set_value(128, -1), TOTAL, TOTAL),
         "sum-all": (*SEED, "SELECT sum(value) FROM kv"),
         "sum-range": (*SEED, "SELECT sum(value) FROM kv WHERE id BETWEEN -2 AND 1"),
     },
     "transactions": {
+        "aggregate-rollback": (*LEAVES, TOTAL, "BEGIN", set_value(130, 10), TOTAL,
+                               set_value(130, -9), TOTAL, "DELETE FROM kv WHERE id=128", TOTAL,
+                               "ROLLBACK", TOTAL, "SELECT count(*) FROM kv"),
+        "aggregate-commit": (*LEAVES, TOTAL, "BEGIN", set_value(127, 21), TOTAL, "COMMIT",
+                             "INSERT OR REPLACE INTO kv VALUES(127,42)", TOTAL),
         "commit": (*SEED, "BEGIN TRANSACTION", "DELETE FROM kv WHERE id=-1", "COMMIT", SCAN),
         "read-own-writes": (*SEED, "BEGIN", "UPDATE kv SET value=0 WHERE id=2", SCAN, "ROLLBACK", SCAN),
         "undo-mixed": (*SEED, "BEGIN", "DELETE FROM kv WHERE id=2", "INSERT INTO kv VALUES(2,99)",
@@ -58,6 +78,10 @@ ERRORS = {
     "rollback-without-begin": ("ROLLBACK",),
     "sum-overflow": (CREATE, "INSERT INTO kv VALUES(1,9223372036854775807)",
                      "INSERT INTO kv VALUES(2,1)", "SELECT SUM(value) FROM kv"),
+    "prefix-overflow": (*LEAVES, set_value(127, MAX), set_value(128, -1), TOTAL,
+                        set_value(0, 1), TOTAL),
+    "prefix-underflow": (*LEAVES, set_value(127, MIN), set_value(128, 1), TOTAL,
+                         set_value(0, -1), TOTAL),
     "aborted-batch": (*SEED, "BEGIN", "DELETE FROM kv WHERE id=-1", "INSERT INTO kv VALUES(2,1)"),
 }
 # Run these as boundary checks, outside the compatibility pass count.

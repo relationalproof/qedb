@@ -255,7 +255,8 @@ def test_churn(folder):
             else:
                 commands.append(f"INSERT OR REPLACE INTO kv VALUES({k},{val});")
         commands += ["SELECT sum(value) FROM kv WHERE id BETWEEN -128 AND 555;",
-                     "ROLLBACK;" if batch % 5 == 3 else "COMMIT;", SCAN]
+                     "SELECT sum(value) FROM kv;", "SELECT count(*) FROM kv;",
+                     "ROLLBACK;" if batch % 5 == 3 else "COMMIT;", "SELECT sum(value) FROM kv;", SCAN]
         expected = "".join(display(sqlite.execute(cmd)) for cmd in commands)
         assert run("".join(commands), "--db", db, "--check") == expected
     assert run(SCAN, "--db", db) == display(sqlite.execute(SCAN))

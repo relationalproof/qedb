@@ -2,8 +2,19 @@
 // A transaction saves a before-image on the first write to an existing page.
 use crate::{DbResult, disk::Store};
 
+// A full leaf contains at most 254 i64 values, so all prefix sums fit i128.
+// Keeping both extrema detects intermediate overflow even when later values
+// cancel. This cache is derived in memory and never changes the disk format.
+#[derive(Clone, Copy)]
+struct Summary {
+    total: i128,
+    low: i128,
+    high: i128,
+}
+
 #[derive(Clone)]
 pub struct Page {
+    summary: Option<Summary>,
     pub leaf: bool,
     pub next: usize,
     pub entries: Vec<(i64, i64)>,
@@ -12,6 +23,7 @@ pub struct Page {
 impl Page {
     pub fn empty(leaf: bool) -> Self {
         Page {
+            summary: None,
             leaf,
             next: 0,
             entries: Vec::new(),
@@ -69,6 +81,32 @@ impl Pager {
         &self.pages[id]
     }
 
+    pub fn add_leaf(&mut self, id: usize, incoming: i64) -> DbResult<i64> {
+        let page = &mut self.pages[id];
+        let summary = match page.summary {
+            Some(summary) => summary,
+            None => {
+                let mut s = Summary {
+                    total: 0,
+                    low: 0,
+                    high: 0,
+                };
+                for &(_, value) in &page.entries {
+                    s.total += value as i128;
+                    s.low = s.low.min(s.total);
+                    s.high = s.high.max(s.total);
+                }
+                page.summary = Some(s);
+                s
+            }
+        };
+        let start = incoming as i128;
+        if start + summary.low < i64::MIN as i128 || start + summary.high > i64::MAX as i128 {
+            return Err("integer overflow");
+        }
+        Ok((start + summary.total) as i64)
+    }
+
     pub fn edit(&mut self, id: usize) -> &mut Page {
         if !self.marked[id] {
             if self.active && id < self.saved_len {
@@ -77,6 +115,9 @@ impl Pager {
             self.dirty.push(id);
             self.marked[id] = true;
         }
+        // Invalidate on every edit, including writes after a read in the
+        // same transaction. The before-image retains its own valid cache.
+        self.pages[id].summary = None;
         &mut self.pages[id]
     }
 

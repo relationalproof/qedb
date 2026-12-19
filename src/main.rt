@@ -40,33 +40,28 @@ impl Database {
             Statement::Insert(id, value, replace) => rows.insert(id, value, replace)?,
             Statement::Update(id, value) => rows.update(id, value),
             Statement::Delete(id) => rows.remove(id),
-            Statement::Select(projection, low, high) => {
-                let mut count = 0usize;
-                let mut sum = 0i64;
-                if low <= high {
-                    let mut cursor = rows.scan(low, high);
-                    while let Some((id, value)) = cursor.next() {
-                        count += 1;
-                        match projection {
-                            Projection::Both => {
-                                writeln!(out, "{}|{}", id, value).map_err(|_| "stdout")?
-                            }
-                            Projection::Id => writeln!(out, "{}", id).map_err(|_| "stdout")?,
-                            Projection::Value => {
-                                writeln!(out, "{}", value).map_err(|_| "stdout")?
-                            }
-                            Projection::Count => {}
-                            Projection::Sum => {
-                                sum = sum.checked_add(value).ok_or("integer overflow")?;
-                            }
-                        }
-                    }
+            Statement::Select(Projection::Count, low, high) => {
+                let (count, _) = rows.aggregate(low, high, false)?;
+                writeln!(out, "{}", count).map_err(|_| "stdout")?;
+            }
+            Statement::Select(Projection::Sum, low, high) => {
+                let (count, sum) = rows.aggregate(low, high, true)?;
+                if count == 0 {
+                    writeln!(out).map_err(|_| "stdout")?;
+                } else {
+                    writeln!(out, "{}", sum).map_err(|_| "stdout")?;
                 }
-                match projection {
-                    Projection::Count => writeln!(out, "{}", count).map_err(|_| "stdout")?,
-                    Projection::Sum if count == 0 => writeln!(out).map_err(|_| "stdout")?,
-                    Projection::Sum => writeln!(out, "{}", sum).map_err(|_| "stdout")?,
-                    _ => {}
+            }
+            Statement::Select(projection, low, high) => {
+                let mut cursor = rows.scan(low, high);
+                while let Some((id, value)) = cursor.next() {
+                    match projection {
+                        Projection::Both => writeln!(out, "{}|{}", id, value),
+                        Projection::Id => writeln!(out, "{}", id),
+                        Projection::Value => writeln!(out, "{}", value),
+                        _ => return Err("unexpected projection"),
+                    }
+                    .map_err(|_| "stdout")?;
                 }
             }
         }
@@ -105,7 +100,9 @@ fn run() -> DbResult<()> {
             }
             "--export" if export.is_none() => export = Some(path),
             _ => {
-                return Err("usage: qedb [--db FILE | --import FILE] [--export NEW_FILE] [--check]");
+                return Err(
+                    "usage: qedb [--db FILE | --import FILE] [--export NEW_FILE] [--check]",
+                );
             }
         }
     }

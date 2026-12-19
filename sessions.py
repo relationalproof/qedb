@@ -364,6 +364,42 @@ def counters(exe, db):
     print("PASS same-key increments, independent overflow rejection, stale writers and delta replay")
 
 
+def mixed_pipeline(exe, db):
+    # The same SQL stream must produce the same reads in SQLite and QEDB,
+    # even as runs cross leaf boundaries and a key disappears or returns.
+    rng = random.Random(90125)
+    cmd = [exe, "--db", db, "--wal-delta"]
+    seed = "BEGIN;" + CREATE + ";" + "".join(
+        f"INSERT INTO kv VALUES({k},{-k});" for k in range(-300, 301)) + "COMMIT;"
+    subprocess.run(cmd, input=seed, text=True, check=True)
+    with (
+        contextlib.closing(sqlite3.connect(":memory:", isolation_level=None)) as ref,
+        server(exe, db, "--wal-delta", "--pipeline", "--group-commit", "13",
+               "--serializable", "--check", clients=1) as ((client,), _, _),
+    ):
+        ref.executescript(seed)
+        for _ in range(40):
+            statements = []
+            for _ in range(5):
+                k = rng.randint(-325, 325)
+                for _ in range(rng.randint(2, 12)):
+                    v = rng.randint(-500, 500)
+                    rhs = f"value+{v}" if rng.randrange(4) else str(v)
+                    statements.append(f"UPDATE kv SET value={rhs} WHERE id={k}")
+                statements.append(rng.choice([
+                    f"DELETE FROM kv WHERE id={k}",
+                    f"INSERT OR REPLACE INTO kv VALUES({k},77)",
+                    f"SELECT value FROM kv WHERE id={k}",
+                ]))
+            statements.extend(["SELECT sum(value) FROM kv", SCAN])
+            client.send("\n".join(statements))
+            for sql in statements:
+                assert client.receive() == rows(ref.execute(sql)), sql
+        expected = rows(ref.execute(SCAN))
+    assert subprocess.check_output(cmd, input=SCAN, text=True) == expected
+    print("PASS 40 seeded multi-leaf pipeline comparisons with SQLite and full WAL replay")
+
+
 def update_runs(exe, db):
     cmd = [exe, "--db", db, "--wal-delta"]
     high = (1 << 63) - 1
@@ -563,6 +599,7 @@ if __name__ == "__main__":
             skew(exe, Path(tmp) / f"skew-{serial}", serial)
         adaptive(exe, Path(tmp) / "adaptive")
         counters(exe, Path(tmp) / "counters")
+        mixed_pipeline(exe, Path(tmp) / "mixed")
         update_runs(exe, Path(tmp) / "runs")
         grouped(exe, Path(tmp) / "groups")
         interleaved(exe, Path(tmp) / "interleaved")

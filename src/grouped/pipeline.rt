@@ -132,7 +132,7 @@ fn prepare(
                         if replies.len() >= target {
                             return None;
                         }
-                        window.as_ref()?.receive(&mut requests, replies.len())
+                        window.as_ref()?.receive(&mut requests, super::collection_size(&replies))
                     });
                 let Some(req) = request else { break };
                 let result = writer.apply_batch(&req.edits, Some(&mut pages));
@@ -237,7 +237,7 @@ fn publish(
                         .as_micros()
                         .min(usize::MAX as u128) as usize,
                     cap,
-                    size: replies.len(),
+                    size: super::collection_size(&replies),
                 });
             }
         }

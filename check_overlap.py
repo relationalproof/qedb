@@ -58,13 +58,14 @@ def embedded_test(package):
         ("if !recent {", """let recent = if bursts {
                     last_burst.is_some() && round != 7
                 } else { recent };
+                let previous = if bursts && round != 0 { 16 * cap } else { previous };
                 if !recent {"""),
         ("let target = crate::layout::collection_target(limit, older_size, last_size, recent);",
          """let target = crate::layout::collection_target(limit, older_size, last_size, recent);
                 let budget = if bursts {
                     eprintln!("{} {} {}", round, batch.len(), target);
                     round += 1;
-                    Duration::from_secs(10)
+                    if budget.is_zero() { budget } else { Duration::from_secs(10) }
                 } else { budget };"""),
         ("rx.recv_timeout(left)", """if bursts {
                             eprintln!("wait");
@@ -309,7 +310,7 @@ def handoff(exe, test, tmp, mode, flag, limit, fail, policy):
     assert reopened in (("0|0\n", "0|1\n") if fail else (f"0|{101 + 10*limit}\n",))
 
 
-def bursts(exe, test, tmp, pipeline=False):
+def bursts(exe, test, tmp, pipeline=False, reservations=False):
     db, gate = tmp / "data", str(tmp / "burst")
     cli = [exe, "--db", db, "--wal-inline", "--check"]
     subprocess.run(cli, input=CREATE + ";INSERT INTO kv VALUES(0,0);", text=True, check=True)
@@ -317,14 +318,22 @@ def bursts(exe, test, tmp, pipeline=False):
     # The seventh (zero-based) round simulates a gap after a steady
     # burst. The next two groups must train the target again.
     sizes = [1, 2, 2, 2, 4, 4, 4, 4, 4, 2]
-    targets = [6, 6, 6, 2, 2, 6, 4, 6, 6, 4]
+    if reservations:
+        # One grouped or split submission cannot grant itself a wait.
+        # Rounds 4..6 each submit two pairs, round 9 two singletons.
+        demand = [1, 1, 1, 1, 4, 4, 4, 1, 1, 2]
+        targets = [6, 6, 6, 6, 6, 6, 4, 6, 6, 6]
+    else:
+        demand = sizes
+        targets = [6, 6, 6, 2, 2, 6, 4, 6, 6, 4]
     expected = []
     with socket.socket(socket.AF_UNIX) as listener:
         listener.settimeout(10)
         listener.bind(gate)
         listener.listen()
         policy = "pipeline-bursts" if pipeline else "bursts"
-        with subprocess.Popen([test, db, "inline", "ok", policy], env=env,
+        options = ["reservations"] if reservations else []
+        with subprocess.Popen([test, db, "inline", "ok", policy, *options], env=env,
                               stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                               stderr=subprocess.PIPE, bufsize=0) as child:
             def expect(line):
@@ -332,14 +341,15 @@ def bursts(exe, test, tmp, pipeline=False):
                 assert child.stdout.readline() == line + b"\n"
             try:
                 for i, (size, target) in enumerate(zip(sizes, targets)):
+                    history = 0 if i in (0, 7) else demand[i-1]
+                    busy = demand[i] > 1 or history > 1
                     if pipeline:
-                        if size < target and i not in (0, 7):
+                        if size < target and busy and i not in (0, 7):
                             expected.append("wait")
-                        history = 0 if i in (0, 7) else sizes[i-1]
                         expected.append(f"{i} {size} {target} {history}")
                     else:
                         expected.append(f"{i} {size} {target}")
-                        if size < target:
+                        if size < target and busy and i != 0:
                             expected.append("wait")
                     with closing(listener.accept()[0]) as sync:
                         if i + 1 < len(sizes):
@@ -808,6 +818,10 @@ if __name__ == "__main__":
         with tempfile.TemporaryDirectory() as tmp:
             bursts(Path(sys.argv[1]).resolve(), grouped, Path(tmp), pipeline=True)
         print("PASS adaptive pipeline wait target, burst growth, idle and recordless reset")
+        for pipeline in (False, True):
+            with tempfile.TemporaryDirectory() as tmp:
+                bursts(Path(sys.argv[1]).resolve(), grouped, Path(tmp), pipeline, reservations=True)
+        print("PASS isolated reservations skip timers, mixed reservations learn full size and reopen")
         for mode, flags in [("default", []), ("wal", ["--wal"]), ("delta", ["--wal-delta"]),
                             ("packed", ["--wal-packed"]), ("inline", ["--wal-inline"])]:
             for fail in (False, True):

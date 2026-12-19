@@ -36,6 +36,23 @@ struct Request {
     reply: Reply,
 }
 
+// Reservations occupy consecutive FIFO tickets, even across a queue
+// wrap. Equal endpoints identify one submission in constant time. Only
+// the wait policy sees this reduced size. Admission still counts edits
+// by transaction and a mixed burst trains on its full transaction count.
+fn collection_size(batch: &[(Request, DbResult<()>)]) -> usize {
+    if batch.len() >= 2 {
+        let first = &batch[0].0.reply.0;
+        let last = &batch[batch.len() - 1].0.reply.0;
+        if let (Some(Target::Member(a, _)), Some(Target::Member(b, _))) = (first, last) {
+            if Arc::ptr_eq(a, b) {
+                return 1;
+            }
+        }
+    }
+    batch.len()
+}
+
 impl Request {
     fn new(edits: Vec<Edit>, reply: Reply) -> Self {
         Request { edits, reply }
@@ -336,7 +353,7 @@ impl Writer {
                 if !recent {
                     last_size = 0;
                 }
-                let us = crate::layout::collection_budget(previous, cap, batch.len(), recent);
+                let us = crate::layout::collection_budget(previous, cap, collection_size(&batch), recent);
                 let budget = Duration::from_micros(us as u64);
                 let target = crate::layout::collection_target(limit, older_size, last_size, recent);
                 while batch.len() < limit {
@@ -423,8 +440,8 @@ impl Writer {
                     .as_micros()
                     .min(usize::MAX as u128) as usize;
                 older_size = last_size;
-                last_size = if changed { batch.len() } else { 0 };
-                last_burst = if changed && batch.len() > 1 {
+                last_size = if changed { collection_size(&batch) } else { 0 };
+                last_burst = if last_size > 1 {
                     Some(end)
                 } else {
                     None

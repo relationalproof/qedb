@@ -279,7 +279,7 @@ fn handoff(mut writer: Writer, limit: usize, fail: bool, race: bool) {
 
 // The parent holds each publication until the following batch is
 // queued. No sleep is needed to make the batch boundaries repeatable.
-fn bursts(writer: Writer, pipeline: bool) {
+fn bursts(writer: Writer, pipeline: bool, reservations: bool) {
     let db = if pipeline {
         writer.into_adaptive_pipeline(6, 250)
     } else {
@@ -287,16 +287,33 @@ fn bursts(writer: Writer, pipeline: bool) {
     }
     .unwrap();
     let mut pending = vec![db.submit(vec![Edit::Increment(0, 1)]).unwrap()];
-    for size in [2, 2, 2, 4, 4, 4, 4, 4, 2] {
+    let mut receipts = Vec::new();
+    // Equal transaction counts, different numbers of FIFO reservations.
+    for (size, parts) in [(2, 1), (2, 1), (2, 1), (4, 2), (4, 2), (4, 2), (4, 1), (4, 1), (2, 2)] {
         rendezvous("ready");
-        for _ in 0..size {
-            pending.push(db.submit(vec![Edit::Increment(0, 1)]).unwrap());
+        if reservations {
+            for _ in 0..parts {
+                let edits = vec![vec![Edit::Increment(0, 1)]; size / parts];
+                let receipt = if receipts.len() % 2 == 0 {
+                    db.submit_group(edits)
+                } else {
+                    db.submit_batch(edits)
+                }.unwrap();
+                receipts.push((receipt, size / parts));
+            }
+        } else {
+            for _ in 0..size {
+                pending.push(db.submit(vec![Edit::Increment(0, 1)]).unwrap());
+            }
         }
         println!("queued");
         io::stdout().flush().unwrap();
     }
     for receipt in pending {
         receipt.wait().unwrap();
+    }
+    for (receipt, size) in receipts {
+        assert_eq!(receipt.wait().unwrap(), vec![Ok(()); size]);
     }
     assert_eq!(db.get(0), Ok(Some(29)));
     assert_eq!(db.published_groups(), Ok(10));
@@ -583,7 +600,7 @@ fn main() {
         return direct_group(writer, fail);
     }
     if policy == "bursts" || policy == "pipeline-bursts" {
-        return bursts(writer, policy == "pipeline-bursts");
+        return bursts(writer, policy == "pipeline-bursts", option.as_deref() == Some("reservations"));
     }
     if policy == "handoff" || policy == "race" {
         return handoff(writer, option.unwrap().parse().unwrap(), fail, policy == "race");

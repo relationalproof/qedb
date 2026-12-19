@@ -33,7 +33,7 @@ fn main() {
     let round = match mode.as_deref() {
         Some("separate" | "shared" | "batch" | "separate-pipeline" | "shared-pipeline" | "batch-pipeline") => {
             let width = args.next().unwrap().parse::<usize>().unwrap();
-            assert!(width > 0 && width <= limit && limit <= 169 && format == Format::Delta);
+            assert!(width > 0 && width <= limit && limit <= 65536 && format == Format::Delta);
             let shared = match mode.as_deref() {
                 Some("batch" | "batch-pipeline") => Some(false),
                 Some("shared" | "shared-pipeline") => Some(true),

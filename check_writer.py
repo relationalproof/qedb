@@ -255,12 +255,15 @@ def producer_rounds(tmp):
     folder = tmp / "producer-rounds"
     folder.mkdir()
     seed_native(folder / "seed", 256, "--wal-delta")
-    for workers, width, limit in [(1, 8, 8), (4, 3, 5), (4, 4, 8)]:
+    for workers, width, limit in [(1, 8, 8), (4, 3, 5), (4, 4, 8),
+                                  (1, 170, 170), (4, 128, 338), (1, 5410, 5410)]:
         save_oracle(folder / "oracle", make_trace(folder / "trace", workers, 256, 3 * width, 0))
         for mode in BATCH_MODES.values():
             sample = trial(folder, mode, workers, width, limit, 3, 256)
             if mode.startswith("shared") and 2 * width > limit:
                 assert sample["groups"] == workers * 3
+            if workers == 1 and not mode.startswith("separate"):
+                assert sample["growth"] == ((width + 168) // 169) * 4096 * 3
     print("PASS producer rounds, individual, shared and split batch receipts, WAL frames and reopen")
 
 

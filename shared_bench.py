@@ -11,6 +11,7 @@ from pathlib import Path
 
 from embedded_mixed import BUILD, MIXED, make_trace, measure_mixed, save_oracle
 from session_reads import seed_native
+from producer_frames import BLOCK, frame_counts
 
 MODES = {"Separate": "separate", "Shared": "shared",
          "Separate pipeline": "separate-pipeline", "Shared pipeline": "shared-pipeline"}
@@ -24,8 +25,7 @@ def trial(folder, mode, workers, width, limit, rounds, rows, runner=MIXED):
     before = db.stat().st_size
     cmd = [runner, db, folder / "trace", str(workers), str(limit), mode, str(width)]
     ns, count, p50, p99, groups, rss, cpu = measure_mixed(cmd)
-    # One sample per producer round. One QD04 frame per publication
-    # for these single-record increments and a limit of at most 169.
+    # Count rounds, publications and physical frames independently.
     per_group = min(workers * width, limit)
     maximum = workers * width * rounds
     if mode.startswith("shared"):
@@ -33,11 +33,11 @@ def trial(folder, mode, workers, width, limit, rounds, rows, runner=MIXED):
         maximum = workers * rounds
     if (count != workers * rounds or not 0 < p50 <= p99 <= ns
             or min(rss, cpu) <= 0 or not rounds <= groups <= maximum
-            or groups * per_group < count * width
-            or db.stat().st_size - before != (groups + 1) * 4096):
+            or groups * per_group < count * width):
         raise ValueError(f"inconsistent producer counters for {mode}")
+    frames = frame_counts(db, before, count * width, groups, per_group)
     subprocess.run([MIXED, db, folder / "oracle", "verify", str(rows)], timeout=60, check=True)
-    return dict(ns=ns, groups=groups, round_p50_ns=p50, round_p99_ns=p99,
+    return dict(ns=ns, groups=groups, growth=len(frames) * BLOCK, round_p50_ns=p50, round_p99_ns=p99,
                 cpu_us=cpu, rss_kib=rss)
 
 
@@ -57,10 +57,10 @@ def main(argv=None):
     modes = BATCH_MODES if args.batch else MODES
     if args.repeats is None:
         args.repeats = 6 if args.batch else 8
-    if (not 1 <= args.limit <= 169 or not all(1 <= n <= 256 for n in args.workers)
+    if (not 1 <= args.limit <= 65536 or not all(1 <= n <= 256 for n in args.workers)
             or not all(1 <= n <= args.limit for n in args.widths)
             or args.rounds < 1 or args.repeats < 1 or args.repeats % len(modes)):
-        parser.error("use 1..256 workers, 1..limit widths, limit <= 169, positive rounds and full rotations")
+        parser.error("use 1..256 workers, 1..limit widths, limit <= 65536, positive rounds and full rotations")
     if bool(args.prior) != bool(args.prior_json):
         parser.error("provide --prior and --prior-json together")
     if args.prior and (not args.prior.is_file() or args.json.resolve() == args.prior_json.resolve()

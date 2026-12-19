@@ -12,6 +12,7 @@ from statistics import median
 import shared_bench
 from embedded_mixed import BASE, BUILD, MIXED, make_trace, save_oracle
 from reader_bench import instrument_sync
+from producer_frames import frame_counts
 from session_reads import seed_native
 
 
@@ -102,8 +103,7 @@ def trial(exe, folder, workers, width, limit, rounds):
     cmd = [exe, path, folder / "trace", str(workers), str(limit), "batch-pipeline", str(width)]
     run = subprocess.run(cmd, capture_output=True, text=True, check=True, timeout=300)
     sample = observations(run.stdout, run.stderr, workers, width, limit, rounds)
-    if path.stat().st_size - before != (sample["groups"] + 1) * 4096:
-        raise ValueError("wrong QD04 file growth")
+    frame_counts(path, before, workers * rounds * width, sample["groups"], min(workers * width, limit))
     subprocess.run([MIXED, path, folder / "oracle", "verify", "4096"], check=True, timeout=60)
     return sample
 
@@ -130,7 +130,7 @@ def main(argv=None):
         return
     limits = args.limits
     if (not args.json or not 1 <= args.workers <= 256 or args.rounds < 1
-            or not 1 <= args.width <= min(limits) <= max(limits) <= 169
+            or not 1 <= args.width <= min(limits) <= max(limits) <= 65536
             or len(set(limits)) != len(limits) or args.repeats < 1
             or args.repeats % (len(limits) * (2 if args.prior else 1))):
         parser.error("provide --json, valid producer sizes and complete rotations in both orders")

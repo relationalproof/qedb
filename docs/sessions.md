@@ -80,8 +80,9 @@ The writer accepts the next group only after completing its current
 one. With a positive wait budget the coordinator can fill spare slots
 during the preceding sync. The extra wait starts at the later of the
 first request and publication of the prior group. A full group needs
-no extra wait. A slow sync can delay both groups. The extra group retains a page
-directory and the dirty page versions or delta values needed for replay.
+no extra wait. A slow sync can delay both groups. The extra group
+retains a page directory and the dirty page versions or delta values
+needed for replay.
 A transaction may dirty many pages, so a group limit bounds request
 count but cannot bound memory in bytes. The default keeps disk work and
 request installation on the same thread.
@@ -140,14 +141,18 @@ value and make a decision before writing.
 
 ## Isolation
 
-BEGIN pins the current page versions. Each session reads its own changes
-and copies pages on write. One coordinator checks the keys targeted by the
-transaction against later commits, replays accepted writes on the latest
-tree and publishes durable state before acknowledging COMMIT. Retry the
+BEGIN pins the current page versions. Point reads and ordered scans use
+the shared page directory directly. A transaction creates a private
+directory at its first write or multi-key aggregate. It keeps the
+original snapshot throughout that transition and reads its own edits.
+The coordinator checks the keys targeted by the transaction against
+later commits and replays accepted writes on the latest tree. The server
+waits for publication before acknowledging COMMIT. Retry the
 whole transaction after `ERR write conflict`. Even a change later undone
 by another commit can conflict. A missing-key update or delete also counts
-as a write intent. Version history is cleared on publication when no
-earlier snapshots remain. Long transactions can retain pages and history.
+as a write intent. Without earlier snapshots, the coordinator can
+retire history up through the visible version. Pending changes remain
+available for conflict checks. Long transactions can retain pages and history.
 
 The default is snapshot isolation. Only write intents participate in conflict
 checks. Two transactions can both see two rows and then delete different

@@ -50,6 +50,14 @@ after killing the server. The signed addition contract applies to each
 increment. Ordering replies and reducing a sequence of updates to a
 single physical edit are covered by tests and remain outside the proof.
 
+The [publication tests](../check_overlap.py) build a separate instrumented
+server that stops just before the final file sync. They allow the sync
+to run or return an I/O error at that boundary. This checks visibility
+and response ordering under controlled schedules. A failed sync can
+still leave its own complete group recoverable. The tests require all
+previously acknowledged groups to survive, and exclude later staged
+groups from recovery. Background publication has no end-to-end proof.
+
 The [proof test](../check_proof.py) checks eight deliberately broken builds.
 Rattle must reject a split that drops an entry, an overflow check that
 ignores an earlier maximum, a merge that omits the left prefix offset and

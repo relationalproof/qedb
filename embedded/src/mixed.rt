@@ -10,7 +10,18 @@ fn main() {
     let mut args = std::env::args().skip(1);
     let path = args.next().unwrap();
     let trace = args.next().unwrap();
-    let threads = args.next().unwrap().parse::<usize>().unwrap();
+    let mode = args.next().unwrap();
+    if mode == "verify" {
+        let mut oracle = mixed_driver::Oracle::open(&trace);
+        let db = qedb_embed::Snapshot::open(&path, Format::Delta).unwrap();
+        let mut cursor = db.scan(i64::MIN, i64::MAX);
+        while let Some((id, value)) = cursor.next() {
+            oracle.row(id, value);
+        }
+        oracle.finish(args.next().unwrap().parse().unwrap());
+        return;
+    }
+    let threads = mode.parse::<usize>().unwrap();
     let limit = args.next().unwrap().parse::<usize>().unwrap();
     let mut writer = Writer::open(&path, Format::Delta).unwrap();
     writer.write(&[Edit::Increment(0, 1)]).unwrap();

@@ -64,7 +64,35 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     }
     let path = args.next().unwrap();
     let trace = args.next().unwrap();
-    let workers = args.next().unwrap().parse::<usize>()?;
+    let action = args.next().unwrap();
+    if action == "verify" {
+        const SCAN: &str = "SELECT id,value FROM kv ORDER BY id";
+        let mut oracle = driver::Oracle::open(&trace);
+        if mode == "sqlite" {
+            let conn = rusqlite::Connection::open(&path)?;
+            let mut stmt = conn.prepare(SCAN)?;
+            let mut rows = stmt.query([])?;
+            while let Some(row) = rows.next()? {
+                oracle.row(row.get(0)?, row.get(1)?);
+            }
+        } else {
+            assert_eq!(mode, "turso");
+            let db = Database::open(
+                Arc::new(PlatformIO::new()?),
+                &path,
+                OpenOptions::new(Arc::new(SqliteDialect)),
+            )?;
+            let conn = db.connect()?;
+            conn.prepare(SCAN)?.run_with_row_callback(|row| {
+                oracle.row(row.get::<i64>(0)?, row.get::<i64>(1)?);
+                Ok(())
+            })?;
+            conn.close()?;
+        }
+        oracle.finish(args.next().unwrap().parse()?);
+        return Ok(());
+    }
+    let workers = action.parse::<usize>()?;
     let limit = args.next().unwrap().parse::<usize>()?;
     let (tx, rx) = mpsc::sync_channel(limit);
     if mode == "sqlite" {

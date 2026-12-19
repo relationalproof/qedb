@@ -73,3 +73,43 @@ pub fn measure(path: &str, threads: usize, launch: impl Fn(Worker) -> JoinHandle
         samples[(samples.len() * 99 - 1) / 100]
     );
 }
+
+// Reopen verification runs in a separate process. The generator only has
+// to serialize changed rows. Every other row has the seed value -id/2.
+pub struct Oracle {
+    next: i64,
+    changed: Vec<(i64, i64)>,
+}
+
+impl Oracle {
+    pub fn open(path: &str) -> Self {
+        let bytes = std::fs::read(path).unwrap();
+        assert_eq!(bytes.len() % 16, 0);
+        let mut changed = Vec::new();
+        for pair in bytes.chunks_exact(16).rev() {
+            changed.push((
+                i64::from_le_bytes(pair[..8].try_into().unwrap()),
+                i64::from_le_bytes(pair[8..].try_into().unwrap()),
+            ));
+        }
+        Self { next: 0, changed }
+    }
+
+    pub fn row(&mut self, id: i64, value: i64) {
+        assert_eq!(id, 2 * self.next);
+        let expected = match self.changed.last() {
+            Some(&(k, _)) if k == id => self.changed.pop().unwrap().1,
+            _ => -self.next,
+        };
+        if value != expected {
+            eprintln!("wrong value at id {}: expected {}, got {}", id, expected, value);
+            std::process::exit(2);
+        }
+        self.next += 1;
+    }
+
+    pub fn finish(self, rows: usize) {
+        assert_eq!(self.next as usize, rows);
+        assert!(self.changed.is_empty());
+    }
+}

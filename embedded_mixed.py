@@ -12,15 +12,14 @@ import tempfile
 from pathlib import Path
 
 from bench import build_turso
-from embedded_writes import BASE, BUILD, verify
+from embedded_writes import BASE, BUILD
 from session_reads import seed
 
 MIXED = BASE / "bazel-bin/embedded/mixed"
 
 
 def make_trace(path, workers, rows, writes, ratio):
-    values = [-i for i in range(rows)]
-    values[0] += 1
+    values = {0: 1}  # warmup increment
     # Give each client disjoint keys. All answers are deterministic even
     # when requests reach the publisher in different orders.
     with path.open("wb") as out:
@@ -32,9 +31,15 @@ def make_trace(path, workers, rows, writes, ratio):
             for write in events:
                 row = rng.choice(keys)
                 if write:
-                    values[row] += 1
-                out.write(struct.pack("<qq", row * 2, -(1 << 63) if write else values[row]))
-    return "".join(f"{i*2}|{v}\n" for i, v in enumerate(values))
+                    values[row] = values.get(row, -row) + 1
+                out.write(struct.pack("<qq", row * 2, -(1 << 63) if write else values.get(row, -row)))
+    return values
+
+
+def save_oracle(path, values):
+    with path.open("wb") as out:
+        for i, value in sorted(values.items()):
+            out.write(struct.pack("<qq", 2*i, value))
 
 
 def main():
@@ -44,6 +49,8 @@ def main():
     parser.add_argument("--writes", type=int, default=48, help="increments per client")
     parser.add_argument("--repeats", type=int, default=4)
     parser.add_argument("--limit", type=int, default=64)
+    parser.add_argument("--prior", type=Path, help="also run an older embedded mixed executable")
+    parser.add_argument("--skip-index", action="store_true", help="omit the indexed variant")
     parser.add_argument("--serial", action="store_true", help="include QEDB with one sync per call")
     parser.add_argument("--adaptive-us", type=int, help="also measure adaptive grouping with this wait cap")
     parser.add_argument("--json", type=Path)
@@ -61,6 +68,11 @@ def main():
                 repeats=args.repeats, samples=[])
     engines = {"QEDB": ([MIXED], "native"), "SQLite": ([control, "--mixed", "sqlite"], "sqlite"),
                "Turso": ([control, "--mixed", "turso"], "turso"), "Indexed": ([MIXED], "native")}
+    if args.skip_index:
+        del engines["Indexed"]
+    if args.prior:
+        data["prior"] = args.prior.name
+        engines["Prior"] = ([args.prior.resolve()], "native")
     if args.adaptive_us is not None:
         if not 1 <= args.adaptive_us <= 1000:
             parser.error("--adaptive-us must be in 1..1000")
@@ -72,9 +84,10 @@ def main():
         folder = Path(tmp)
         seed(folder, args.rows)
         trace = folder / "trace"
+        oracle = folder / "expected"
         for n in args.workers:
             for ratio in (19, 1):
-                expected = make_trace(trace, n, args.rows, args.writes, ratio)
+                save_oracle(oracle, make_trace(trace, n, args.rows, args.writes, ratio))
                 ops = args.writes * (ratio + 1) * n
                 reads = ratio * 100 // (ratio + 1)
                 samples = {name: [] for name in engines}
@@ -97,7 +110,9 @@ def main():
                             if (ns <= 0 or writes != n * args.writes or not 0 < p50 <= p99
                                     or not 0 < groups <= writes <= groups * min(limit, n)):
                                 raise ValueError(f"bad counters for {name}: {raw}")
-                            verify(name, path, expected, control)
+                            verifier = [MIXED] if source == "native" else cmd
+                            subprocess.run([*verifier, path, oracle, "verify", str(args.rows)],
+                                           check=True, timeout=90)
                             samples[name].append(dict(ns=ns, groups=groups, p50_ns=p50, p99_ns=p99))
                             print(n, reads, rep, name, round(ops*1e9/ns), groups, flush=True)
                 data["samples"].append(dict(workers=n, read_pct=reads, operations=ops, results=samples))

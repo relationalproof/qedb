@@ -132,7 +132,8 @@ def churn(tmp):
 
 
 def concurrent(tmp):
-    from embedded_mixed import MIXED, make_trace, seed, verify
+    from embedded_mixed import MIXED, make_trace, save_oracle, seed
+    from embedded_writes import verify
 
     # Include small limits, contention, and a key that every client updates.
     threads, writes = 8, 11
@@ -142,10 +143,11 @@ def concurrent(tmp):
         folder.mkdir()
         seed(folder, 64)
         trace = folder / "keys"
-        expected = make_trace(trace, threads, 64, writes, 1)
+        values = make_trace(trace, threads, 64, writes, 1)
         if name == "hot":
             trace.write_bytes(struct.pack("<qq", 0, MIN) * (threads * writes))
-            expected = "".join(f"{i*2}|{threads*writes+1 if i == 0 else -i}\n" for i in range(64))
+            values = {0: threads*writes+1}
+        expected = "".join(f"{i*2}|{values.get(i, -i)}\n" for i in range(64))
         db = folder / "native"
         cmd = [MIXED, db, trace, str(threads), str(limit)]
         if indexed:
@@ -156,6 +158,15 @@ def concurrent(tmp):
         _, count, _, _, groups = map(int, output.split())
         assert count == threads*writes and 1 <= groups <= count <= groups*limit
         verify("QEDB", db, expected, None)
+        oracle = folder / "oracle"
+        save_oracle(oracle, values)
+        check_rows = [MIXED, db, oracle, "verify", "64"]
+        subprocess.run(check_rows, check=True, timeout=10)
+        if name == "hot":
+            # Even untouched rows must be verified.
+            save_oracle(oracle, {**values, 63: 0})
+            failure = subprocess.run(check_rows, capture_output=True, timeout=10)
+            assert failure.returncode == 2 and b"wrong value at id 126" in failure.stderr
     print("PASS concurrent embedded increments, group limits, indexed reads and shared key")
 
 

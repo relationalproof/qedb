@@ -44,6 +44,12 @@ Other tests cover changes that restore the original value. A short run
 of the [concurrent benchmark](../sustained.py) checks tickets, counters
 and reopened contents without imposing a throughput target.
 
+The session suite also checks 40 seeded bursts with a multi-leaf tree
+against SQLite, plus overflow, short writes, read barriers and recovery
+after killing the server. The signed addition contract applies to each
+increment. Ordering replies and reducing a sequence of updates to a
+single physical edit are covered by tests and remain outside the proof.
+
 The [proof test](../check_proof.py) checks eight deliberately broken builds.
 Rattle must reject a split that drops an entry, an overflow check that
 ignores an earlier maximum, a merge that omits the left prefix offset and

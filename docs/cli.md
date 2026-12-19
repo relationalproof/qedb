@@ -102,9 +102,11 @@ publication and recovery policy as QW03.
 A transaction whose only edit is one successful UPDATE can use a 24-byte
 record containing leaf number, slot, key and value. Replay checks the leaf,
 slot and exact key before applying each record in order. One 4 KiB frame
-holds up to 169 such commits from one group. Individual publication uses
+holds up to 169 records from one group. Individual publication uses
 one frame per update. Other writes flush buffered records before logging
 full pages and a commit marker. Checkpoints always contain complete pages.
+In [pipelined sessions](sessions.md#pipelined-writes), consecutive updates
+to one key can use a single record for the final value of that run.
 The Rattle `delta_offset` contract checks every record boundary.
 
 ### Reclaiming log space

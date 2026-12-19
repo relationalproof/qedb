@@ -44,7 +44,8 @@ after the first request. The default wait is zero. A lone request will
 finish without waiting for a full group. The wait budget excludes disk I/O.
 
 For a variable number of connections, add `--adaptive-group` with a
-positive wait budget. Each worker waits for one request or pipeline of requests at a time.
+positive wait budget. Each worker waits for one request or one burst
+of pipelined writes at a time.
 When all connected workers are waiting for replies, the coordinator
 publishes immediately even if N is larger. New arrivals can join the
 next group. Idle readers count as connected, so the deadline still
@@ -53,9 +54,9 @@ See the [eight-client measurements](../results/counters.md#adaptive-grouping-wit
 for the effect on throughput and latency.
 
 The coordinator checks conflicts in queue order, including changes accepted
-earlier in the same group. Consecutive pipelined updates can share a final row image. Other
-physical writes retain separate markers or delta records. Readers see the previous snapshot until publication
-succeeds. No success is sent before the file sync. On storage failure the
+earlier in the same group. Consecutive pipelined updates can share a final
+row image. Other physical writes retain separate markers or delta records.
+Readers see the previous snapshot until publication succeeds. No success is sent before the file sync. On storage failure the
 service exits. Reopen and check the outcome of unacknowledged requests.
 
 The local control command `STATS` returns `writes|groups` since startup.

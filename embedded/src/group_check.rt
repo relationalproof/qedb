@@ -392,28 +392,29 @@ fn batch_gate(writer: Writer, policy: &str, fail: bool) {
 
 // Hold the second producer inside submit while a full lap is retired.
 // The consumer must start the second sync before that producer resumes.
-fn parked(writer: Writer, policy: &str, action: &str, batch: bool) {
+fn parked(writer: Writer, policy: &str, action: &str, batch: bool, width: usize) {
     let writer = match policy {
-        "immediate" => writer.into_grouped(5),
-        "adaptive" => writer.into_adaptive(5, 250),
-        "pipeline" => writer.into_pipelined(5),
-        "parallel" => writer.into_pipelined_with_parallel_replies(5),
-        "adaptive-pipeline" => writer.into_adaptive_pipeline(5, 250),
+        "immediate" => writer.into_grouped(width),
+        "adaptive" => writer.into_adaptive(width, 250),
+        "pipeline" => writer.into_pipelined(width),
+        "parallel" => writer.into_pipelined_with_parallel_replies(width),
+        "adaptive-pipeline" => writer.into_adaptive_pipeline(width, 250),
         _ => panic!(),
     }.unwrap();
     let db = std::sync::Arc::new(writer);
     let handle = db.clone();
     let first = std::thread::spawn(move || {
-        handle.submit_group(vec![vec![Edit::Increment(0, 1)]; 5]).unwrap()
+        handle.submit_group(vec![vec![Edit::Increment(0, 1)]; width]).unwrap()
     });
     rendezvous("started");
-    let edits = vec![
+    let mut edits = vec![
         vec![Edit::Increment(0, 10)],
         vec![Edit::Increment(0, 100), Edit::Insert(0, 10)],
         Vec::new(),
         vec![Edit::Increment(0, 20)],
         vec![Edit::Increment(0, 40)],
     ];
+    edits.resize(width, vec![Edit::Increment(0, 1)]);
     let receipt = if batch { db.submit_batch(edits) } else { db.submit_group(edits) }.unwrap();
     let prefix = first.join().unwrap().wait();
     if action == "fail-first" {
@@ -423,18 +424,19 @@ fn parked(writer: Writer, policy: &str, action: &str, batch: bool) {
         println!("done");
         return;
     }
-    assert_eq!(prefix.unwrap(), vec![Ok(()); 5]);
+    assert_eq!(prefix.unwrap(), vec![Ok(()); width]);
     assert_eq!(db.published_groups(), Ok(1));
-    assert_eq!(db.get(0), Ok(Some(5)));
+    assert_eq!(db.get(0), Ok(Some(width as i64)));
     rendezvous("prefix");
     if action == "fail" {
         assert!(receipt.wait().is_err());
         assert!(db.get(0).is_err());
     } else {
-        assert_eq!(receipt.wait().unwrap(),
-                   vec![Ok(()), Err("duplicate primary key"), Ok(()), Ok(()), Ok(())]);
+        let mut expected = vec![Ok(()); width];
+        expected[1] = Err("duplicate primary key");
+        assert_eq!(receipt.wait().unwrap(), expected);
         assert_eq!(db.published_groups(), Ok(2));
-        assert_eq!(db.get(0), Ok(Some(75)));
+        assert_eq!(db.get(0), Ok(Some(2 * width as i64 + 65)));
     }
     println!("done");
 }
@@ -554,7 +556,8 @@ fn main() {
     }
     .unwrap();
     if policy == "parked-group" || policy == "parked-batch" {
-        return parked(writer, &option.unwrap(), &action, policy == "parked-batch");
+        let width = args.next().unwrap().parse().unwrap();
+        return parked(writer, &option.unwrap(), &action, policy == "parked-batch", width);
     }
     if policy == "batch-gate" {
         return batch_gate(writer, &option.unwrap(), fail);

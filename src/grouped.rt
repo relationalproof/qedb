@@ -221,6 +221,8 @@ impl Writer {
         let mut pages = crate::pager::Publication::default();
         let mut previous = 0;
         let mut last_burst = None;
+        let mut older_size = 0;
+        let mut last_size = 0;
         while let Some(first) = rx.recv() {
             let start = Instant::now();
             batch.push((first, Ok(())));
@@ -235,8 +237,12 @@ impl Writer {
                 // gap as its clients wake up and enqueue the next round.
                 let recent = last_burst
                     .is_some_and(|end| start.duration_since(end).as_micros() < cap as u128);
+                if !recent {
+                    last_size = 0;
+                }
                 let us = crate::layout::collection_budget(previous, cap, batch.len(), recent);
                 let budget = Duration::from_micros(us as u64);
+                let target = crate::layout::collection_target(limit, older_size, last_size, recent);
                 while batch.len() < limit {
                     // Keep one deadline across all arrivals.
                     let Some(left) = budget.checked_sub(start.elapsed()) else {
@@ -245,7 +251,14 @@ impl Writer {
                     if left.is_zero() {
                         break;
                     }
-                    let Some(req) = rx.recv_timeout(left) else {
+                    // Once the last two groups agree, stop sleeping at
+                    // that size but keep draining work already queued.
+                    let next = if batch.len() >= target {
+                        rx.try_recv()
+                    } else {
+                        rx.recv_timeout(left)
+                    };
+                    let Some(req) = next else {
                         break;
                     };
                     batch.push((req, Ok(())));
@@ -307,6 +320,8 @@ impl Writer {
                     .duration_since(service)
                     .as_micros()
                     .min(usize::MAX as u128) as usize;
+                older_size = last_size;
+                last_size = if changed { batch.len() } else { 0 };
                 last_burst = if changed && batch.len() > 1 {
                     Some(end)
                 } else {

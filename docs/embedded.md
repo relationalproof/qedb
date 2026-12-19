@@ -418,6 +418,15 @@ and refreshing the reader view. A single deadline starts when the worker
 takes the first request. Further arrivals never restart it. The first
 group and isolated requests after idle have no deliberate delay.
 
+If two consecutive groups in a burst had the same size of at least
+two, the next group stops waiting for more work once it reaches that
+size. It still takes ready requests up to the configured limit while
+time remains. For example, two groups of eight can end a wait at
+eight even when the queue has 256 slots. A ninth ready request can
+still join. A gap at least as long as the cap, a size change or a
+group without a successful nonempty request breaks the pattern.
+A late arrival after an early stop may need another sync.
+
 With a nonzero cap `into_adaptive` closes the group before execution. Requests that
 arrive during execution wait for the next group. The budget bounds the
 requested wait. Queueing, operating system scheduling and file sync

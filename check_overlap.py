@@ -44,6 +44,30 @@ def embedded_test(package):
     # before the worker checks for arrivals. All others gate final sync.
     path = package / "src/grouped.rt"
     source = path.read_text()
+    # The burst test supplies a deterministic clock for the recent
+    # predicate and reports which groups actually attempt a timed wait.
+    for anchor, replacement in [
+        ("let mut older_size = 0;", """let mut older_size = 0;
+        let bursts = std::env::var("QEDB_BURSTS").is_ok();
+        let mut round = 0;"""),
+        ("if !recent {", """let recent = if bursts {
+                    last_burst.is_some() && round != 7
+                } else { recent };
+                if !recent {"""),
+        ("let target = crate::layout::collection_target(limit, older_size, last_size, recent);",
+         """let target = crate::layout::collection_target(limit, older_size, last_size, recent);
+                let budget = if bursts {
+                    eprintln!("{} {} {}", round, batch.len(), target);
+                    round += 1;
+                    Duration::from_secs(10)
+                } else { budget };"""),
+        ("rx.recv_timeout(left)", """if bursts {
+                            eprintln!("wait");
+                            rx.try_recv()
+                        } else { rx.recv_timeout(left) }"""),
+    ]:
+        assert source.count(anchor) == 1
+        source = source.replace(anchor, replacement)
     direct = "let (writer, pages) = guard.as_mut()?;"
     assert source.count(direct) == 1
     source = source.replace(direct, direct + """
@@ -154,6 +178,46 @@ def handoff(exe, test, tmp, mode, flag, limit, fail, policy):
                     child.kill()
     reopened = subprocess.check_output(cli, input=SCAN, text=True)
     assert reopened in (("0|0\n", "0|1\n") if fail else (f"0|{101 + 10*limit}\n",))
+
+
+def bursts(exe, test, tmp):
+    db, gate = tmp / "data", str(tmp / "burst")
+    cli = [exe, "--db", db, "--wal-inline", "--check"]
+    subprocess.run(cli, input=CREATE + ";INSERT INTO kv VALUES(0,0);", text=True, check=True)
+    env = dict(os.environ, QEDB_BURSTS="1", QEDB_SYNC_GATE=gate)
+    # The seventh (zero-based) round simulates a gap after a steady
+    # burst. The next two groups must train the target again.
+    sizes = [1, 2, 2, 2, 4, 4, 4, 4, 4, 2]
+    targets = [6, 6, 6, 2, 2, 6, 4, 6, 6, 4]
+    expected = []
+    with socket.socket(socket.AF_UNIX) as listener:
+        listener.settimeout(10)
+        listener.bind(gate)
+        listener.listen()
+        with subprocess.Popen([test, db, "inline", "ok", "bursts"], env=env,
+                              stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                              stderr=subprocess.PIPE, bufsize=0) as child:
+            def expect(line):
+                assert select.select([child.stdout], [], [], 10)[0]
+                assert child.stdout.readline() == line + b"\n"
+            try:
+                for i, (size, target) in enumerate(zip(sizes, targets)):
+                    expected.append(f"{i} {size} {target}")
+                    if size < target:
+                        expected.append("wait")
+                    with closing(listener.accept()[0]) as sync:
+                        if i + 1 < len(sizes):
+                            expect(b"ready")
+                            child.stdin.write(b"go\n")
+                            expect(b"queued")
+                        sync.sendall(b"Y")
+                assert child.wait(10) == 0
+                observed = child.stderr.read().decode().splitlines()
+                assert observed == expected, observed
+            finally:
+                if child.poll() is None:
+                    child.kill()
+    assert subprocess.check_output(cli, input=SCAN, text=True) == f"0|{sum(sizes)}\n"
 
 
 def queue_order(exe, test, tmp, fail):
@@ -411,6 +475,9 @@ if __name__ == "__main__":
         package = Path(folder).resolve().relative_to(Path.cwd())
         test = instrument(package)
         grouped = embedded_test(package)
+        with tempfile.TemporaryDirectory() as tmp:
+            bursts(Path(sys.argv[1]).resolve(), grouped, Path(tmp))
+        print("PASS adaptive wait target, larger ready groups, idle reset and reopen")
         for mode, flags in [("default", []), ("wal", ["--wal"]), ("delta", ["--wal-delta"]),
                             ("packed", ["--wal-packed"]), ("inline", ["--wal-inline"])]:
             for limit in (1, 2):

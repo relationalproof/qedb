@@ -166,6 +166,13 @@ result must be at least two and equal both supplied sizes in a recent
 burst. It must return that size when those conditions hold. Tracking
 publications and sampling the clock are outside this proof.
 
+A separate gated QI06 execution test queues groups of two and four
+increments during the preceding sync. It supplies the recent/idle
+decision, substitutes a nonblocking check for the timed receive and
+records each attempted wait. It checks that the worker stops waiting
+at a repeated size, accepts larger ready groups, learns again after
+an idle gap and reopens with all 29 increments in ten publications.
+
 [Inline recovery tests](../check.py) cut a header write at each byte of
 a short publication and simulate short writes to either slot. They check
 exact fit, spill, fallback to an earlier inline tail, failed repair retries,

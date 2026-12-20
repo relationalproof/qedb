@@ -88,7 +88,7 @@ mark table is borrowed between transactions and must be clean again
 before the next edit. These are runtime checks. The layout proofs do
 not establish reference lifetimes or concurrent publication safety.
 
-The [proof test](../check_proof.py) checks twenty-four deliberately broken builds.
+The [proof test](../check_proof.py) checks twenty-five deliberately broken builds.
 Rattle must reject a split that drops an entry, an overflow check that
 ignores an earlier maximum, a merge that omits the left prefix offset and
 a recovery decision that accepts an unvalidated previous group. It must
@@ -250,6 +250,23 @@ allocation failures, including an I/O error after 256 frames of an
 unpublished group have been written. It checks the earlier snapshot
 and byte-identical retry. The engine uses Rattle's standard library
 Linux system call with no additional foreign axiom.
+
+The twenty-fifth mutant gives the preparer a fresh budget on a later
+queue gap. The [`burst_wait` contract](../src/layout.rt) proves that the
+requested wait never exceeds the cap. It returns zero after expiry
+and for a single submission without a recent multi-submission group.
+When eligible, elapsed time plus the returned duration equals the cap.
+The proof treats time and prior demand as supplied inputs.
+
+The [gated test](../check_overlap.py) checks both cap endpoints and
+rejects 1,001 µs. It counts clock initializations and supplies elapsed
+times of 0, 100 and 250 µs as four requests arrive. The preparer must
+initialize one clock, request waits of 250 and 150 µs and publish
+exactly once. Reopening must recover the sum of all four increments.
+A separate schedule checks that the burst pipeline retains its learned
+threshold after an idle gap and clears history after a recordless group.
+The tests also run with shared and split receipts. Wall-clock latency
+and thread scheduling remain outside the proof.
 
 [Inline recovery tests](../check.py) cut a header write at each byte of
 a short publication and simulate short writes to either slot. They check
@@ -436,7 +453,7 @@ both ends of its reservation have been queued. The worker must reach
 the second QD04 sync before the producer resumes. At that sync a
 reader must still see five and one published group. Success exposes
 75. A failed second sync must fail the receipt and allow only five or 75
-on reopen. Both submission methods run under all five policies.
+on reopen. Both submission methods run under all six policies.
 For the regular and parallel reply pipelines, the test also
 requires the preparer to reach its second offer before releasing
 the first sync. The file must have grown by just one 4 KiB frame.
@@ -467,13 +484,14 @@ Four concurrent producers also send three requests at a time,
 including a duplicate-key rollback. With five slots, 32 submissions
 must yield 32 publications. The checks exercise empty requests,
 dropped receipts and receipt waits after shutdown under immediate,
-adaptive, pipelined, adaptive pipelined and parallel reply policies.
+adaptive, pipelined, adaptive pipelined, burst pipelined and parallel
+reply policies.
 
 For [split batches](embedded.md#sharing-a-receipt-across-publications),
 the same four producers can use spare slots in the current publication.
 Their successful increments, rejected duplicate inserts, dropped
 receipts and final state are checked on all five storage formats with
-each of the five worker policies.
+each of the six worker policies.
 
 A second [gated test](../check_overlap.py) pauses after applying an
 increment of one, then admits four transactions across ticket wrap.
@@ -483,7 +501,7 @@ after the first sync, while the batch receipt is still waiting.
 Only the second successful sync can expose 15 and release the ordered
 results. A failed first sync allows recovery of zero or seven.
 A failed second sync allows seven or 15 and must fail the receipt.
-The test runs with immediate collection and all three pipeline
+The test runs with immediate collection and all four pipeline
 policies. These are execution checks. The ticket arithmetic proof
 does not cover scheduling, file syncs or receipt delivery.
 
@@ -492,7 +510,7 @@ tickets until the remaining requests have arrived. Two individual
 submissions surround a three-transaction nested group, a five-edit
 flat group and a three-transaction splittable batch. The flat group
 crosses the parallel notification midpoint. A waiter must register
-before the test releases the sync. Under all five worker policies,
+before the test releases the sync. Under all six worker policies,
 success must publish once, preserve each duplicate and overflow error
 in place, and reopen at 120. The test counts five worker acquisitions
 of the result mutex, one for each whole group and three for the

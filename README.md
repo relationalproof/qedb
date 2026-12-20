@@ -59,6 +59,7 @@ The query prints `42`. Rollback restored the deleted row.
 | Reserve a group from one producer | [`GroupedWriter::submit_group`](docs/embedded.md#submitting-a-group-from-one-producer) |
 | Share a receipt across publications | [`GroupedWriter::submit_batch`](docs/embedded.md#sharing-a-receipt-across-publications) |
 | Collect late arrivals after a pipelined sync | [`Writer::into_adaptive_pipeline`](docs/embedded.md#adaptive-collection-in-the-pipeline) |
+| Wait for a burst of independent submissions | [`Writer::into_burst_pipeline`](docs/embedded.md#collecting-a-burst-at-the-first-gap) |
 | Prepare embedded writes during WAL sync | [`Writer::into_pipelined`](docs/embedded.md#preparing-a-group-during-sync) |
 | Pack up to 4,096 value updates per transaction | [`--db FILE --wal-delta`](docs/cli.md#packed-wal-updates) |
 | Group updates by page and encode variable-width integers | [`--db NEW_FILE --wal-packed`](docs/cli.md#variable-width-wal-records) |
@@ -100,7 +101,7 @@ read interval merging, signed counter arithmetic, point index offsets,
 adaptive wait budgets, repack sizes, compact column offsets, leaf
 directory distances, rank table capacity, WAL record offsets, inline
 header bounds, publication ordering, queue ticket arithmetic and WAL
-reservation boundaries. Twenty-four deliberately broken variants must
+reservation boundaries. Twenty-five deliberately broken variants must
 fail verification. The proofs cover specific properties. They do not
 establish correctness of the entire engine.
 
@@ -210,6 +211,13 @@ updates 33 leaves. Batching cut writes from 35 to 3 while keeping
 the same 140 KiB and sync points. The report compares full-page
 writes with small deltas and includes SQLite and Turso controls
 at 1, 32 and 8,192 updates per transaction.
+
+In the [pipeline wait study](results/stream.md), one producer submitted
+64 independent edits per round. On Btrfs the opt-in burst pipeline
+with a 250 µs cap improved throughput by 37.2% and 47.4% over the
+regular pipeline in two runs. Compared with the adaptive pipeline
+it gained 5.7% and 11.9%. At 65,536 edits per round the gains over
+the regular pipeline narrowed to 2.0% and 1.5%.
 
 The [adaptive pipeline study](results/window.md) measures how
 often the preparer waits after every client has submitted a write.

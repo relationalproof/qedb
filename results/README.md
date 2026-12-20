@@ -32,6 +32,13 @@ Commit the samples, manifest and refreshed dashboard together.
 
 ## Studies
 
+The [pipeline wait study](stream.md) measures individual submissions
+with a regular pipeline, adaptive waiting and a timer that starts at
+the first queue gap. Choose **Writes** and **Pipeline waits** for
+Btrfs or tmpfs. **Pending receipts** compares an isolated experimental
+build on tmpfs. The dashboard summarizes percentiles per trial. The
+report pools individual rounds to estimate p99.
+
 The [receipt delivery study](delivery.md) compares per-transaction
 locking with one result lock per whole reservation. Under **Writes**,
 choose **Receipt delivery** for Btrfs or tmpfs. **Throughput** and

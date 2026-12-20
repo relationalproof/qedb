@@ -650,7 +650,7 @@ versions and offers the group immediately. The publisher can accept it
 only after completing the previous publication and sending its replies.
 The preparer cannot start a third group during that wait. This applies
 to the regular pipeline and the parallel reply mode. A positive adaptive
-window still processes the preceding group's timing before handoff,
+or burst window still processes the preceding group's timing before handoff,
 even when the current group is full.
 
 The preparer keeps an updated slot directly in its WAL record if the
@@ -795,3 +795,36 @@ a full group and a request after the window expires have no deliberate
 wait. Execution, scheduling and storage can still take longer than the
 budget. The [group commit comparison](../results/group-sync.md) reports
 throughput and write p99 for both policies.
+
+### Collecting a burst at the first gap
+
+Use `writer.into_burst_pipeline(128, 250)?` when a producer sends many
+independent submissions and then waits for their receipts. The first
+argument limits transactions per publication to 1 through 65,536. The
+second caps the requested collection wait at 0 through 1,000 µs. Zero
+selects the regular pipeline. The queue, single publisher, sync points
+and error handling stay the same.
+
+The preparer drains ready work while the previous publication runs.
+After the publisher gives permission, the preparer drains again. The
+first time it finds the queue empty with room to collect more, it starts
+one clock for that group. Processing late arrivals spends the same
+budget. For example, after spending 100 µs of a 250 µs budget, a second
+gap can request at most 150 µs. A full group goes straight to publication.
+
+A group containing multiple submissions can wait even on the first
+publication. An isolated submission can wait only if the previous
+publication combined multiple submissions and its reader view was
+installed less than one cap ago. One reservation sharing a receipt
+counts as one submission, including a fragment of a split batch.
+
+Two consecutive publications with multiple submissions and equal
+transaction counts teach the preparer when to stop waiting. This hint
+survives idle time. It only suppresses a wait, so the preparer can still
+take a larger ready group. A group with no records clears the history.
+
+Start with the [pipeline wait measurements](../results/stream.md).
+A longer wait can save syncs on short bursts and add latency when
+the producer has finished. The cap bounds the time requested at each
+gap from the remaining budget. Scheduling, processing, sync and receipt
+delivery can take longer.

@@ -4,6 +4,7 @@ import argparse
 import hashlib
 import json
 import platform
+import re
 import statistics
 import subprocess
 import tempfile
@@ -74,6 +75,13 @@ def compare(folder, runners, data, width):
                            for k, runs in pair.items()], flush=True)
 
 
+def render(data):
+    # Each probe can observe thousands of publications. Keep the size
+    # and delivery time of one publication together on one line.
+    text = json.dumps(data, indent=2)
+    return re.sub(r"\[\s+(\d+),\s+(\d+)\s+\]", r"[\1, \2]", text) + "\n"
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for key in ("old", "current"):
@@ -99,7 +107,7 @@ def main():
     for width in (16384, 65536):
         with tempfile.TemporaryDirectory(dir=args.dir) as tmp:
             compare(Path(tmp), runners, data, width)
-    args.json.write_text(json.dumps(data, indent=2)+"\n")
+    args.json.write_text(render(data))
 
 
 if __name__ == "__main__":

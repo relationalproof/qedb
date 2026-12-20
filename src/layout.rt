@@ -462,3 +462,27 @@ pub fn rank_groups(rows: usize, span: usize) -> Option<usize>
     }
     Some(span / 8 + 1)
 }
+
+// File block numbers include the two header slots. Only reserve when a
+// nonempty buffered write exceeds the previous exclusive high-water mark.
+#[total]
+pub fn reserve_start(first: usize, frames: usize, covered: usize) -> Option<usize>
+    ensures needed {
+        (s : ℕ) → result ≡ Some s →
+        (covered < first + frames) × (first ≤ s) × (covered ≤ s) ×
+        ((s ≡ first) ⊎ (s ≡ covered))
+    }
+    ensures covers {
+        (s : ℕ) → result ≡ Some s →
+        (first + frames ≤ s + 256) × (s < first + frames)
+    }
+    ensures complete {
+        first ≤ 4294967297 → 0 < frames → frames ≤ 32 →
+        covered < first + frames → result ≢ None
+    }
+{
+    if first > 4294967297 || frames == 0 || frames > 32 || first + frames <= covered {
+        return None;
+    }
+    if first > covered { Some(first) } else { Some(covered) }
+}

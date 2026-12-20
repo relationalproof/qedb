@@ -84,6 +84,9 @@ def main():
         reject(layout, package, "if old > next { old } else { next }",
                "if old > next { next } else { next }", "clause-clears")
         print("PASS Rattle rejects leaving an old inline payload in a reused header")
+        reject(layout, package, "first + frames <= covered", "first + frames < covered",
+               "clause-needed")
+        print("PASS Rattle rejects an extra WAL reservation at an exact fit")
 
 
 if __name__ == "__main__":

@@ -174,6 +174,46 @@ def check_chunk_dashboard():
     print("PASS dashboard reservation overhead, group latency and fixed-work comparisons")
 
 
+def check_delivery():
+    from delivery_bench import MODES, delivery_ns
+    events = [[2, 11], [3, 9]] * 8
+    assert delivery_ns(events, 16, 5) == 160
+    for invalid in (events[:-1], [[4, 9], [2, 11]] * 8, [[5, 1]] * 7,
+                    [[5, 0]] * 8, [[False, 1]] * 8):
+        try:
+            delivery_ns(invalid, len(invalid), 5)
+        except ValueError:
+            continue
+        raise AssertionError("accepted invalid delivery samples")
+
+    def sample():
+        return dict(ns=230, groups=8, growth=8*BLOCK, probe=dict(
+            ns=260, groups=8, growth=8*BLOCK, events=[[5, 15]] * 8))
+    variants = {name: {version: [sample(), sample()] for version in ("old", "current")}
+                for name in MODES}
+    data = dict(rows=4096, repeats=2, rounds=8, seed=4711, reserve_wal=True,
+                versions=dict(old="previous", current="current"), platform="test", filesystem="tmpfs",
+                samples={"5": variants})
+    def read():
+        study, = dashboard.delivery_studies(data, Path("data.json"), "paired", "local")
+        return study["series"]
+    series = read()
+    assert len(series) == 12 and series["Old Pipeline each"]["delivery"] == [120]*3
+    assert series["Queued single"]["rate"] == [40e9/230]*3
+    target = variants["Queued shared"]["current"][0]
+    for part, change in ((target, dict(groups=9, growth=9*BLOCK)),
+                         (target["probe"], dict(growth=9*BLOCK)),
+                         (target["probe"], dict(events=events)),
+                         (variants["Pipeline each"], dict(old=[]))):
+        with patch.dict(part, change):
+            try:
+                read()
+            except ValueError:
+                continue
+            raise AssertionError("accepted mismatched receipt comparison")
+    print("PASS ordinary paired rates, separate delivery clocks and invalid group boundaries")
+
+
 def check_reserved_writers():
     from embedded_writes import GROUP_MODES, RESERVED, SUBMISSIONS, TIMED_SUBMISSIONS
     variants = {"QEDB": [dict(ns=100, growth=8192)]}
@@ -818,6 +858,7 @@ def main():
     check_publications()
     check_chunk_dashboard()
     check_reserved_writers()
+    check_delivery()
     check_barrier_dashboard()
     check_frame_trace()
     # Each submission can wait through the same sync. Queue totals can

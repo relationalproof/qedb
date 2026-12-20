@@ -203,8 +203,52 @@ def chunk_studies(data, path, label, revision):
                    series={f"{w:,} updates": v for w, v in widths.items()})
 
 
+def delivery_studies(data, path, label, revision):
+    from delivery_bench import MODES, delivery_ns
+    rows, repeats = data["rows"], data["repeats"]
+    if (rows != 4096 or data["rounds"] != 8 or data["seed"] != 4711 or not data["reserve_wal"]
+            or repeats < 2 or repeats % 2 or not data["samples"]):
+        raise ValueError("invalid receipt study")
+    for case, samples in data["samples"].items():
+        width = int(case)
+        if not 1 <= width <= 65536 or set(samples) != set(MODES):
+            raise ValueError("missing receipt comparison")
+        ops = width * 8
+        series = {}
+        for name, versions in samples.items():
+            if set(versions) != {"old", "current"}:
+                raise ValueError("missing paired runner")
+            for key, runs in versions.items():
+                times = []
+                for sample in runs:
+                    probe = sample["probe"]
+                    for run in (sample, probe):
+                        check_growth(run["growth"], ops, run["groups"], width)
+                        if (run["ns"] <= 0 or run["groups"] > ops
+                                or name in FIXED_GROUPS and run["groups"] != 8):
+                            raise ValueError("invalid publication counters")
+                    times.append(delivery_ns(probe["events"], probe["groups"], width))
+                    blocks = sum((size + CAPACITY - 1) // CAPACITY for size, _ in probe["events"])
+                    if probe["growth"] != blocks * BLOCK:
+                        raise ValueError("delivery sizes disagree with WAL growth")
+                title = name.replace(" group", " single")
+                series[("Old " if key == "old" else "") + title] = dict(
+                    rate=summary([r["ns"] for r in runs], repeats, ops*1e9),
+                    group=summary([r["groups"] for r in runs], repeats, ops),
+                    delivery=summary(times, repeats))
+        yield dict(kind="Writes", title=f'{width:,} ready edits · Receipt delivery · {data["filesystem"]}',
+                   detail=f'8 rounds · {data["versions"]["old"]} to {data["versions"]["current"]}',
+                   label=label, revision=revision, file=path.name, rows=rows, ops=ops,
+                   repeats=repeats, env=[data["platform"], None, None],
+                   key=["Delivery", width, rows, ops, data["platform"], data["filesystem"], data["versions"]["old"]],
+                   series=series)
+
+
 def study(path, label, revision):
     data = json.loads(path.read_text())
+    if data.get("delivery"):
+        yield from delivery_studies(data, path, label, revision)
+        return
     if data.get("chunk_probe"):
         yield from chunk_studies(data, path, label, revision)
         return

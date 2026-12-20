@@ -139,6 +139,41 @@ def check_publications():
     print("PASS QD04 grouped counters, allocation sizes, alternating headers and sync failure")
 
 
+def check_chunk_dashboard():
+    def fixture(width):
+        groups = 4 // width
+        variants = {}
+        for chunk in chunk_bench.CHUNKS:
+            samples = [[15+i, 8, int(chunk > 0 and i == 0), 0] for i in range(groups)]
+            run = dict(ns=100, growth=groups*BLOCK, calls=groups*2,
+                       bytes=groups*(BLOCK+32), groups=samples)
+            variants[str(chunk)] = [run]*8
+        return dict(width=width, results=variants)
+    data = dict(chunk_probe=True, rows=2, operations=4, repeats=8, random_keys=True,
+                platform="test", directory="build", samples=[fixture(1), fixture(2)])
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "chunks.json"
+        def read(**changes):
+            path.write_text(json.dumps({**data, **changes}))
+            return list(dashboard.study(path, "test", "local"))
+        one, two, sizes = read()
+        assert one["series"]["Append"]["round_p50"] == [16]*3
+        assert one["series"]["Append"]["slowest"] == [18]*3
+        assert two["series"]["1,024 KiB"]["reserve"] == [1]*3
+        assert sizes["series"]["2 updates"]["rate"] == [4e7]*3
+        assert "reserve" not in sizes["series"]["2 updates"]
+        incomplete = fixture(1)
+        del incomplete["results"]["64"]
+        for changes in (dict(repeats=4), dict(operations=3), dict(samples=[incomplete]),
+                        dict(samples=[fixture(1)]*2), dict(random_keys=1)):
+            try:
+                read(**changes)
+            except ValueError:
+                continue
+            raise AssertionError("accepted invalid chunk study")
+    print("PASS dashboard reservation overhead, group latency and fixed-work comparisons")
+
+
 def check_barrier_dashboard():
     results = {}
     for mode in barrier_bench.MODES:
@@ -726,6 +761,7 @@ def main():
     check_probe_rebuild()
     check_chunks()
     check_publications()
+    check_chunk_dashboard()
     check_barrier_dashboard()
     check_frame_trace()
     # Each submission can wait through the same sync. Queue totals can

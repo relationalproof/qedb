@@ -162,8 +162,51 @@ def barrier_studies(data, path, label, revision):
                    key=["Barriers", directory, rows, rounds, width, data["platform"]], series=series)
 
 
+def chunk_studies(data, path, label, revision):
+    from chunk_bench import CHUNKS, validate
+    rows, ops, repeats = data["rows"], data["operations"], data["repeats"]
+    if (rows < 2 or ops < 1 or repeats < 1 or repeats % (2 * len(CHUNKS))
+            or type(data["random_keys"]) is not bool or not data["samples"]):
+        raise ValueError("invalid reservation probe")
+    pattern = "Random" if data["random_keys"] else "One key"
+    common = dict(kind="Writes", rows=rows, ops=ops, repeats=repeats,
+                  label=label, revision=revision, file=path.name, env=[data["platform"], None, None])
+    identity = ["Chunks", data["directory"], rows, ops, pattern, data["platform"]]
+    widths = {}
+    for case in data["samples"]:
+        width = case["width"]
+        if (not 1 <= width <= 65536 or ops % width or width in widths
+                or set(case["results"]) != {str(chunk) for chunk in CHUNKS}):
+            raise ValueError("invalid group width or missing allocation policy")
+        groups = ops // width
+        series = {}
+        for chunk in CHUNKS:
+            runs = case["results"][str(chunk)]
+            for run in runs:
+                validate(run, width, groups, chunk)
+            def timings(index, aggregate, *, allow_zero=False):
+                values = [aggregate(g[index] for g in run["groups"]) for run in runs]
+                return summary(values, repeats, allow_zero=allow_zero)
+            name = f"{chunk * 4:,} KiB" if chunk else "Append"
+            series[name] = dict(rate=summary([r["ns"] for r in runs], repeats, ops * 1e9),
+                                round_p50=timings(0, statistics.median_low), slowest=timings(0, max),
+                                sync_p50=timings(1, statistics.median_low),
+                                reserve=timings(2, sum, allow_zero=True),
+                                bytes=summary([r["growth"] for r in runs], repeats))
+        widths[width] = {k: v for k, v in series["Append"].items() if k != "reserve"}
+        yield dict(**common, title=f"QD04 reservation · {pattern} · {width:,} per group",
+                   detail=f"{groups} groups · {data['directory']}", key=identity + [width], series=series)
+    if len(widths) > 1:
+        yield dict(**common, title=f"QD04 group size · {pattern} · {ops:,} updates",
+                   detail=f"Append · {data['directory']}", key=identity + [sorted(widths)],
+                   series={f"{w:,} updates": v for w, v in widths.items()})
+
+
 def study(path, label, revision):
     data = json.loads(path.read_text())
+    if data.get("chunk_probe"):
+        yield from chunk_studies(data, path, label, revision)
+        return
     if data.get("barrier_probe"):
         yield from barrier_studies(data, path, label, revision)
         return

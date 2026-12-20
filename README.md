@@ -116,6 +116,12 @@ file in a browser to compare throughput, write latency and group sizes
 across runs. The [benchmark index](results/README.md) includes the
 commands for adding local measurements.
 
+The [WAL sync study](results/barriers.md) compares QEDB with SQLite
+and Turso at 1 to 8,192 updates per transaction. A one-frame QD04
+commit now writes **4,128 bytes**, down from **8,192**. Log growth
+remains 4 KiB. Paired timings show little consistent throughput change.
+The study also measures the cost of syncing and preallocating the log.
+
 The [WAL staging study](results/staged-wal.md) compares three versions
 of the pipeline. In a 2,048-increment group, staged record and change
 vectors shrank from **384 to 112 KiB** and 17 page handles covered

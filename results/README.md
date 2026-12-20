@@ -23,7 +23,7 @@ python3 dashboard.py --preview build/local.json
 
 Open `build/dashboard.html`. The preview also accepts output from
 `embedded_bench.py`, `embedded_writes.py`, `publication_bench.py`,
-`reader_bench.py` and `wal_probe.py`.
+`reader_bench.py`, `wal_probe.py` and `barrier_bench.py`.
 To preserve a run, save
 its JSON in `results/`, append its filename, label and short revision as
 a triple in `results/history.json`, and run `python3 dashboard.py`.
@@ -31,6 +31,13 @@ Commit the samples, manifest and refreshed dashboard together.
 `./test.sh` runs `python3 dashboard.py --check` to catch stale results.
 
 ## Studies
+
+The [WAL sync study](barriers.md) checks shorter commit headers,
+six QD04 sync and allocation policies, and recovery after injected
+I/O errors. Under **Writes**, choose **QD04 sync** for the controlled
+single-key measurements. For the random SQLite and Turso comparisons,
+choose a workload with **ready updates per round** and the **Short
+headers vs SQL** study.
 
 The [WAL staging study](staged-wal.md) separates the cost of storing a
 single change from the cost of pinning a reader's final page versions.

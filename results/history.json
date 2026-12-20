@@ -118,5 +118,6 @@
   ["barriers.json", "Sync and allocation", "6d8f5e6"],
   ["barriers-repeat.json", "Sync and allocation repeat", "6d8f5e6"],
   ["barrier-controls.json", "Short headers vs SQL", "6d8f5e6"],
-  ["barrier-controls-repeat.json", "Short headers vs SQL repeat", "6d8f5e6"]
+  ["barrier-controls-repeat.json", "Short headers vs SQL repeat", "6d8f5e6"],
+  ["barriers-long.json", "Sync and allocation 64 rounds", "a410420"]
 ]

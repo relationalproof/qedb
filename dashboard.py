@@ -244,8 +244,49 @@ def delivery_studies(data, path, label, revision):
                    series=series)
 
 
+def stream_studies(data, path, label, revision):
+    from stream_bench import CASES, POLICIES, validate
+    repeats = data["repeats"]
+    if (data["rows"] != 4096 or data["seed"] != 4711 or data["reserve_wal"] is not True
+            or type(data["reverse"]) is not bool or type(repeats) is not int
+            or repeats <= 0 or repeats % len(POLICIES)
+            or not data["filesystem"] or not data["platform"]):
+        raise ValueError("invalid stream settings")
+    cases = [(r["width"], r["limit"], r["rounds"], r["idle_us"]) for r in data["samples"]]
+    if cases != CASES:
+        raise ValueError("incomplete pipeline workload rotation")
+    for (width, limit, rounds, idle), case in zip(cases, data["samples"]):
+        ops = width * rounds
+        samples = case["samples"]
+        if set(samples) != set(POLICIES):
+            raise ValueError("missing pipeline policy")
+        series = {}
+        for name, runs in samples.items():
+            if len(runs) != repeats:
+                raise ValueError("missing pipeline trial")
+            times, groups = zip(*(validate(r, width, rounds) for r in runs))
+            durations = [sorted(e[0] for e in r["events"]) for r in runs]
+            series[name] = dict(rate=summary(times, repeats, ops * 1e9),
+                                publications=summary(groups, repeats),
+                                group=summary(groups, repeats, ops),
+                                round_p50=summary([d[(rounds - 1) // 2] for d in durations], repeats),
+                                round_p99=summary([d[(99 * rounds - 1) // 100] for d in durations], repeats),
+                                submit=summary([sum(e[1] for e in r["events"]) for r in runs], repeats),
+                                bytes=summary([r["growth"] for r in runs], repeats))
+        title = f'{width:,} edits · Pipeline waits · {data["filesystem"]}'
+        yield dict(kind="Writes", title=title + (f' · {idle:,} µs idle' if idle else ''),
+                   detail=f'{rounds} rounds · {limit:,} slots · individual receipts',
+                   label=label, revision=revision, file=path.name, rows=data["rows"], ops=ops,
+                   repeats=repeats, env=[data["platform"], None, None],
+                   key=["Stream", width, limit, rounds, idle, data["filesystem"], data["platform"]],
+                   series=series)
+
+
 def study(path, label, revision):
     data = json.loads(path.read_text())
+    if data.get("stream"):
+        yield from stream_studies(data, path, label, revision)
+        return
     if data.get("delivery"):
         yield from delivery_studies(data, path, label, revision)
         return

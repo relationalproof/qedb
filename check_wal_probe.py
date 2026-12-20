@@ -25,7 +25,7 @@ import stream_bench
 from burst_probe import observations
 from direct_io import sync_count
 from frame_io import barriers, parse_trace
-from producer_frames import BLOCK, frame_counts
+from producer_frames import BLOCK, CAPACITY, frame_counts
 from wal_probe import counters
 
 
@@ -861,6 +861,37 @@ def check_stream():
     print("PASS individually submitted edits, per-round frame bounds and reopen across four policies")
 
 
+def check_stream_dashboard():
+    data = dict(stream=True, rows=4096, seed=4711, reserve_wal=True, reverse=False,
+                platform="test", filesystem="tmpfs", repeats=4, samples=[])
+    for width, limit, rounds, idle in stream_bench.CASES:
+        run = dict(growth=rounds * ((width + CAPACITY - 1) // CAPACITY) * BLOCK,
+                   events=[[n, 1, 1] for n in range(rounds, 0, -1)])
+        data["samples"].append(dict(width=width, limit=limit, rounds=rounds, idle_us=idle,
+                                    samples={k: [run] * 4 for k in stream_bench.POLICIES}))
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "stream.json"
+        path.write_text(json.dumps(data))
+        first, idle, small, large = dashboard.study(path, "test", "local")
+        assert first["key"] != idle["key"]
+        assert first["series"]["Regular"]["round_p99"] == [127] * 3
+        assert small["series"]["Burst 250"]["publications"] == [128] * 3
+        assert large["series"]["Burst 50"]["rate"] == [65536 * 8 * 1e9 / 36] * 3
+        case = data["samples"][0]
+        for obj, key, bad in [(data, "repeats", 2), (data, "reserve_wal", False),
+                              (case, "idle_us", 2000), (case, "samples", {}),
+                              (case["samples"], "Regular", [])]:
+            old, obj[key] = obj[key], bad
+            path.write_text(json.dumps(data))
+            obj[key] = old
+            try:
+                list(dashboard.study(path, "invalid", "local"))
+            except ValueError:
+                continue
+            raise AssertionError("accepted invalid pipeline rotation")
+    print("PASS pipeline policy rotation, active throughput and round latency ranks")
+
+
 def main():
     paired_producers()
     producer_frames()
@@ -883,6 +914,7 @@ def main():
     check_reserved_writers()
     check_delivery()
     check_stream()
+    check_stream_dashboard()
     check_barrier_dashboard()
     check_frame_trace()
     # Each submission can wait through the same sync. Queue totals can

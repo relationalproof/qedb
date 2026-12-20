@@ -1,0 +1,57 @@
+#![dialect(Rust)]
+
+// One producer submits independent edits and waits for every receipt.
+// Keep round observations in memory until the last publication.
+use qedb_embed::{Edit, Format, Writer};
+use std::time::{Duration, Instant};
+
+fn main() {
+    let mut args = std::env::args().skip(1);
+    let path = args.next().unwrap();
+    let trace = std::fs::read(args.next().unwrap()).unwrap();
+    let width = args.next().unwrap().parse::<usize>().unwrap();
+    let limit = args.next().unwrap().parse::<usize>().unwrap();
+    let policy = args.next().unwrap();
+    let cap = args.next().unwrap().parse::<usize>().unwrap();
+    let idle = args.next().unwrap().parse::<u64>().unwrap();
+    assert!(args.next().is_none());
+    assert!(width > 0 && width <= limit && !trace.is_empty() && trace.len() % (8 * width) == 0);
+    let edits: Vec<_> = trace.chunks_exact(8).map(|key| {
+        Edit::Increment(i64::from_le_bytes(key.try_into().unwrap()), 1)
+    }).collect();
+    let mut db = Writer::open(&path, Format::Delta).unwrap();
+    db.write(&[Edit::Increment(0, 1)]).unwrap();
+    db.reserve_wal().unwrap();
+    let size = || std::fs::metadata(&path).unwrap().len();
+    let before = size();
+    let writer = match policy.as_str() {
+        "regular" if cap == 0 => db.into_pipelined(limit),
+        "adaptive" => db.into_adaptive_pipeline(limit, cap),
+        "burst" => db.into_burst_pipeline(limit, cap),
+        _ => panic!("unknown pipeline policy"),
+    }.unwrap();
+    let mut events = Vec::with_capacity(edits.len() / width);
+    let mut previous = 0;
+    for group in edits.chunks_exact(width) {
+        if idle > 0 && !events.is_empty() {
+            std::thread::sleep(Duration::from_micros(idle));
+        }
+        let start = Instant::now();
+        let mut receipts = Vec::with_capacity(width);
+        for &edit in group {
+            receipts.push(writer.submit(vec![edit]).unwrap());
+        }
+        let sent = start.elapsed().as_nanos();
+        for receipt in receipts {
+            receipt.wait().unwrap();
+        }
+        let elapsed = start.elapsed().as_nanos();
+        let count = writer.published_groups().unwrap();
+        events.push((elapsed, sent, count - previous));
+        previous = count;
+    }
+    println!("growth {}", size() - before);
+    for (elapsed, sent, count) in events {
+        println!("{} {} {}", elapsed, sent, count);
+    }
+}

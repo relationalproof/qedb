@@ -13,12 +13,12 @@ from pathlib import Path
 from embedded_writes import BUILD, group_sample, seed_native, verify
 
 
-def write_trace(trace, width):
+def write_trace(trace, width, rounds=8):
     values = [-i for i in range(4096)]
     values[0] += 1
     rng = random.Random(4711)
     with trace.open("wb") as out:
-        for _ in range(width * 8):
+        for _ in range(width * rounds):
             i = rng.randrange(4096)
             values[i] += 1
             out.write(struct.pack("<q", i * 2))

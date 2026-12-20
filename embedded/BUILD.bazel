@@ -47,3 +47,10 @@ rattle_binary(
     o3 = True,
     deps = ["//:qedb_embed", "@rattle//library/std"],
 )
+
+rattle_binary(
+    name = "stream_bench",
+    root = "src/stream_bench.rt",
+    o3 = True,
+    deps = ["//:qedb_embed", "@rattle//library/std"],
+)

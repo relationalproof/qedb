@@ -21,6 +21,7 @@ import pipeline_probe
 import shared_bench
 import stage_probe
 import stage_bench
+import stream_bench
 from burst_probe import observations
 from direct_io import sync_count
 from frame_io import barriers, parse_trace
@@ -838,6 +839,28 @@ def producer_dashboard():
     print("PASS per-round latency, whole-group and split batch capacity in producer studies")
 
 
+def check_stream():
+    with tempfile.TemporaryDirectory(dir=stream_bench.BUILD) as tmp:
+        folder = Path(tmp)
+        db, trace = folder / "db", folder / "keys"
+        stream_bench.seed_native(db, 4096, "--wal-delta")
+        seed = db.read_bytes()
+        expected = stream_bench.write_trace(trace, 170, 3)
+        for name in stream_bench.POLICIES:
+            stream_bench.trial(db, seed, trace, expected, (170, 170, 3, 25), name)
+    # 170 edits twice. An unsplit group needs two frames even if the
+    # other round published enough frames for all edits combined.
+    for events, blocks in [([[9, 4, 1], [8, 4, 3]], 4), ([[9, 4, 2]] * 2, 5),
+                           ([[9, 4, 1]], 4), ([[9, 10, 1]] * 2, 4),
+                           ([[9, 0, 1]] * 2, 4), ([[9, 4, 0]] * 2, 4)]:
+        try:
+            stream_bench.validate(dict(events=events, growth=blocks * BLOCK), 170, 2)
+        except ValueError:
+            continue
+        raise AssertionError("accepted inconsistent round timing or frame counts")
+    print("PASS individually submitted edits, per-round frame bounds and reopen across four policies")
+
+
 def main():
     paired_producers()
     producer_frames()
@@ -859,6 +882,7 @@ def main():
     check_chunk_dashboard()
     check_reserved_writers()
     check_delivery()
+    check_stream()
     check_barrier_dashboard()
     check_frame_trace()
     # Each submission can wait through the same sync. Queue totals can

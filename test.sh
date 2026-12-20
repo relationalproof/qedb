@@ -7,6 +7,7 @@ cd "$(dirname "$0")"
 python3 check_embed.py
 ./build.sh //embedded:writer
 ./build.sh //embedded:write_bench
+./build.sh //embedded:stream_bench
 ./build.sh //embedded:mixed
 ./build.sh //embedded:group_check
 python3 check_writer.py

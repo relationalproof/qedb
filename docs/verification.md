@@ -487,6 +487,19 @@ The test runs with immediate collection and all three pipeline
 policies. These are execution checks. The ticket arithmetic proof
 does not cover scheduling, file syncs or receipt delivery.
 
+A [mixed receipt test](../check_overlap.py) holds the first of 13
+tickets until the remaining requests have arrived. Two individual
+submissions surround a three-transaction nested group, a five-edit
+flat group and a three-transaction splittable batch. The flat group
+crosses the parallel notification midpoint. A waiter must register
+before the test releases the sync. Under all five worker policies,
+success must publish once, preserve each duplicate and overflow error
+in place, and reopen at 120. The test counts five worker acquisitions
+of the result mutex, one for each whole group and three for the
+splittable batch. On sync failure it requires zero such acquisitions,
+errors on all receipts and a recovered value of zero or 120. The
+counter exists only in the temporary gated build.
+
 The [receipt tests](../embedded/src/group_check.rt) start a waiter on a
 separate thread while the first sync is paused. The test checks that
 the waiter has not finished when the next requests are queued and checks

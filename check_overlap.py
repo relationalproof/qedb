@@ -47,6 +47,10 @@ def embedded_test(package):
     # The burst test supplies a deterministic clock for the recent
     # predicate and reports which groups actually attempt a timed wait.
     for anchor, replacement in [
+        ("let mut results = group.results.lock().unwrap();", """let mut results = group.results.lock().unwrap();
+                if std::env::var("QEDB_COUNT_RESULTS").is_ok() {
+                    eprintln!("result-lock {}", remaining);
+                }"""),
         ("*status = Status::Waiting;", """if matches!(*status, Status::Pending)
                 && std::env::var("QEDB_WAITERS").is_ok() {
                 eprintln!("waiting");
@@ -389,7 +393,8 @@ def mixed_receipts(exe, test, tmp, policy, fail):
     db, gate = tmp / "db", str(tmp / "mixed")
     cli = [exe, "--db", db, "--wal-delta", "--check"]
     subprocess.run(cli, input=CREATE+";INSERT INTO kv VALUES(0,0);", text=True, check=True)
-    env = dict(os.environ, QEDB_QUEUE_GATE=gate, QEDB_SYNC_GATE=gate, QEDB_WAITERS="1")
+    env = dict(os.environ, QEDB_QUEUE_GATE=gate, QEDB_SYNC_GATE=gate, QEDB_WAITERS="1",
+               QEDB_COUNT_RESULTS="1")
     cmd = [test, db, "delta", "fail" if fail else "ok", "mixed-receipts", policy]
     with socket.socket(socket.AF_UNIX) as listener:
         listener.settimeout(10)
@@ -416,6 +421,10 @@ def mixed_receipts(exe, test, tmp, policy, fail):
                     expect(b"waiting", child.stderr)
                     sync.sendall(b"N" if fail else b"Y")
                 assert child.wait(10) == 0
+                # Both whole groups take one result lock each. The following
+                # splittable batch still records each member independently.
+                locks = [int(line.split()[1]) for line in child.stderr if line.startswith(b"result-lock ")]
+                assert locks == ([] if fail else [3, 5, 3, 2, 1]), locks
             finally:
                 if child.poll() is None:
                     child.kill()

@@ -264,6 +264,13 @@ earlier changes to commit. Indexed reads reflect the final state.
   recovered state before retrying. A complete publication may survive
   even when its sync reported an error.
 
+Size a group according to the time callers can wait for the entire
+publication. The [group size study](../results/chunks.md) measures
+ready requests on a single writer. Include the time needed to collect
+requests when setting a deadline in a live application. If a single
+transaction can cover the entire operation, `write` can save log
+space on repeated edits to the same pages.
+
 In the writer example, `group replace 7 40|add 7 100;insert 7 0|add 7 2`
 runs the example above. Each pipe starts the next transaction. The
 example prints one result per request and a final status for the call.

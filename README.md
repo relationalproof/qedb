@@ -116,6 +116,14 @@ file in a browser to compare throughput, write latency and group sizes
 across runs. The [benchmark index](results/README.md) includes the
 commands for adding local measurements.
 
+The [group size study](results/chunks.md) measures how long ready
+transactions wait for one shared sync. With 131,072 random increments
+in the repeat, increasing the group from 2,048 to 16,384 raised
+throughput from **305,446 to 1,382,836 updates/s**. Median group time
+rose from **6.76 to 11.24 ms**. The report also compares larger SQL
+transactions with SQLite and Turso and tests reserving WAL space as
+the file grows.
+
 The [WAL sync study](results/barriers.md) compares QEDB with SQLite
 and Turso at 1 to 8,192 updates per transaction. A one-frame QD04
 commit now writes **4,128 bytes**, down from **8,192**. Log growth

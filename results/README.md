@@ -23,7 +23,7 @@ python3 dashboard.py --preview build/local.json
 
 Open `build/dashboard.html`. The preview also accepts output from
 `embedded_bench.py`, `embedded_writes.py`, `publication_bench.py`,
-`reader_bench.py`, `wal_probe.py` and `barrier_bench.py`.
+`reader_bench.py`, `wal_probe.py`, `barrier_bench.py` and `chunk_bench.py`.
 To preserve a run, save
 its JSON in `results/`, append its filename, label and short revision as
 a triple in `results/history.json`, and run `python3 dashboard.py`.
@@ -31,6 +31,13 @@ Commit the samples, manifest and refreshed dashboard together.
 `./test.sh` runs `python3 dashboard.py --check` to catch stale results.
 
 ## Studies
+
+The [group size study](chunks.md) fixes the number of increments
+and varies the number of transactions sharing each sync. In **Writes**,
+choose **QD04 group size** for throughput and group latency, or
+**QD04 reservation** to compare ordinary append with three sizes of
+space reservation. **Large groups vs SQL** compares the production
+writer with SQLite and Turso for up to 65,536 updates per round.
 
 The [WAL sync study](barriers.md) checks shorter commit headers,
 six QD04 sync and allocation policies, and recovery after injected

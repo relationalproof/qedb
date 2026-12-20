@@ -32,6 +32,12 @@ Commit the samples, manifest and refreshed dashboard together.
 
 ## Studies
 
+The [single-edit study](submissions.md) compares four ways of submitting
+independent transactions. Under **Writes**, choose **ready updates per
+round** and **QD04 submissions**. The two timing metrics separate time
+spent sending requests from time spent collecting the remaining results.
+The study also checks existing callers against an earlier binary.
+
 The [QD04 reservation study](reservations.md) measures the shipping
 writer with and without the 1 MiB option. Under **Writes**, select
 **ready updates per round** and **QD04 reservation**. Compare each

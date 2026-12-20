@@ -479,6 +479,8 @@ Each edit uses a ticket, including a rejected insert or a missing-key
 update. The [group rules](#submitting-a-group-from-one-producer) below
 also apply to dropped receipts, admission, ordering and failed syncs.
 Use `submit_group` if some transactions need more than one edit.
+The [single-edit study](../results/submissions.md) measures all four
+calls with the same ready increments and WAL reservation policy.
 
 ### Submitting a group from one producer
 

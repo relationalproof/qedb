@@ -155,7 +155,8 @@ function draw(){
     }
     const alt=rows.find(r=>r[0].startsWith('Adaptive'))
     $('summary').textContent=s.key[0]==='Stream' ?
-        (s.series['Pending 250'] ? 'Pending is an experimental build that checks for an unclaimed receipt. Both caps are 250 µs. ' : 'Adaptive and Burst caps are in µs. ') +
+        (s.series['Prior 250'] ? 'Burst checks who still owns the preceding receipt. Prior has no receipt check. Pending checks the current receipt. All three caps are 250 µs. ' :
+        s.series['Pending 250'] ? 'Pending is an experimental build that checks for an unclaimed receipt. Both caps are 250 µs. ' : 'Adaptive and Burst caps are in µs. ') +
         'Each edit has its own receipt. Active time runs from first submission through the last receipt and excludes inter-round sleeps. Round percentiles use nearest ranks within each trial. Each publication includes one WAL sync.' :
         s.key[0]==='Delivery' ?
         'Single uses separate receipts. Shared and Each use one receipt per round. Throughput and group sizes come from ordinary builds. Delivery time totals eight rounds on separately timed workers after reader publication, including notification and request cleanup.' :

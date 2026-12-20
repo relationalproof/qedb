@@ -245,18 +245,26 @@ def delivery_studies(data, path, label, revision):
 
 
 def stream_studies(data, path, label, revision):
-    from stream_bench import CASES, PENDING, POLICIES, validate
+    from stream_bench import CASES, PENDING, POLICIES, RETAINED, validate
     pending = data.get("pending", False)
-    policies = PENDING if pending else POLICIES
-    if pending:
-        hashes = data["sha256"]
-        if (set(hashes) != set(PENDING) or len(set(hashes.values())) != 2
+    retained = data.get("retained", False)
+    if type(pending) is not bool or type(retained) is not bool or pending and retained:
+        raise ValueError("ambiguous pipeline comparison")
+    if retained:
+        mode, policies = "Retained receipts", RETAINED
+    elif pending:
+        mode, policies = "Pending receipts", PENDING
+    else:
+        mode, policies = "Pipeline waits", POLICIES
+    if retained or pending:
+        hashes = data.get("sha256", {})
+        if (set(hashes) != set(policies) or len(set(hashes.values())) != len(policies)
                 or any(not re.fullmatch("[0-9a-f]{64}", v) for v in hashes.values())):
-            raise ValueError("invalid pending probe binaries")
+            raise ValueError("invalid receipt probe binaries")
     repeats = data["repeats"]
     if (data["rows"] != 4096 or data["seed"] != 4711 or data["reserve_wal"] is not True
             or type(data["reverse"]) is not bool or type(repeats) is not int
-            or repeats <= 0 or repeats % len(policies) or type(pending) is not bool
+            or repeats <= 0 or repeats % len(policies)
             or not data["filesystem"] or not data["platform"]):
         raise ValueError("invalid stream settings")
     cases = [(r["width"], r["limit"], r["rounds"], r["idle_us"]) for r in data["samples"]]
@@ -280,7 +288,6 @@ def stream_studies(data, path, label, revision):
                                 round_p99=summary([d[(99 * rounds - 1) // 100] for d in durations], repeats),
                                 submit=summary([sum(e[1] for e in r["events"]) for r in runs], repeats),
                                 bytes=summary([r["growth"] for r in runs], repeats))
-        mode = "Pending receipts" if pending else "Pipeline waits"
         title = f'{width:,} edits · {mode} · {data["filesystem"]}'
         yield dict(kind="Writes", title=title + (f' · {idle:,} µs idle' if idle else ''),
                    detail=f'{rounds} rounds · {limit:,} slots · individual receipts',

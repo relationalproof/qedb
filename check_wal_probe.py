@@ -34,7 +34,8 @@ def check_probe_sources():
     with tempfile.TemporaryDirectory(dir=stream_bench.BUILD) as tmp:
         folder = Path(tmp)
         pending_probe.prepare(folder)
-        assert "c.status.try_lock()" in (folder / "src/grouped/pipeline.rt").read_text()
+        code = (folder / "src/grouped/pipeline.rt").read_text()
+        assert "c.status.try_lock()" in code and "last_single" not in code
         for name in ("src/disk.rt", "embedded/src/stream_bench.rt"):
             assert (folder / name).read_bytes() == (stream_bench.BASE / name).read_bytes()
 
@@ -911,6 +912,23 @@ def check_stream_dashboard():
             pass
         else:
             raise AssertionError("accepted identical pending probe and baseline binaries")
+        data.update(retained=True, pending=False, repeats=3,
+                    sha256=dict(zip(stream_bench.RETAINED, ("1"*64, "2"*64, "3"*64))))
+        for case in data["samples"]:
+            case["samples"] = {k: case["samples"]["Burst 250"][:3] for k in stream_bench.RETAINED}
+        path.write_text(json.dumps(data))
+        held, *_ = dashboard.study(path, "held", "local")
+        assert held["key"] != probe["key"] and set(held["series"]) == set(stream_bench.RETAINED)
+        for obj, key, bad in [(data, "pending", True), (data, "retained", 1),
+                              (data["sha256"], "Prior 250", "2"*64), (data, "repeats", 4)]:
+            old, obj[key] = obj[key], bad
+            path.write_text(json.dumps(data))
+            obj[key] = old
+            try:
+                list(dashboard.study(path, "invalid", "local"))
+            except ValueError:
+                continue
+            raise AssertionError("accepted inconsistent three-way pipeline study")
     print("PASS pipeline policy rotation, active throughput and round latency ranks")
 
 

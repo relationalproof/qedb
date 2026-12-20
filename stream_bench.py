@@ -18,6 +18,7 @@ EXE = BASE / "bazel-bin/embedded/stream_bench"
 POLICIES = {"Regular": ("regular", 0), "Adaptive 250": ("adaptive", 250),
             "Burst 50": ("burst", 50), "Burst 250": ("burst", 250)}
 PENDING = ("Burst 250", "Pending 250")
+RETAINED = ("Prior 250", "Pending 250", "Burst 250")
 # Edits per round, queue limit, rounds and sleep between rounds (microseconds).
 CASES = [(1, 128, 128, 0), (1, 128, 32, 2000), (64, 128, 128, 0), (65536, 65536, 8, 0)]
 
@@ -57,21 +58,20 @@ def trial(path, seed, trace, expected, case, name, exe=EXE):
     return sample
 
 
-def compare(folder, case, repeats, reverse, pending=None):
+def compare(folder, case, repeats, reverse, runners):
     width, limit, rounds, idle = case
     db, trace = folder / "db", folder / "keys"
     seed_native(db, 4096, "--wal-delta")
     seed = db.read_bytes()
     expected = write_trace(trace, width, rounds)
-    samples = {k: [] for k in (PENDING if pending else POLICIES)}
+    samples = {k: [] for k in runners}
     names = list(samples)
     if reverse:
         names.reverse()
     for _ in range(repeats):
         for name in names:
-            probe = name == "Pending 250"
-            samples[name].append(trial(db, seed, trace, expected, case,
-                                       "Burst 250" if probe else name, pending if probe else EXE))
+            policy = name if name in POLICIES else "Burst 250"
+            samples[name].append(trial(db, seed, trace, expected, case, policy, runners[name]))
         names.append(names.pop(0))
     for name, runs in samples.items():
         times, groups = zip(*(validate(r, width, rounds) for r in runs))
@@ -87,22 +87,31 @@ def main():
     parser.add_argument("--repeats", type=int, default=16)
     parser.add_argument("--reverse", action="store_true")
     parser.add_argument("--pending", type=Path, help="pair a temporary pending-receipt build with Burst 250")
+    parser.add_argument("--prior", type=Path, help="also compare a prior Burst 250 binary with --pending")
     args = parser.parse_args()
-    if args.repeats <= 0 or args.repeats % len(PENDING if args.pending else POLICIES):
+    if args.prior and not args.pending:
+        parser.error("--prior requires --pending")
+    if args.prior:
+        runners = dict(zip(RETAINED, (args.prior, args.pending, EXE)))
+    elif args.pending:
+        runners = dict(zip(PENDING, (EXE, args.pending)))
+    else:
+        runners = dict.fromkeys(POLICIES, EXE)
+    if args.repeats <= 0 or args.repeats % len(runners):
         parser.error("repeats must cover complete policy rotations")
     args.dir.mkdir(exist_ok=True, parents=True)
     filesystem = subprocess.check_output(["stat", "-f", "-c", "%T", args.dir], text=True).strip()
     data = dict(stream=True, platform=platform.platform(), rows=4096, seed=4711, reserve_wal=True,
                 filesystem=filesystem, repeats=args.repeats, reverse=args.reverse, samples=[])
     if args.pending:
-        data["pending"] = True
-        hashes = [hashlib.sha256(exe.read_bytes()).hexdigest() for exe in (EXE, args.pending)]
-        if hashes[0] == hashes[1]:
-            parser.error("expected a separate pending-receipt binary")
-        data["sha256"] = dict(zip(PENDING, hashes))
+        data["retained" if args.prior else "pending"] = True
+        hashes = {name: hashlib.sha256(exe.read_bytes()).hexdigest() for name, exe in runners.items()}
+        if len(set(hashes.values())) != len(runners):
+            parser.error("expected distinct pipeline binaries")
+        data["sha256"] = hashes
     for case in CASES:
         with tempfile.TemporaryDirectory(dir=args.dir) as tmp:
-            data["samples"].append(compare(Path(tmp), case, args.repeats, args.reverse, args.pending))
+            data["samples"].append(compare(Path(tmp), case, args.repeats, args.reverse, runners))
     text = re.sub(r"\[\s+(\d+),\s+(\d+),\s+(\d+)\s+\]", r"[\1, \2, \3]", json.dumps(data, indent=2))
     args.json.write_text(text+"\n")
 

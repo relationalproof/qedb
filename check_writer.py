@@ -276,7 +276,7 @@ def producer_rounds(tmp):
 
 
 def shared_groups(tmp, mode, flags):
-    for policy in ("immediate", "adaptive", "pipeline", "adaptive-pipeline", "parallel"):
+    for policy in ("immediate", "adaptive", "pipeline", "adaptive-pipeline", "burst-pipeline", "parallel"):
         for method in ("shared", "batch", "each"):
             db = tmp / f"{method}-{mode}-{policy}"
             cli = [ENGINE, "--db", db, *flags, "--check"]

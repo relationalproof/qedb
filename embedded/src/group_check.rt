@@ -281,8 +281,10 @@ fn handoff(mut writer: Writer, limit: usize, fail: bool, race: bool) {
 
 // The parent holds each publication until the following batch is
 // queued. No sleep is needed to make the batch boundaries repeatable.
-fn bursts(writer: Writer, pipeline: bool, reservations: bool) {
-    let db = if pipeline {
+fn bursts(writer: Writer, pipeline: bool, reservations: bool, burst: bool) {
+    let db = if burst {
+        writer.into_burst_pipeline(6, 250)
+    } else if pipeline {
         writer.into_adaptive_pipeline(6, 250)
     } else {
         writer.into_adaptive(6, 250)
@@ -375,6 +377,7 @@ fn batch_gate(writer: Writer, policy: &str, fail: bool) {
         "immediate" => writer.into_grouped(4),
         "pipeline" => writer.into_pipelined(4),
         "adaptive-pipeline" => writer.into_adaptive_pipeline(4, 250),
+        "burst-pipeline" => writer.into_burst_pipeline(4, 250),
         "parallel" => writer.into_pipelined_with_parallel_replies(4),
         _ => panic!(),
     }.unwrap();
@@ -418,6 +421,7 @@ fn parked(writer: Writer, policy: &str, action: &str, batch: bool, width: usize)
         "pipeline" => writer.into_pipelined(width),
         "parallel" => writer.into_pipelined_with_parallel_replies(width),
         "adaptive-pipeline" => writer.into_adaptive_pipeline(width, 250),
+        "burst-pipeline" => writer.into_burst_pipeline(width, 250),
         _ => panic!(),
     }.unwrap();
     let db = std::sync::Arc::new(writer);
@@ -469,6 +473,7 @@ fn mixed_receipts(writer: Writer, policy: &str, fail: bool) {
         "pipeline" => writer.into_pipelined(13),
         "parallel" => writer.into_pipelined_with_parallel_replies(13),
         "adaptive-pipeline" => writer.into_adaptive_pipeline(13, 250),
+        "burst-pipeline" => writer.into_burst_pipeline(13, 250),
         _ => panic!(),
     }.unwrap();
     let db = std::sync::Arc::new(db);
@@ -523,6 +528,7 @@ fn shared_groups(mut writer: Writer, policy: &str, method: &str, fail: bool) {
         "pipeline" => writer.into_pipelined(5),
         "parallel" => writer.into_pipelined_with_parallel_replies(5),
         "adaptive-pipeline" => writer.into_adaptive_pipeline(5, 250),
+        "burst-pipeline" => writer.into_burst_pipeline(5, 250),
         _ => panic!(),
     }.unwrap();
     let db = std::sync::Arc::new(db);
@@ -774,8 +780,25 @@ fn main() {
     if policy == "direct-group" {
         return direct_group(writer, fail);
     }
-    if policy == "bursts" || policy == "pipeline-bursts" {
-        return bursts(writer, policy == "pipeline-bursts", option.as_deref() == Some("reservations"));
+    if matches!(policy.as_str(), "bursts" | "pipeline-bursts" | "first-gap") {
+        return bursts(writer, policy != "bursts", option.as_deref() == Some("reservations"),
+                      policy == "first-gap");
+    }
+    if policy == "late-arrivals" {
+        let db = writer.into_burst_pipeline(6, 250).unwrap();
+        let mut pending = vec![db.submit_one(Edit::Increment(0, 1)).unwrap()];
+        for delta in [2, 4, 8] {
+            rendezvous("ready");
+            pending.push(db.submit_one(Edit::Increment(0, delta)).unwrap());
+            println!("sent");
+            io::stdout().flush().unwrap();
+        }
+        for receipt in pending {
+            receipt.wait().unwrap();
+        }
+        assert_eq!(db.published_groups(), Ok(1));
+        assert_eq!(db.get(0), Ok(Some(15)));
+        return;
     }
     if policy == "handoff" || policy == "race" {
         return handoff(writer, option.unwrap().parse().unwrap(), fail, policy == "race");

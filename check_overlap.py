@@ -189,6 +189,22 @@ def embedded_test(package):
                         w.service_us = 16 * w.cap;
                     }
                 }"""),
+        ("prior.end.elapsed()", "prior.age.unwrap_or_else(|| prior.end.elapsed())"),
+        ("let ns = crate::layout::burst_wait", """let elapsed = if std::env::var("QEDB_BURSTS").is_ok() {
+        0
+    } else if std::env::var("QEDB_LATE").is_ok() {
+        match count { 2 => 0, 3 => 100000, 4 => 250000, _ => panic!() }
+    } else { elapsed };
+    let ns = crate::layout::burst_wait"""),
+        ("requests.recv_timeout(Duration::from_nanos(ns as u64))", """if std::env::var("QEDB_BURSTS").is_ok() {
+        eprintln!("wait");
+        requests.try_recv()
+    } else if std::env::var("QEDB_LATE").is_ok() {
+        eprintln!("remaining {}", ns);
+        requests.recv_timeout(Duration::from_secs(10))
+    } else {
+        requests.recv_timeout(Duration::from_nanos(ns as u64))
+    }"""),
         ("w.end.elapsed()", "w.age.unwrap_or_else(|| w.end.elapsed())"),
         ("self.end.elapsed()", "self.age.unwrap_or_else(|| self.end.elapsed())"),
         ("requests.recv_timeout(left)", """if self.age.is_some() {
@@ -325,7 +341,7 @@ def handoff(exe, test, tmp, mode, flag, limit, fail, policy):
     assert reopened in (("0|0\n", "0|1\n") if fail else (f"0|{101 + 10*limit}\n",))
 
 
-def bursts(exe, test, tmp, pipeline=False, reservations=False):
+def bursts(exe, test, tmp, pipeline=False, reservations=False, burst=False):
     db, gate = tmp / "data", str(tmp / "burst")
     cli = [exe, "--db", db, "--wal-inline", "--check"]
     subprocess.run(cli, input=CREATE + ";INSERT INTO kv VALUES(0,0);", text=True, check=True)
@@ -347,6 +363,11 @@ def bursts(exe, test, tmp, pipeline=False, reservations=False):
         listener.bind(gate)
         listener.listen()
         policy = "pipeline-bursts" if pipeline else "bursts"
+        if burst:
+            policy = "first-gap"
+            targets[7] = 4
+            if not reservations:
+                targets[8] = 4
         options = ["reservations"] if reservations else []
         with subprocess.Popen([test, db, "inline", "ok", policy, *options], env=env,
                               stdin=subprocess.PIPE, stdout=subprocess.PIPE,
@@ -356,10 +377,10 @@ def bursts(exe, test, tmp, pipeline=False, reservations=False):
                 assert child.stdout.readline() == line + b"\n"
             try:
                 for i, (size, target) in enumerate(zip(sizes, targets)):
-                    history = 0 if i in (0, 7) else demand[i-1]
+                    history = 0 if i == 0 or (i == 7 and not burst) else demand[i-1]
                     busy = demand[i] > 1 or history > 1
                     if pipeline:
-                        if size < target and busy and i not in (0, 7):
+                        if size < target and busy and (burst or i not in (0, 7)):
                             expected.append("wait")
                         expected.append(f"{i} {size} {target} {history}")
                     else:
@@ -387,6 +408,43 @@ def bursts(exe, test, tmp, pipeline=False, reservations=False):
                 if child.poll() is None:
                     child.kill()
     assert subprocess.check_output(cli, input=SCAN, text=True) == f"0|{sum(sizes) + int(pipeline)}\n"
+
+
+def late_arrivals(exe, test, tmp):
+    # Pause execution of the first edit until the next ticket is ready.
+    # Advance the simulated clock only when an empty slot is observed.
+    db, gate = tmp / "db", str(tmp / "late")
+    cli = [exe, "--db", db, "--wal-delta", "--check"]
+    subprocess.run(cli, input=CREATE+";INSERT INTO kv VALUES(0,0);", text=True, check=True)
+    env = dict(os.environ, QEDB_REFILL_GATE=gate, QEDB_SYNC_GATE=gate, QEDB_LATE="1")
+    with socket.socket(socket.AF_UNIX) as listener:
+        listener.settimeout(10)
+        listener.bind(gate)
+        listener.listen()
+        with subprocess.Popen([test, db, "delta", "ok", "late-arrivals"], env=env,
+                              stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                              stderr=subprocess.PIPE, bufsize=0) as child:
+            def send():
+                assert select.select([child.stdout], [], [], 10)[0]
+                assert child.stdout.readline() == b"ready\n"
+                child.stdin.write(b"go\n")
+                assert select.select([child.stdout], [], [], 10)[0]
+                assert child.stdout.readline() == b"sent\n"
+            try:
+                with closing(listener.accept()[0]) as first:
+                    send()
+                    first.sendall(b"Y")
+                for remaining in (250000, 150000):
+                    assert select.select([child.stderr], [], [], 10)[0]
+                    assert child.stderr.readline() == f"remaining {remaining}\n".encode()
+                    send()
+                with closing(listener.accept()[0]) as sync:
+                    sync.sendall(b"Y")
+                assert child.wait(10) == 0 and not child.stderr.read()
+            finally:
+                if child.poll() is None:
+                    child.kill()
+    assert subprocess.check_output(cli, input=SCAN, text=True) == "0|15\n"
 
 
 def mixed_receipts(exe, test, tmp, policy, fail):
@@ -883,6 +941,12 @@ if __name__ == "__main__":
         for pipeline in (False, True):
             with tempfile.TemporaryDirectory() as tmp:
                 bursts(Path(sys.argv[1]).resolve(), grouped, Path(tmp), pipeline, reservations=True)
+        for reserved in (False, True):
+            with tempfile.TemporaryDirectory() as tmp:
+                bursts(Path(sys.argv[1]).resolve(), grouped, Path(tmp), True, reserved, burst=True)
+        with tempfile.TemporaryDirectory() as tmp:
+            late_arrivals(Path(sys.argv[1]).resolve(), grouped, Path(tmp))
+        print("PASS first-gap deadline, late arrivals, learned partial bursts and recordless reset")
         print("PASS isolated reservations skip timers, mixed reservations learn full size and reopen")
         for mode, flags in [("default", []), ("wal", ["--wal"]), ("delta", ["--wal-delta"]),
                             ("packed", ["--wal-packed"]), ("inline", ["--wal-inline"])]:
@@ -900,7 +964,7 @@ if __name__ == "__main__":
         for fail in (False, True):
             with tempfile.TemporaryDirectory() as tmp:
                 queue_order(Path(sys.argv[1]).resolve(), grouped, Path(tmp), fail)
-        for policy in ("immediate", "adaptive", "pipeline", "adaptive-pipeline", "parallel"):
+        for policy in ("immediate", "adaptive", "pipeline", "adaptive-pipeline", "burst-pipeline", "parallel"):
             for fail in (False, True):
                 with tempfile.TemporaryDirectory() as tmp:
                     mixed_receipts(Path(sys.argv[1]).resolve(), grouped, Path(tmp), policy, fail)
@@ -923,7 +987,7 @@ if __name__ == "__main__":
         print("PASS two full queue laps, parked producer, receipt outcomes, failed sync and reopen")
         print("PASS mixed receipts across the parallel wakeup boundary, failure and reopen")
         print("PASS group reservation across ticket wrap, blocked admission, visibility and sync failure")
-        for policy in ("immediate", "pipeline", "adaptive-pipeline", "parallel"):
+        for policy in ("immediate", "pipeline", "adaptive-pipeline", "burst-pipeline", "parallel"):
             for fail in (0, 1, 2):
                 with tempfile.TemporaryDirectory() as tmp:
                     batch_gate(Path(sys.argv[1]).resolve(), grouped, Path(tmp), policy, fail)

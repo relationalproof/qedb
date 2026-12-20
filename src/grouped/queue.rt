@@ -2,15 +2,45 @@
 // which lap owns it. An earlier producer can be descheduled after taking
 // its ticket, so a later lap must wait even if the slot looks empty.
 use super::{
-    Arc, CLOSED, Condvar, DbResult, Duration, Edit, Mutex, Outcomes, Receipt, Reply, Request, Target,
+    Arc, CLOSED, Condvar, DbResult, Duration, Edit, Edits, Mutex, Outcomes, Receipt, Reply, Request, Target,
 };
 use crate::layout::advance_ticket;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+// Split off the tail for admission and drain the rest in FIFO order.
+// The flat variant never allocates an inner vector per transaction.
+pub(super) enum Transactions {
+    Many(std::vec::IntoIter<Vec<Edit>>),
+    Singles(std::vec::IntoIter<Edit>),
+}
+
+impl Transactions {
+    pub(super) fn len(&self) -> usize {
+        match self {
+            Self::Many(items) => items.len(),
+            Self::Singles(items) => items.len(),
+        }
+    }
+
+    fn pop(&mut self) -> Edits {
+        match self {
+            Self::Many(items) => Edits::Many(items.next_back().unwrap()),
+            Self::Singles(items) => Edits::One(items.next_back().unwrap()),
+        }
+    }
+
+    fn take_first(&mut self) -> Edits {
+        match self {
+            Self::Many(items) => Edits::Many(items.next().unwrap()),
+            Self::Singles(items) => Edits::One(items.next().unwrap()),
+        }
+    }
+}
+
 // The last ticket carries the real final request, including its failure
 // notification on drop. Move the rest as a single vector at the head.
 struct Run {
-    edits: std::vec::IntoIter<Vec<Edit>>,
+    edits: Transactions,
     group: Arc<Outcomes>,
 }
 
@@ -111,16 +141,16 @@ impl Queue {
 
     pub(super) fn send_batch(
         &self,
-        mut transactions: Vec<Vec<Edit>>,
+        mut transactions: Transactions,
         group: Arc<Outcomes>,
     ) -> DbResult<()> {
         let first = self.reserve(transactions.len());
-        let last = transactions.pop().unwrap();
+        let last = transactions.pop();
         let tail = advance_ticket(first, transactions.len() as u64, self.last);
         let reply = Reply(Some(Target::Member(group.clone(), 1)));
         let admission = self.place(tail, Entry::One(Request::new(last, reply)))?;
-        if !transactions.is_empty() {
-            let run = Run { edits: transactions.into_iter(), group };
+        if transactions.len() != 0 {
+            let run = Run { edits: transactions, group };
             self.place(first, Entry::Run(run))?;
         }
         // A reservation fits in one lap. Its tail's previous occupant
@@ -253,7 +283,7 @@ impl Inbox {
                 }
                 self.continuing = run.group.together;
                 let reply = Reply(Some(Target::Member(run.group.clone(), remaining)));
-                let edits = run.edits.next().unwrap();
+                let edits = run.edits.take_first();
                 if run.edits.len() != 0 {
                     self.run = Some(run);
                 }

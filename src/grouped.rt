@@ -3,7 +3,7 @@
 mod pipeline;
 mod queue;
 
-use queue::{Inbox, Queue};
+use queue::{Inbox, Queue, Transactions};
 
 use crate::{DbResult, Edit, Rows, Snapshot, Writer, disk::Log};
 use std::sync::{
@@ -31,8 +31,26 @@ impl Committed {
 
 type Published = Arc<RwLock<Option<Committed>>>;
 
+// Keep a single edit in the request itself. Both representations
+// enter the same validation, rollback and snapshot refresh paths.
+enum Edits {
+    One(Edit),
+    Many(Vec<Edit>),
+}
+
+impl std::ops::Deref for Edits {
+    type Target = [Edit];
+
+    fn deref(&self) -> &[Edit] {
+        match self {
+            Self::One(edit) => std::slice::from_ref(edit),
+            Self::Many(edits) => edits,
+        }
+    }
+}
+
 struct Request {
-    edits: Vec<Edit>,
+    edits: Edits,
     reply: Reply,
 }
 
@@ -54,7 +72,7 @@ fn collection_size(batch: &[(Request, DbResult<()>)]) -> usize {
 }
 
 impl Request {
-    fn new(edits: Vec<Edit>, reply: Reply) -> Self {
+    fn new(edits: Edits, reply: Reply) -> Self {
         Request { edits, reply }
     }
 }
@@ -506,17 +524,22 @@ impl GroupedWriter {
 
     // All transactions share a publication and one receipt.
     pub fn submit_group(&self, transactions: Vec<Vec<Edit>>) -> DbResult<GroupReceipt> {
-        self.reserve_batch(transactions, true)
+        self.reserve_batch(Transactions::Many(transactions.into_iter()), true)
+    }
+
+    // One independent transaction per edit, sharing one publication.
+    pub fn submit_each(&self, edits: Vec<Edit>) -> DbResult<GroupReceipt> {
+        self.reserve_batch(Transactions::Singles(edits.into_iter()), true)
     }
 
     // A prefix can commit before the rest. An outer wait error does
     // not undo that prefix. Keep one receipt and consecutive tickets.
     pub fn submit_batch(&self, transactions: Vec<Vec<Edit>>) -> DbResult<GroupReceipt> {
-        self.reserve_batch(transactions, false)
+        self.reserve_batch(Transactions::Many(transactions.into_iter()), false)
     }
 
     // The queue keeps a reservation in FIFO order even when admission blocks.
-    fn reserve_batch(&self, transactions: Vec<Vec<Edit>>, together: bool) -> DbResult<GroupReceipt> {
+    fn reserve_batch(&self, transactions: Transactions, together: bool) -> DbResult<GroupReceipt> {
         let count = transactions.len();
         if count == 0 || count > self.queue.capacity() {
             return Err("invalid group size");
@@ -535,6 +558,14 @@ impl GroupedWriter {
     }
 
     pub fn submit(&self, edits: Vec<Edit>) -> DbResult<Receipt> {
+        self.submit_request(Edits::Many(edits))
+    }
+
+    pub fn submit_one(&self, edit: Edit) -> DbResult<Receipt> {
+        self.submit_request(Edits::One(edit))
+    }
+
+    fn submit_request(&self, edits: Edits) -> DbResult<Receipt> {
         self.prepare_submit(false)?;
         let (reply, receipt) = Reply::pair();
         self.queue.send(Request::new(edits, reply))?;

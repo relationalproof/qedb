@@ -385,7 +385,7 @@ def bursts(exe, test, tmp, pipeline=False, reservations=False):
     assert subprocess.check_output(cli, input=SCAN, text=True) == f"0|{sum(sizes) + int(pipeline)}\n"
 
 
-def shared_gate(exe, test, tmp, policy, fail):
+def shared_gate(exe, test, tmp, policy, fail, method):
     db, gate = tmp / "data", str(tmp / "shared")
     cli = [exe, "--db", db, "--wal-inline", "--check"]
     subprocess.run(cli, input=CREATE+";INSERT INTO kv VALUES(0,0);", text=True, check=True)
@@ -396,7 +396,7 @@ def shared_gate(exe, test, tmp, policy, fail):
         listener.settimeout(10)
         listener.bind(gate)
         listener.listen()
-        cmd = [test, db, "inline", "fail" if fail else "ok", "shared-gate", policy]
+        cmd = [test, db, "inline", "fail" if fail else "ok", method, policy]
         with subprocess.Popen(cmd, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                               stderr=subprocess.PIPE, bufsize=0) as child:
             def expect(msg, stream=child.stdout):
@@ -855,8 +855,9 @@ if __name__ == "__main__":
                 queue_order(Path(sys.argv[1]).resolve(), grouped, Path(tmp), fail)
         for policy in ("immediate", "adaptive", "pipeline", "adaptive-pipeline", "parallel"):
             for fail in (False, True):
-                with tempfile.TemporaryDirectory() as tmp:
-                    shared_gate(Path(sys.argv[1]).resolve(), grouped, Path(tmp), policy, fail)
+                for method in ("shared-gate", "each-gate"):
+                    with tempfile.TemporaryDirectory() as tmp:
+                        shared_gate(Path(sys.argv[1]).resolve(), grouped, Path(tmp), policy, fail, method)
             actions = ("ok", "fail", "fail-first") if policy in ("pipeline", "parallel") else ("ok", "fail")
             for mode in ("parked-batch", "parked-group"):
                 for action in actions:

@@ -433,8 +433,11 @@ An unsuccessful first sync must withhold both sets of results.
 The [writer tests](../check_writer.py) replay 2,137 single-edit
 transactions in 11 rounds against SQLite in autocommit mode. They
 compare ordered outcomes, indexed reader values after every round and
-reopened rows across all five formats. The queued and pipelined files
-must match byte for byte. A separate QD04 test cuts a 65,536-edit
+reopened rows across all five formats. With one reservation per round,
+the queued, regular pipeline and burst pipeline files must match byte
+for byte. The burst pipeline also runs the trace with one receipt per
+edit. In that case a round can span several publications, so commit
+boundaries and file bytes may differ. A separate QD04 test cuts a 65,536-edit
 publication seven bytes into the frame after the first 32. The worker
 must fail the receipt, reject new groups and leave the earlier snapshot
 readable. A retry must reproduce the direct writer's file.

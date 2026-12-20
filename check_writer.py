@@ -312,7 +312,7 @@ def each_trace(tmp, mode, flags):
             trace.append(";".join(edits))
             expected.append(rows(ref.execute(SCAN)))
     assert "ERR duplicate primary key\n" in expected
-    for policy in ("immediate", "pipeline"):
+    for policy in ("immediate", "pipeline", "burst-pipeline", "burst-stream"):
         path.write_bytes(original)
         cmd = [ROOT / "bazel-bin/embedded/group_check", path, mode, "ok", "each-trace", policy]
         observed = subprocess.check_output(cmd, input="\n".join(trace)+"\n", text=True, timeout=20)
@@ -320,9 +320,11 @@ def each_trace(tmp, mode, flags):
         assert subprocess.check_output(cli, input=SCAN+";", text=True) == expected[-1]
         if policy == "immediate":
             reference = path.read_bytes()
-        else:
+        elif policy != "burst-stream":
+            # Individual submissions may sync partway through a round.
+            # Only whole reservations have the same on-disk boundaries.
             assert path.read_bytes() == reference
-    print("PASS single-edit outcomes and indexed snapshots against SQLite, identical reopen bytes", mode)
+    print("PASS shared and individual receipts against SQLite, indexed views and reopened rows", mode)
 
 
 def staged_edits(tmp, mode, flags):

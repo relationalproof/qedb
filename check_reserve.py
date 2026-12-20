@@ -51,11 +51,14 @@ def checkpoints(folder):
     # Logical growth drives auto-checkpoint. Keep an old descriptor open
     # to prove the new name refers to a different, compact file.
     for option in ("--checkpoint", "--repack", "--auto-checkpoint"):
-        cli(db, ADD, *FLAGS, "--auto-checkpoint", "1000")
+        prior = db.stat()
+        threshold = (prior.st_size - base)//4096 + 2
+        cli(db, ADD, *FLAGS, "--auto-checkpoint", str(threshold))
         old = db.stat()
+        assert old.st_ino == prior.st_ino and old.st_size == prior.st_size + 4096
         with db.open("rb", buffering=0) as held:
             header = held.read(8192)
-            flags = [option, "1"] if option == "--auto-checkpoint" else [option]
+            flags = [option, str(threshold)] if option == "--auto-checkpoint" else [option]
             result = cli(db, ADD + SCAN, *FLAGS, *flags)
             assert db.stat().st_ino != old.st_ino and db.stat().st_size == base
             held.seek(0)
@@ -65,9 +68,18 @@ def checkpoints(folder):
         assert cli(db, SCAN, "--wal-delta", "--read-only") == result
         assert not Path(str(db) + ".checkpoint").exists()
         print(option, "allocated bytes", old.st_blocks * 512, "->", db.stat().st_blocks * 512)
-    cli(db, ADD, *FLAGS)
-    assert db.stat().st_size == base + 4096
-    assert cli(db, SCAN, "--wal-delta", "--read-only") == "0|43272\n"
+    # An occupied checkpoint path cannot undo a synced update or be
+    # overwritten by a second writer after the checkpoint attempt.
+    stage = Path(str(db) + ".checkpoint")
+    stage.write_bytes(b"occupied")
+    cli(db, ADD, *FLAGS, "--auto-checkpoint", "1", error="cannot create checkpoint file")
+    assert stage.read_bytes() == b"occupied" and db.stat().st_size == base + 4096
+    committed = "0|43272\n"
+    assert cli(db, SCAN, "--wal-delta", "--read-only") == committed
+    stage.unlink()
+    cli(db, "", *FLAGS, "--checkpoint")
+    assert db.stat().st_size == base
+    assert cli(db, SCAN, "--wal-delta", "--read-only") == committed
     print("PASS QD04 exact extent crossing, byte identity, replacement and reopen")
 
 

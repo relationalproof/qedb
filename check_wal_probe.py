@@ -17,6 +17,7 @@ import dashboard
 import handoff_probe
 import inline_probe
 import pending_probe
+import receipt_io
 import pipeline_order
 import pipeline_probe
 import shared_bench
@@ -353,6 +354,14 @@ def check_frame_trace():
         except ValueError:
             continue
         raise AssertionError("accepted invalid isolated wait trace")
+    assert not receipt_io.validate_trace(trace + [idle], 1, serial=True)["requested_wait_ns"]
+    assert receipt_io.validate_trace(trace + [idle, timed], 1, serial=False)["requested_wait_ns"] == [202340]
+    for serial, request in [(True, timed), (False, timed.replace("202340", "250001"))]:
+        try:
+            receipt_io.validate_trace(trace + [idle, request], 1, serial=serial)
+        except ValueError:
+            continue
+        raise AssertionError("accepted a serial or over-budget burst wait")
     print("PASS timed and untimed futex waits, missing traces and isolated WAL sync counts")
     print("PASS WAL trace counts, sync boundaries, timings and short writes")
 

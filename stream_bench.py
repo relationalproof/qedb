@@ -44,11 +44,11 @@ def validate(sample, width, rounds):
     return sum(r[0] for r in events), groups
 
 
-def trial(path, seed, trace, expected, case, name, exe=EXE):
+def trial(path, seed, trace, expected, case, name, exe=EXE, *, prefix=()):
     width, limit, rounds, idle = case
     policy, cap = POLICIES[name]
     path.write_bytes(seed)
-    cmd = [exe, path, trace, str(width), str(limit), policy, str(cap), str(idle)]
+    cmd = [*prefix, exe, path, trace, str(width), str(limit), policy, str(cap), str(idle)]
     header, *lines = subprocess.check_output(cmd, text=True, timeout=90).splitlines()
     tag, growth = header.split()
     if tag != "growth" or int(growth) != path.stat().st_size - len(seed) - BLOCK:

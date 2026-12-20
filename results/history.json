@@ -132,5 +132,6 @@
   ["submissions.json", "QD04 submissions", "d5cb59e"],
   ["submissions-repeat.json", "QD04 submissions repeat", "d5cb59e"],
   ["delivery.json", "Receipt delivery", "85d4984"],
-  ["delivery-memory.json", "Receipt delivery in memory", "85d4984"]
+  ["delivery-memory.json", "Receipt delivery in memory", "85d4984"],
+  ["worker-writes.json", "Receipt delivery vs SQL", "85d4984"]
 ]

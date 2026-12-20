@@ -83,7 +83,7 @@ main,.nav{padding:0 15px}.card{padding:18px 14px}.head{margin:18px 0}.filters{gr
 'use strict'
 const $ = id => document.getElementById(id)
 const studies = JSON.parse($('studies').textContent)
-const metrics = {reserve:'Total reservation time',slowest:'Slowest group',setup_rate:'Throughput including allocation',setup:'Allocation and setup sync',rate:'Throughput',round_p50:'Round p50',round_p99:'Round p99',p50:'Write p50',p99:'Write p99',group:'Writes per group',cpu:'CPU per operation',bytes:'Log growth',refresh:'Reader refresh',rss:'Peak RSS',open:'QEDB open time',seed:'Initial file size',
+const metrics = {submit:'Submission time',after_submit:'Time after submission',reserve:'Total reservation time',slowest:'Slowest group',setup_rate:'Throughput including allocation',setup:'Allocation and setup sync',rate:'Throughput',round_p50:'Round p50',round_p99:'Round p99',p50:'Write p50',p99:'Write p99',group:'Writes per group',cpu:'CPU per operation',bytes:'Log growth',refresh:'Reader refresh',rss:'Peak RSS',open:'QEDB open time',seed:'Initial file size',
     joined:'Writes added during execution',queue_p50:'Queue p50',queue_p99:'Queue p99',refresh_p50:'Refresh p50',refresh_p99:'Refresh p99',
     read_p99:'Read round p99',write_p99:'Write p99',sync_p50:'File sync p50',sync_p99:'File sync p99',wait_p50:'Writer lock wait p50',wait_p99:'Writer lock wait p99'}
 const fmt = n => n.toLocaleString('en-US',{maximumFractionDigits:0})
@@ -129,12 +129,13 @@ function runs(){
 }
 function measures(){
     const s=matching()[Number($('run').value)]
-    options('metric',Object.keys(Object.values(s.series)[0]).map(k=>[k,metrics[k]]),$('metric').value)
+    const available=[...new Set(Object.values(s.series).flatMap(v=>Object.keys(v)))]
+    options('metric',available.map(k=>[k,metrics[k]]),$('metric').value)
     draw()
 }
 function draw(){
     const all=matching(), s=all[Number($('run').value)], m=$('metric').value
-    const units={reserve:'ms',slowest:'ms',setup_rate:'updates/s',setup:'ms',rate:{Reads:'queries/s',Mixed:'operations/s',WAL:'operations/s',Writes:'updates/s',Contention:'keys/s'}[s.kind],round_p50:'ms',round_p99:'ms',p50:'ms',p99:'ms',group:'writes',cpu:'µs',bytes:'KiB',refresh:'µs',rss:'MiB',open:'ms',seed:'MB',read_p99:'µs',write_p99:'ms',sync_p50:'ms',sync_p99:'ms',wait_p50:'µs',wait_p99:'µs',queue_p50:'µs',queue_p99:'µs',refresh_p50:'µs',refresh_p99:'µs',joined:'writes'}
+    const units={submit:'ms',after_submit:'ms',reserve:'ms',slowest:'ms',setup_rate:'updates/s',setup:'ms',rate:{Reads:'queries/s',Mixed:'operations/s',WAL:'operations/s',Writes:'updates/s',Contention:'keys/s'}[s.kind],round_p50:'ms',round_p99:'ms',p50:'ms',p99:'ms',group:'writes',cpu:'µs',bytes:'KiB',refresh:'µs',rss:'MiB',open:'ms',seed:'MB',read_p99:'µs',write_p99:'ms',sync_p50:'ms',sync_p99:'ms',wait_p50:'µs',wait_p99:'µs',queue_p50:'µs',queue_p99:'µs',refresh_p50:'µs',refresh_p99:'µs',joined:'writes'}
     const value=n=>['rate','setup_rate'].includes(m)?fmt(n):(n/({bytes:1024,rss:1024,read_p99:1000,wait_p50:1000,wait_p99:1000,queue_p50:1000,queue_p99:1000,refresh_p50:1000,refresh_p99:1000,joined:1,group:1,cpu:1,refresh:1000}[m]||1e6)).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2})
     const rows=Object.entries(s.series).filter(([,v])=>v[m]).map(([id,v])=>[id,...v[m]])
     const max=Math.max(1,...rows.map(r=>r[3]))
@@ -173,6 +174,10 @@ function draw(){
         s.series.Shared && s.series.SQLite ? 'Shared keeps a round together. QEDB validates each increment independently. SQLite and Turso commit one or more whole rounds in one SQL transaction. Round latency includes the last result.' :
         s.series.Shared && s.series.Batch ? 'One QD04 transaction per update. Shared keeps a round together. Batch allows earlier transactions to commit before the rest. Both give one receipt per round. Separate gives one per transaction. Latency includes the last reply.' :
         s.series.Shared ? 'One QD04 transaction per update. Separate submits one request at a time before waiting on all receipts. Shared reserves the whole round with one receipt. Round latency includes submission through the last result.' :
+        s.series['Pipeline each'] && ['submit','after_submit'].includes(m) ?
+        'Totals across all rounds with 1 MiB reservations. Submission includes building requests and waiting for queue admission. The rest includes waiting for receipts and checking results. Worker execution can overlap submission.' :
+        s.series['Pipeline each'] ?
+        'One keeps a receipt per edit. Shared and Each use one receipt per round. Each accepts a flat vector. All three use 1 MiB reservations and independent transactions, like Reserved queued and Reserved pipeline. QEDB, indexed and SQL controls use one transaction per round.' :
         s.series['Reserved direct'] ? 'Reserved writers request 1 MiB at a time. Direct, queued and pipeline groups commit independent increments. QEDB and SQL controls use one transaction per round. Log growth measures logical bytes, excluding reserved space.' :
         s.series['Direct group'] ? 'One producer supplies a round of increments. Direct group, Queued group and Pipeline group use independent QD04 transactions. Other runners use one transaction per round. Writes per group counts updates per QEDB publication or SQL commit.' :
         s.series['Parallel replies'] ? 'Both modes use the same QI06 executable. The optional helper shares wakeups after publication. Each client waits for its last write before submitting another.' :

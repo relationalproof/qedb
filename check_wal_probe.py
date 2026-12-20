@@ -175,7 +175,7 @@ def check_chunk_dashboard():
 
 
 def check_reserved_writers():
-    from embedded_writes import GROUP_MODES, RESERVED
+    from embedded_writes import GROUP_MODES, RESERVED, SUBMISSIONS, TIMED_SUBMISSIONS
     variants = {"QEDB": [dict(ns=100, growth=8192)]}
     for name in (*GROUP_MODES, *RESERVED):
         count = 2 if RESERVED.get(name, name) == "Direct group" else 3
@@ -202,6 +202,30 @@ def check_reserved_writers():
                 variants[key] = saved
                 continue
             raise AssertionError("accepted invalid reservation controls")
+        data["submissions"] = True
+        for name in SUBMISSIONS:
+            variants[name] = [dict(ns=120, growth=BLOCK*2, groups=2)]
+        for name in TIMED_SUBMISSIONS:
+            variants[name][0]["submit_ns"] = 50
+        study, = read()
+        assert study["series"]["Pipeline each"]["submit"] == [50]*3
+        assert study["series"]["Reserved queued"]["after_submit"] == [70]*3
+        assert "submit" not in study["series"]["QEDB"]
+        for change in (dict(submit_ns=-1), dict(submit_ns=None), dict(submit_ns=121),
+                       dict(groups=3, growth=BLOCK*3)):
+            with patch.dict(variants["Queued each"][0], change):
+                try:
+                    read()
+                except ValueError:
+                    continue
+                raise AssertionError("accepted invalid submission sample")
+        del variants["Pipeline each"]
+        try:
+            read()
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("accepted missing submission control")
     print("PASS reservation controls, split groups and invalid publication sizes")
 
 

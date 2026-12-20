@@ -6,7 +6,7 @@ import re
 import statistics
 from pathlib import Path
 
-from embedded_writes import GROUP_MODES, RESERVED
+from embedded_writes import FIXED_GROUPS, GROUP_MODES, RESERVED, SUBMISSIONS, TIMED_SUBMISSIONS
 from producer_frames import BLOCK, CAPACITY, check_growth
 
 RESULTS = Path(__file__).resolve().parent / "results"
@@ -306,6 +306,9 @@ def study(path, label, revision):
             ops, results = int(case) * data["transactions"], samples[case]
             settings = [int(case)]
             title = f"{case} update{'s' if case != '1' else ''} per transaction"
+            if data.get("submissions") and (
+                    not data.get("reserve_wal") or not set(SUBMISSIONS) <= results.keys()):
+                raise ValueError("missing submission controls")
             if data.get("reserve_wal"):
                 required = set(RESERVED) | set(RESERVED.values())
                 if not data.get("direct_groups") or not required <= results.keys():
@@ -362,11 +365,18 @@ def study(path, label, revision):
                 if data.get("direct_groups"):
                     rounds = data["transactions"]
                     mode = RESERVED.get(name, name)
-                    groups = [v["groups"] for v in runs] if mode in GROUP_MODES else [rounds] * repeats
-                    if mode in GROUP_MODES and data.get("reserve_wal"):
+                    independent = mode in GROUP_MODES or mode in SUBMISSIONS
+                    groups = [v["groups"] for v in runs] if independent else [rounds] * repeats
+                    if data.get("submissions") and name in TIMED_SUBMISSIONS:
+                        submit = [v.get("submit_ns") for v in runs]
+                        metrics["submit"] = summary(submit, repeats, allow_zero=True)
+                        metrics["after_submit"] = summary(
+                            [elapsed - sent for elapsed, sent in zip(ns, submit)],
+                            repeats, allow_zero=True)
+                    if independent and data.get("reserve_wal"):
                         for v in runs:
                             check_growth(v["growth"], ops, v["groups"], int(case))
-                    if any(not rounds <= n <= ops or mode == "Direct group" and n != rounds
+                    if any(not rounds <= n <= ops or mode in FIXED_GROUPS and n != rounds
                            for n in groups):
                         raise ValueError("invalid ready group count")
                     metrics["group"] = summary(groups, repeats, ops)

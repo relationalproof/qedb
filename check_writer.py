@@ -337,7 +337,7 @@ def direct_limit(tmp):
 
 
 def group_trials(tmp):
-    from embedded_writes import GROUP_MODES, QEDB, group_sample, seed_native, verify
+    from embedded_writes import FIXED_GROUPS, GROUP_MODES, SUBMISSIONS, QEDB, group_sample, seed_native, verify
 
     path, trace = tmp / "rounds", tmp / "round-keys"
     seed_native(path, 256, "--wal-delta")
@@ -347,15 +347,18 @@ def group_trials(tmp):
         trace.write_bytes(struct.pack("<q", 2) * (batch*3))
         expected = "".join(f"{2*i}|{-i + (i == 0) + 3*batch*(i == 1)}\n" for i in range(256))
         direct_image = None
-        for name, mode in GROUP_MODES.items():
+        for name, mode in (GROUP_MODES | SUBMISSIONS).items():
             for extra in ([], ["--reserve-wal"]):
+                timed = bool(extra) and name != "Direct group"
+                if timed:
+                    extra.append("--time-submit")
                 path.write_bytes(seed)
                 output = subprocess.check_output([QEDB, path, trace, str(batch), mode, *extra],
                                                  text=True, timeout=15)
-                sample = group_sample(output, name, 3, batch)
+                sample = group_sample(output, name, 3, batch, timed=timed)
                 assert path.stat().st_size == len(seed) + 4096 + sample["growth"]
                 verify(name, path, expected, None)
-                if name == "Direct group":
+                if name in FIXED_GROUPS:
                     if direct_image is not None:
                         assert path.read_bytes() == direct_image
                     direct_image = path.read_bytes()

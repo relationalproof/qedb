@@ -42,19 +42,33 @@ GROUP_MODES = {"Direct group": "direct-group", "Queued group": "queued-group",
                "Pipeline group": "pipeline-group"}
 RESERVED = {"Reserved " + name.split()[0].lower(): name for name in GROUP_MODES}
 
+SUBMISSIONS = {f"{worker.title()} {method}": f"{worker}-{method}"
+               for method in ("one", "shared", "each") for worker in ("queued", "pipeline")}
+FIXED_GROUPS = {"Direct group", *(k for k in SUBMISSIONS if not k.endswith(" one"))}
+TIMED_SUBMISSIONS = {"Reserved queued", "Reserved pipeline", *SUBMISSIONS}
 
-def group_sample(output, name, rounds, batch):
+
+def group_sample(output, name, rounds, batch, *, timed=False):
     # Each submitted increment is a separate QD04 transaction, even
     # for repeated keys. A split publication may leave a partial frame.
+    if timed:
+        prefix, submit, output = output.split(maxsplit=2)
+        if prefix != "submit":
+            raise ValueError("missing submission timing")
     label, groups, ns, growth = output.split()
     groups, ns, growth = int(groups), int(ns), int(growth)
     minimum = rounds * ((batch + 168) // 169)
     maximum = (rounds * batch + groups * 168) // 169
     if (label != "groups" or ns <= 0 or not rounds <= groups <= rounds * batch
             or growth % 4096 or not max(minimum, groups) <= growth // 4096 <= maximum
-            or (name == "Direct group" and groups != rounds)):
+            or (name in FIXED_GROUPS and groups != rounds)):
         raise ValueError(f"invalid publication counts or file growth for {name}")
-    return dict(ns=ns, growth=growth, groups=groups)
+    sample = dict(ns=ns, growth=growth, groups=groups)
+    if timed:
+        if not 0 <= int(submit) <= ns:
+            raise ValueError("invalid submission timing")
+        sample["submit_ns"] = int(submit)
+    return sample
 
 
 def main():
@@ -73,12 +87,16 @@ def main():
                         help="compare one producer supplying independent increments per round")
     parser.add_argument("--reserve-wal", action="store_true",
                         help="also compare 1 MiB QD04 reservations in all three group modes")
+    parser.add_argument("--submissions", action="store_true",
+                        help="also time single-edit and shared receipts with WAL reservation")
     parser.add_argument("--pipelined", action="store_true",
                         help="compare queued and pipelined writes with two outstanding transactions")
     parser.add_argument("--compact", action="store_true", help="also run the compact writer")
     parser.add_argument("--prior-compact", type=Path, help="previous engine with the compact write runner")
     parser.add_argument("--json", type=Path)
     args = parser.parse_args()
+    if args.submissions:
+        args.reserve_wal = True
     if args.reserve_wal:
         args.direct_groups = True
     if args.prior_inline:
@@ -108,6 +126,10 @@ def main():
     if args.reserve_wal:
         data["reserve_wal"] = True
         engines.update({name: ([QEDB], "native") for name in RESERVED})
+    if args.submissions:
+        data["submissions"] = True
+        engines.update({name: ([QEDB], "native") for name in SUBMISSIONS})
+    group_modes = GROUP_MODES | SUBMISSIONS
     if args.pipelined:
         engines["Grouped"] = ([QEDB], "native")
         engines["Pipelined"] = ([QEDB], "native")
@@ -178,10 +200,13 @@ def main():
                         shutil.copyfile(folder / source, path)
                         invocation = [*cmd, path, trace, str(batch)]
                         group = RESERVED.get(name, name)
-                        if group in GROUP_MODES:
-                            invocation.append(GROUP_MODES[group])
-                            if name in RESERVED:
+                        timed = args.submissions and name in TIMED_SUBMISSIONS
+                        if group in group_modes:
+                            invocation.append(group_modes[group])
+                            if name in RESERVED or name in SUBMISSIONS:
                                 invocation.append("--reserve-wal")
+                            if timed:
+                                invocation.append("--time-submit")
                         elif name == "Indexed":
                             invocation.append("index")
                         elif name == "Prior inline":
@@ -199,8 +224,8 @@ def main():
                             if not result.startswith("compact "):
                                 raise ValueError("runner did not confirm compact mode")
                             result = result.removeprefix("compact ")
-                        if group in GROUP_MODES:
-                            sample = group_sample(result, group, args.transactions, batch)
+                        if group in group_modes:
+                            sample = group_sample(result, group, args.transactions, batch, timed=timed)
                             ns, growth = sample["ns"], sample["growth"]
                         else:
                             ns, growth = map(int, result.split())
@@ -214,10 +239,10 @@ def main():
                             if growth % 4096 or not minimum <= growth // 4096 <= maximum:
                                 raise ValueError("unexpected WAL growth for distinct updated keys")
                         verify(name, path, expected, turso)
-                        if args.reserve_wal and group == "Direct group":
+                        if args.reserve_wal and group in FIXED_GROUPS:
                             image = path.read_bytes()
                             if direct_image is not None and direct_image != image:
-                                raise ValueError("reservation changed QD04 group bytes")
+                                raise ValueError(f"QD04 group bytes differ for {name}")
                             direct_image = image
                         if args.prior_inline and name in ("Inline", "Prior inline"):
                             image = path.read_bytes()

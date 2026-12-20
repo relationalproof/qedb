@@ -14,11 +14,18 @@ fn main() {
         None => false,
         _ => panic!("unknown write option"),
     };
+    let profile = match args.next().as_deref() {
+        Some("--time-submit") if reserve => true,
+        None => false,
+        _ => panic!("unknown timing option"),
+    };
     assert!(args.next().is_none());
     let mut db = match mode.as_deref() {
         Some("packed" | "packed-pipeline") => Writer::open(&path, Format::Packed),
         Some("inline" | "inline-pipeline") => Writer::open(&path, Format::Inline),
-        Some("direct-group" | "queued-group" | "pipeline-group") => Writer::open(&path, Format::Delta),
+        Some("direct-group" | "queued-group" | "pipeline-group"
+            | "queued-one" | "pipeline-one" | "queued-shared" | "pipeline-shared"
+            | "queued-each" | "pipeline-each") => Writer::open(&path, Format::Delta),
         Some("compact") => Writer::open_compact(&path, Format::Delta),
         None | Some("index" | "grouped" | "pipeline") => Writer::open(&path, Format::Delta),
         _ => panic!("unknown writer mode"),
@@ -53,24 +60,55 @@ fn main() {
         let elapsed = start.elapsed();
         publications = Some((edits.len() / batch) as u64);
         elapsed
-    } else if matches!(mode.as_deref(), Some("queued-group" | "pipeline-group")) {
-        let writer = if mode.as_deref() == Some("queued-group") {
+    } else if let Some((worker, method)) = mode.as_deref().and_then(|s| s.split_once('-'))
+        .filter(|(worker, _)| matches!(*worker, "queued" | "pipeline"))
+    {
+        let writer = if worker == "queued" {
             db.into_grouped(batch)
         } else {
             db.into_pipelined(batch)
         }
         .unwrap();
+        let mut submit_ns = 0;
         let start = Instant::now();
         for group in edits.chunks_exact(batch) {
-            let mut receipts = Vec::with_capacity(batch);
-            for &edit in group {
-                receipts.push(writer.submit(vec![edit]).unwrap());
-            }
-            for receipt in receipts {
-                receipt.wait().unwrap();
+            let sent = profile.then(Instant::now);
+            if method == "shared" || method == "each" {
+                let receipt = if method == "each" {
+                    writer.submit_each(group.to_vec())
+                } else {
+                    writer.submit_group(group.iter().map(|&e| vec![e]).collect())
+                }.unwrap();
+                if let Some(clock) = sent {
+                    submit_ns += clock.elapsed().as_nanos();
+                }
+                let results = receipt.wait().unwrap();
+                assert_eq!(results.len(), batch);
+                for result in results {
+                    result.unwrap();
+                }
+            } else {
+                let mut receipts = Vec::with_capacity(batch);
+                for &edit in group {
+                    let receipt = if method == "one" {
+                        writer.submit_one(edit)
+                    } else {
+                        writer.submit(vec![edit])
+                    };
+                    receipts.push(receipt.unwrap());
+                }
+                if let Some(clock) = sent {
+                    submit_ns += clock.elapsed().as_nanos();
+                }
+                for receipt in receipts {
+                    receipt.wait().unwrap();
+                }
             }
         }
         let elapsed = start.elapsed();
+        if profile {
+            print!("submit {} ", submit_ns);
+        }
         publications = Some(writer.published_groups().unwrap());
         elapsed
     } else if matches!(

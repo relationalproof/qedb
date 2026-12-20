@@ -408,6 +408,20 @@ must report errors, and reopening can recover zero or two. For the
 single worker the test pauses cleanup after returning an error to
 verify that a new group is rejected even while slots remain open.
 
+The same gated schedule also exercises a flat `submit_each` reservation
+behind a multi-edit `submit_group`. The second producer crosses the
+counter wrap, encounters signed overflow and succeeds on the next edit.
+An unsuccessful first sync must withhold both sets of results.
+
+The [writer tests](../check_writer.py) replay 2,137 single-edit
+transactions in 11 rounds against SQLite in autocommit mode. They
+compare ordered outcomes, indexed reader values after every round and
+reopened rows across all five formats. The queued and pipelined files
+must match byte for byte. A separate QD04 test cuts a 65,536-edit
+publication seven bytes into the frame after the first 32. The worker
+must fail the receipt, reject new groups and leave the earlier snapshot
+readable. A retry must reproduce the direct writer's file.
+
 To see why the worker can take the first ticket, number the tickets
 in consumption order across wraps. For a reservation of length `n`
 starting at `h` in a queue of capacity `q`, the previous occupant of

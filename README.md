@@ -55,6 +55,7 @@ The query prints `42`. Rollback restored the deleted row.
 | Reuse SQL templates with integer parameters | [`--prepared`](docs/cli.md#prepared-statements) |
 | Persist pages with the default two-sync protocol | [`--db FILE`](docs/cli.md#storage) |
 | Share a writer across Rattle threads | [`Writer::into_grouped`](docs/embedded.md#sharing-a-writer-across-threads) |
+| Submit independent single edits | [`submit_one` and `submit_each`](docs/embedded.md#submitting-single-edit-transactions) |
 | Reserve a group from one producer | [`GroupedWriter::submit_group`](docs/embedded.md#submitting-a-group-from-one-producer) |
 | Share a receipt across publications | [`GroupedWriter::submit_batch`](docs/embedded.md#sharing-a-receipt-across-publications) |
 | Collect late arrivals after a pipelined sync | [`Writer::into_adaptive_pipeline`](docs/embedded.md#adaptive-collection-in-the-pipeline) |

@@ -306,7 +306,7 @@ group. A full queue blocks submission.
 
 Initially, an uncontended `write(Vec<Edit>)` runs on the calling thread.
 It applies the edits, synchronizes any changes and updates the reader view
-before returning. Each such write publishes alone. The first `submit` or
+before returning. Each such write publishes alone. The first queued submission or
 a competing `write` starts a one-way transfer to the worker. A caller
 already holding the writer finishes its transaction first. The worker
 leaves the first queued ticket in its slot until the transfer completes.
@@ -441,6 +441,44 @@ lookup throughput, sync time and publication lock waits.
 
 See the [mixed workload study](../results/embedded-mixed.md) for
 throughput, write latency and the number of requests per publication.
+
+### Submitting single-edit transactions
+
+Use `submit_one(edit)` when each request needs its own receipt. The
+queue stores the edit in the request and skips the allocation of a
+one-element vector. The call has the same transaction boundary and
+completion rules as `submit(vec![edit])`.
+
+For multiple edits that are already available, `submit_each(edits)`
+consumes one flat vector. **Each edit is an independent transaction.**
+The worker processes the edits in order, keeps them in one publication
+and returns a single `GroupReceipt`. A validation error affects only its
+own edit. For edits that must commit or roll back together, use
+`submit(edits)` instead.
+
+```rust
+use qedb_embed::{DbResult, Edit, GroupedWriter};
+
+fn apply_edits(shared: &GroupedWriter) -> DbResult<()> {
+    // Requires a queue limit of at least three.
+    shared.submit_one(Edit::Replace(7, 40))?.wait()?;
+    let receipt = shared.submit_each(vec![
+        Edit::Increment(7, 1),
+        Edit::Insert(7, 0),
+        Edit::Increment(7, 1),
+    ])?;
+    let results = receipt.wait()?;
+    assert_eq!(results, vec![Ok(()), Err("duplicate primary key"), Ok(())]);
+    Ok(())
+}
+```
+
+Without a competing writer, the final value is 42. Empty vectors and
+vectors longer than the configured limit are rejected before admission.
+Each edit uses a ticket, including a rejected insert or a missing-key
+update. The [group rules](#submitting-a-group-from-one-producer) below
+also apply to dropped receipts, admission, ordering and failed syncs.
+Use `submit_group` if some transactions need more than one edit.
 
 ### Submitting a group from one producer
 

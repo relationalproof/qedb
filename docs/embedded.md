@@ -537,9 +537,14 @@ failure the outer error withholds individual successes. Inspect
 recovered data before retrying. The writer cannot guarantee that a
 failed sync left the file unchanged.
 
-A group uses one result vector and one completion signal. Each
-transaction still owns its edit vector and occupies a ticket.
-Keep using `submit` for individual requests. For one exclusive
+A group uses one result vector and one completion signal. For
+`submit_group` and `submit_each`, the worker takes the result lock once
+for the entire reservation after publication. The first and last
+tickets hold references to the receipt. Interior tickets keep their
+own validation results until the worker collects them in order.
+`submit_group` still requires a vector per transaction. Each transaction
+occupies a ticket in both APIs. See the [delivery timings](../results/delivery.md).
+Keep using `submit` or `submit_one` for individual requests. For one exclusive
 owner, [write_group](#publishing-ready-transactions-together)
 avoids the queue entirely.
 
@@ -682,8 +687,10 @@ They can cost more CPU per write and increase tail latency.
 
 At a limit of four or more, the publisher tries to start one additional
 thread. After the usual sync and view installation it stores results
-in ticket order. For groups of at least four, it can pass the first
-half's waiting clients to that thread for notification. The handoff
+in ticket order. For groups of at least four, it can pass waiting
+clients from the first half to that thread for notification. If the
+midpoint falls inside a whole reservation, the publisher finishes
+storing that reservation before handing off notifications. The handoff
 has zero queue capacity. The publisher handles all notifications if
 the helper is unavailable or busy. The helper can signal an earlier
 client after a later one has already resumed. The last writer handle

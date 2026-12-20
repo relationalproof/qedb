@@ -32,6 +32,13 @@ Commit the samples, manifest and refreshed dashboard together.
 
 ## Studies
 
+The [receipt delivery study](delivery.md) compares per-transaction
+locking with one result lock per whole reservation. Under **Writes**,
+choose **Receipt delivery** for Btrfs or tmpfs. **Throughput** and
+**Writes per group** use production binaries. **Receipt delivery time**
+uses separate instrumented runs. The **Receipt delivery vs SQL** study
+appears under **ready updates per round**.
+
 The [single-edit study](submissions.md) compares four ways of submitting
 independent transactions. Under **Writes**, choose **ready updates per
 round** and **QD04 submissions**. The two timing metrics separate time

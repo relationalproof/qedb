@@ -14,6 +14,9 @@ widths the repeat differences were about 1% or less. For a single
 request, `submit_one` avoids the vector allocation, but its rate fell
 at 2,048 edits on both workers in both runs.
 
+The [follow-up study](delivery.md) measures how much time the worker
+spends delivering these results after it installs the reader view.
+
 ## Which costs can a producer avoid?
 
 One producer already has a round of increments ready. The [writer

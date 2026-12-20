@@ -40,6 +40,7 @@ def verify(name, path, expected, turso):
 
 GROUP_MODES = {"Direct group": "direct-group", "Queued group": "queued-group",
                "Pipeline group": "pipeline-group"}
+RESERVED = {"Reserved " + name.split()[0].lower(): name for name in GROUP_MODES}
 
 
 def group_sample(output, name, rounds, batch):
@@ -70,12 +71,16 @@ def main():
     parser.add_argument("--packed", action="store_true", help="also run the variable-width QP05 writer")
     parser.add_argument("--direct-groups", action="store_true",
                         help="compare one producer supplying independent increments per round")
+    parser.add_argument("--reserve-wal", action="store_true",
+                        help="also compare 1 MiB QD04 reservations in all three group modes")
     parser.add_argument("--pipelined", action="store_true",
                         help="compare queued and pipelined writes with two outstanding transactions")
     parser.add_argument("--compact", action="store_true", help="also run the compact writer")
     parser.add_argument("--prior-compact", type=Path, help="previous engine with the compact write runner")
     parser.add_argument("--json", type=Path)
     args = parser.parse_args()
+    if args.reserve_wal:
+        args.direct_groups = True
     if args.prior_inline:
         args.inline = True
     if min(args.rows, args.transactions, args.repeats, *args.batches) <= 0:
@@ -100,6 +105,9 @@ def main():
     if args.direct_groups:
         data["direct_groups"] = True
         engines.update({name: ([QEDB], "native") for name in GROUP_MODES})
+    if args.reserve_wal:
+        data["reserve_wal"] = True
+        engines.update({name: ([QEDB], "native") for name in RESERVED})
     if args.pipelined:
         engines["Grouped"] = ([QEDB], "native")
         engines["Pipelined"] = ([QEDB], "native")
@@ -159,6 +167,7 @@ def main():
             expected = "".join(f"{2*i}|{v}\n" for i, v in enumerate(values))
             samples = data["samples"][str(batch)] = {k: [] for k in engines}
             reference = None
+            direct_image = None
             names = list(engines)
             for rep in range(args.repeats):
                 shift = rep % len(names)
@@ -168,8 +177,11 @@ def main():
                         path = Path(run) / "db"
                         shutil.copyfile(folder / source, path)
                         invocation = [*cmd, path, trace, str(batch)]
-                        if name in GROUP_MODES:
-                            invocation.append(GROUP_MODES[name])
+                        group = RESERVED.get(name, name)
+                        if group in GROUP_MODES:
+                            invocation.append(GROUP_MODES[group])
+                            if name in RESERVED:
+                                invocation.append("--reserve-wal")
                         elif name == "Indexed":
                             invocation.append("index")
                         elif name == "Prior inline":
@@ -187,8 +199,8 @@ def main():
                             if not result.startswith("compact "):
                                 raise ValueError("runner did not confirm compact mode")
                             result = result.removeprefix("compact ")
-                        if name in GROUP_MODES:
-                            sample = group_sample(result, name, args.transactions, batch)
+                        if group in GROUP_MODES:
+                            sample = group_sample(result, group, args.transactions, batch)
                             ns, growth = sample["ns"], sample["growth"]
                         else:
                             ns, growth = map(int, result.split())
@@ -202,6 +214,11 @@ def main():
                             if growth % 4096 or not minimum <= growth // 4096 <= maximum:
                                 raise ValueError("unexpected WAL growth for distinct updated keys")
                         verify(name, path, expected, turso)
+                        if args.reserve_wal and group == "Direct group":
+                            image = path.read_bytes()
+                            if direct_image is not None and direct_image != image:
+                                raise ValueError("reservation changed QD04 group bytes")
+                            direct_image = image
                         if args.prior_inline and name in ("Inline", "Prior inline"):
                             image = path.read_bytes()
                             if reference is not None and reference != image:

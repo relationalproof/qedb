@@ -6,6 +6,7 @@ import re
 import statistics
 from pathlib import Path
 
+from embedded_writes import GROUP_MODES, RESERVED
 from producer_frames import BLOCK, CAPACITY, check_growth
 
 RESULTS = Path(__file__).resolve().parent / "results"
@@ -305,6 +306,10 @@ def study(path, label, revision):
             ops, results = int(case) * data["transactions"], samples[case]
             settings = [int(case)]
             title = f"{case} update{'s' if case != '1' else ''} per transaction"
+            if data.get("reserve_wal"):
+                required = set(RESERVED) | set(RESERVED.values())
+                if not data.get("direct_groups") or not required <= results.keys():
+                    raise ValueError("missing QD04 reservation controls")
             if data.get("direct_groups"):
                 settings.append("direct_groups")
                 title = f"{int(case):,} ready update{'s' if case != '1' else ''} per round"
@@ -356,9 +361,12 @@ def study(path, label, revision):
             elif not reads:
                 if data.get("direct_groups"):
                     rounds = data["transactions"]
-                    groups = [v["groups"] for v in runs] if name in (
-                        "Direct group", "Queued group", "Pipeline group") else [rounds] * repeats
-                    if any(not rounds <= n <= ops or name == "Direct group" and n != rounds
+                    mode = RESERVED.get(name, name)
+                    groups = [v["groups"] for v in runs] if mode in GROUP_MODES else [rounds] * repeats
+                    if mode in GROUP_MODES and data.get("reserve_wal"):
+                        for v in runs:
+                            check_growth(v["growth"], ops, v["groups"], int(case))
+                    if any(not rounds <= n <= ops or mode == "Direct group" and n != rounds
                            for n in groups):
                         raise ValueError("invalid ready group count")
                     metrics["group"] = summary(groups, repeats, ops)

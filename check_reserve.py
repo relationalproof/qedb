@@ -10,6 +10,7 @@ from contextlib import closing
 from pathlib import Path
 
 from check_writer import ENGINE, WRITER
+from embedded_writes import GROUP_MODES, QEDB
 from compat import CREATE, SCAN, rows
 from sessions import server
 
@@ -146,7 +147,24 @@ def fault_checks(folder, strace):
         assert child.stdout == ("READY\nERR QEDB I/O error\n"
                                 + "ERR commit failed, reopen database\n"*2), child
         assert "INJECTED" in log.read_text() and db.read_bytes() == seed
-    print("PASS CLI reservation offsets, disabled mode, fallback, EIO, retry and embedded failure")
+    # A worker may take ownership of the store after warmup. Trace all
+    # threads to check that the setting follows both ownership transfers.
+    keys = folder / "keys"
+    keys.write_bytes(bytes(8*510))
+    for mode in GROUP_MODES.values():
+        for reserve in (False, True):
+            db.write_bytes(seed)
+            cmd = [strace, "-f", "-qq", "-P", db, "-o", log, "-e", "trace=fallocate",
+                   QEDB, db, keys, "170", mode]
+            if reserve:
+                cmd.append("--reserve-wal")
+            subprocess.run(cmd, check=True, capture_output=True, timeout=15)
+            calls = [line for line in log.read_text().splitlines() if "fallocate(" in line]
+            assert len(calls) == int(reserve), calls
+            if reserve:
+                assert f"FALLOC_FL_KEEP_SIZE, {len(seed)+4096}, 1048576)" in calls[0]
+            assert cli(db, SCAN, "--wal-delta", "--read-only") == "0|511\n"
+    print("PASS actual writer reservation offsets, opt-in, fallback, EIO, retry and worker handoff")
 
 
 def main():

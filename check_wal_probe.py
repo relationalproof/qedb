@@ -174,6 +174,37 @@ def check_chunk_dashboard():
     print("PASS dashboard reservation overhead, group latency and fixed-work comparisons")
 
 
+def check_reserved_writers():
+    from embedded_writes import GROUP_MODES, RESERVED
+    variants = {"QEDB": [dict(ns=100, growth=8192)]}
+    for name in (*GROUP_MODES, *RESERVED):
+        count = 2 if RESERVED.get(name, name) == "Direct group" else 3
+        variants[name] = [dict(ns=120, growth=BLOCK*count, groups=count)]
+    data = dict(rows=4096, repeats=1, transactions=2, direct_groups=True, reserve_wal=True,
+                samples={"8": variants}, platform="test", sqlite="test", turso_core="test")
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "reserved.json"
+        def read():
+            path.write_text(json.dumps(data))
+            return list(dashboard.study(path, "test", "local"))
+        study, = read()
+        assert study["series"]["Reserved direct"]["group"] == [8]*3
+        assert study["series"]["Reserved pipeline"]["group"] == [16/3]*3
+        for key, bad in (("Reserved queued", None), ("Reserved direct", [dict(
+                ns=100, growth=BLOCK*3, groups=3)]), ("Reserved pipeline", [dict(
+                ns=100, growth=BLOCK, groups=3)])):
+            saved = variants.pop(key)
+            if bad:
+                variants[key] = bad
+            try:
+                read()
+            except ValueError:
+                variants[key] = saved
+                continue
+            raise AssertionError("accepted invalid reservation controls")
+    print("PASS reservation controls, split groups and invalid publication sizes")
+
+
 def check_barrier_dashboard():
     results = {}
     for mode in barrier_bench.MODES:
@@ -762,6 +793,7 @@ def main():
     check_chunks()
     check_publications()
     check_chunk_dashboard()
+    check_reserved_writers()
     check_barrier_dashboard()
     check_frame_trace()
     # Each submission can wait through the same sync. Queue totals can

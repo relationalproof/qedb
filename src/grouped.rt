@@ -297,19 +297,25 @@ impl Writer {
         limit: usize,
         max_wait_us: usize,
     ) -> DbResult<GroupedWriter> {
-        self.start_grouped(limit, max_wait_us, Some(pipeline::Delivery::Publisher))
+        self.start_grouped(limit, max_wait_us, Some(pipeline::Policy::Publisher))
+    }
+
+    // Collect late arrivals against a deadline starting at the first
+    // gap after the publisher is ready. Zero selects the regular pipeline.
+    pub fn into_burst_pipeline(self, limit: usize, max_wait_us: usize) -> DbResult<GroupedWriter> {
+        self.start_grouped(limit, max_wait_us, Some(pipeline::Policy::Burst))
     }
 
     // Opt in when waking many writers dominates the cost of a sync.
     pub fn into_pipelined_with_parallel_replies(self, limit: usize) -> DbResult<GroupedWriter> {
-        self.start_grouped(limit, 0, Some(pipeline::Delivery::Parallel))
+        self.start_grouped(limit, 0, Some(pipeline::Policy::Parallel))
     }
 
     fn start_grouped(
         mut self,
         limit: usize,
         max_wait_us: usize,
-        pipeline: Option<pipeline::Delivery>,
+        pipeline: Option<pipeline::Policy>,
     ) -> DbResult<GroupedWriter> {
         if max_wait_us > 1000 {
             return Err("maximum group wait exceeds 1000 microseconds");

@@ -29,15 +29,37 @@ impl Window {
     }
 }
 
+// Only the first gap after the permit starts a clock. Draining more
+// requests spends that same budget. A single submission can wait only
+// after a recent publication combining multiple submissions.
+fn receive_burst(
+    requests: &mut Inbox,
+    cap: usize,
+    start: Instant,
+    previous: Option<&Window>,
+    count: usize,
+) -> Option<Request> {
+    let recent = previous.is_some_and(|prior| {
+        prior.size > 1 && prior.end.elapsed().as_micros() < cap as u128
+    });
+    let elapsed = start.elapsed().as_nanos().min(usize::MAX as u128) as usize;
+    let ns = crate::layout::burst_wait(cap * 1000, elapsed, count, recent);
+    if ns == 0 {
+        return None;
+    }
+    requests.recv_timeout(Duration::from_nanos(ns as u64))
+}
+
 struct Group {
     records: Vec<Record>,
     pages: FrozenPages,
     replies: Vec<(Request, DbResult<()>)>,
 }
 
-pub(super) enum Delivery {
+pub(super) enum Policy {
     Publisher,
     Parallel,
+    Burst,
 }
 
 pub(super) fn start(
@@ -46,8 +68,9 @@ pub(super) fn start(
     view: Published,
     limit: usize,
     cap: usize,
-    delivery: Delivery,
+    policy: Policy,
 ) -> DbResult<(thread::JoinHandle<()>, thread::JoinHandle<()>)> {
+    let burst_cap = if matches!(policy, Policy::Burst) { cap } else { 0 };
     let store = writer.log.as_mut().ok_or(CLOSED)?.stage()?;
     // Send one token before each receive. The group channel must stay
     // unbuffered: only the publisher can accept a prepared successor,
@@ -56,7 +79,7 @@ pub(super) fn start(
     let (send, groups) = mpsc::sync_channel(0);
     let publisher = thread::Builder::new()
         .spawn(move || {
-            if matches!(delivery, Delivery::Parallel) && limit >= 4 {
+            if matches!(policy, Policy::Parallel) && limit >= 4 {
                 let (wake, pending) = mpsc::sync_channel::<Signals>(0);
                 if let Ok(helper) = thread::Builder::new().spawn(move || {
                     while let Ok(signals) = pending.recv() {
@@ -72,7 +95,7 @@ pub(super) fn start(
         })
         .map_err(|_| "cannot start WAL publisher")?;
     let worker =
-        thread::Builder::new().spawn(move || prepare(writer, requests, limit, cap != 0, permit, send));
+        thread::Builder::new().spawn(move || prepare(writer, requests, limit, cap != 0, burst_cap, permit, send));
     match worker {
         Ok(handle) => Ok((handle, publisher)),
         Err(_) => {
@@ -87,6 +110,7 @@ fn prepare(
     mut requests: Inbox,
     limit: usize,
     adaptive: bool,
+    burst_cap: usize,
     permit: Receiver<Option<Window>>,
     send: SyncSender<Group>,
 ) {
@@ -97,6 +121,7 @@ fn prepare(
         let mut replies = Vec::new();
         let mut next = Some(first);
         let mut early = false;
+        let mut first_gap = None;
         // Drain available work while the publisher syncs. After handoff
         // permission, drain again and optionally wait for stragglers.
         for pass in 0..2 {
@@ -111,12 +136,14 @@ fn prepare(
                     break;
                 }
                 let Ok(grant) = permit.recv() else { return };
-                // Only consecutive, live publication windows train the
-                // target. A recordless group or an idle gap resets it.
+                // The regular adaptive policy learns only from live
+                // windows. A burst may take longer than the cap just
+                // to prepare. Repeated sizes still suppress extra waits
+                // there, even after idle. A recordless group resets both.
                 if let Some(w) = &grant {
-                    let recent = w.end.elapsed().as_micros() < w.cap as u128;
-                    target = crate::layout::collection_target(limit, older, w.size, recent);
-                    older = if recent { w.size } else { 0 };
+                    let learn = burst_cap > 0 || w.end.elapsed().as_micros() < w.cap as u128;
+                    target = crate::layout::collection_target(limit, older, w.size, learn);
+                    older = if learn { w.size } else { 0 };
                 } else {
                     older = 0;
                 }
@@ -132,7 +159,15 @@ fn prepare(
                         if replies.len() >= target {
                             return None;
                         }
-                        window.as_ref()?.receive(&mut requests, super::collection_size(&replies))
+                        if pass == 0 {
+                            return None;
+                        }
+                        let count = super::collection_size(&replies);
+                        if burst_cap > 0 {
+                            let start = first_gap.get_or_insert_with(Instant::now);
+                            return receive_burst(&mut requests, burst_cap, *start, window.as_ref(), count);
+                        }
+                        window.as_ref()?.receive(&mut requests, count)
                     });
                 let Some(req) = request else { break };
                 let result = writer.apply_batch(&req.edits, Some(&mut pages));

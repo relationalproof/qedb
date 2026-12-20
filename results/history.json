@@ -127,5 +127,6 @@
   ["chunk-random-repeat.json", "Random repeat", "7f5952f"],
   ["chunk-large-repeat.json", "Large groups repeat", "7f5952f"],
   ["chunk-sql-repeat.json", "Large groups vs SQL repeat", "7f5952f"],
-  ["reserve-writes.json", "QD04 reservation", "6214c88"]
+  ["reserve-writes.json", "QD04 reservation", "6214c88"],
+  ["reserve-writes-repeat.json", "QD04 reservation repeat", "6214c88"]
 ]

@@ -13,6 +13,10 @@ is opt-in. This study compares QEDB scheduling policies. See the
 [separate SQLite and Turso comparison](delivery.md) for ready batches
 using different submission and commit boundaries.
 
+This study describes the original policy at `b8e8aaf`. The
+[follow-up comparison](retained.md) checks for a prior outstanding
+receipt and includes a longer serial control.
+
 ## What changed
 
 The producer sends one transaction at a time without saying how many
@@ -164,7 +168,7 @@ a shared receipt can use [`submit_each`](delivery.md).
 
 ## Reproduce
 
-Run in a Linux checkout with Btrfs under `build` and tmpfs under
+Use revision `b8e8aaf` in a Linux checkout with Btrfs under `build` and tmpfs under
 `/dev/shm` to match the filesystem types. The runner records the actual
 type. The large variation between runs makes a second rotation useful.
 

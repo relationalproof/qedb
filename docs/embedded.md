@@ -813,17 +813,33 @@ budget. For example, after spending 100 µs of a 250 µs budget, a second
 gap can request at most 150 µs. A full group goes straight to publication.
 
 A group containing multiple submissions can wait even on the first
-publication. An isolated submission can wait only if the previous
-publication combined multiple submissions and its reader view was
-installed less than one cap ago. One reservation sharing a receipt
-counts as one submission, including a fragment of a split batch.
+publication. A lone submission can wait if the last publication is
+younger than the cap and either condition holds.
+
+* The preceding publication combined multiple submissions.
+* Both groups consist of one individual request each and the client
+  still holds the preceding receipt when the preparer checks.
+
+For example, keeping the result of `submit_one(a)` while calling
+`submit_one(b)` can give `b` time to collect a third request. Calling
+`wait()` on each receipt before sending the next request consumes it,
+so a serial producer cannot trigger the second rule. Dropping the
+receipt also removes this signal and leaves its transaction intact.
+
+The preparer keeps at most one weak reference and checks it after
+the publisher releases its own reply. The observation is a scheduling
+hint. A different client can own the preceding receipt. A reservation
+sharing a receipt counts as one submission, even for a fragment of
+a split batch, and cannot supply the second signal.
 
 Two consecutive publications with multiple submissions and equal
 transaction counts teach the preparer when to stop waiting. This hint
 survives idle time. It only suppresses a wait, so the preparer can still
 take a larger ready group. A group with no records clears the history.
 
-Start with the [pipeline wait measurements](../results/stream.md).
+See the [receipt comparison](../results/retained.md) for single writes,
+large bursts and contention, and the [pipeline wait study](../results/stream.md)
+for the original comparison with immediate and adaptive collection.
 A longer wait can save syncs on short bursts and add latency when
 the producer has finished. The cap bounds the time requested at each
 gap from the remaining budget. Scheduling, processing, sync and receipt

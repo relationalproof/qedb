@@ -254,7 +254,7 @@ Linux system call with no additional foreign axiom.
 The twenty-fifth mutant gives the preparer a fresh budget on a later
 queue gap. The [`burst_wait` contract](../src/layout.rt) proves that the
 requested wait never exceeds the cap. It returns zero after expiry
-and for a single submission without a recent multi-submission group.
+and for a single submission when the recent-demand flag is false.
 When eligible, elapsed time plus the returned duration equals the cap.
 The proof treats time and prior demand as supplied inputs.
 
@@ -267,6 +267,17 @@ A separate schedule checks that the burst pipeline retains its learned
 threshold after an idle gap and clears history after a recordless group.
 The tests also run with shared and split receipts. Wall-clock latency
 and thread scheduling remain outside the proof.
+
+A second gated run supplies one request at a time. The preparer sees
+ten rounds, including a rejected insert. Only rounds 3 and 6 (counting
+from zero) may request a wait. In those rounds the prior individual
+receipt is still owned by a client. Other rounds cover consumed,
+dropped and shared receipts, an expired window and a rejected request
+whose receipt is still held. The test requires nine publications and
+a reopened value of nine. The [system call trace](../receipt_io.py)
+also rejects a timed futex wait during consecutive isolated writes.
+Receipt lifetimes, snapshots of the reference count and clock readings
+are runtime observations outside the arithmetic contract.
 
 [Inline recovery tests](../check.py) cut a header write at each byte of
 a short publication and simulate short writes to either slot. They check

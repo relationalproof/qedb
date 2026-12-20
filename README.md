@@ -212,7 +212,14 @@ the same 140 KiB and sync points. The report compares full-page
 writes with small deltas and includes SQLite and Turso controls
 at 1, 32 and 8,192 updates per transaction.
 
-In the [pipeline wait study](results/stream.md), one producer submitted
+The [retained receipt study](results/retained.md) compares two versions
+of the opt-in burst pipeline. For 65,536 individual edits per round
+on tmpfs with two logical CPUs, checking the preceding receipt raised
+throughput 24.1% and 30.6%. The same large rounds on Btrfs with
+default CPU affinity lost 0.4% and 3.3%. Serial p99 also rose on
+the longer two-CPU control.
+
+In the [original pipeline wait study](results/stream.md), one producer submitted
 64 independent edits per round. On Btrfs the opt-in burst pipeline
 with a 250 µs cap improved throughput by 37.2% and 47.4% over the
 regular pipeline in two runs. Compared with the adaptive pipeline

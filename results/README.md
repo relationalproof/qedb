@@ -32,6 +32,12 @@ Commit the samples, manifest and refreshed dashboard together.
 
 ## Studies
 
+The [retained receipt study](retained.md) compares three burst
+schedulers with identical 250 µs caps. Under **Writes** select
+**Retained receipts**. The entries marked **CPUs 0,1** limit scheduling
+to two logical CPUs. The 1,024-round runs isolate serial requests.
+The report also links a separate trace of timed waits and file syncs.
+
 The [pipeline wait study](stream.md) measures individual submissions
 with a regular pipeline, adaptive waiting and a timer that starts at
 the first queue gap. Choose **Writes** and **Pipeline waits** for

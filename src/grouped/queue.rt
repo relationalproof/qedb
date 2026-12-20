@@ -269,6 +269,7 @@ impl Inbox {
         }
         // Interior tickets have no separate entry. Still retire each
         // slot in order so later laps get exactly the same backpressure.
+        let inside = self.run.is_some();
         let entry = self.run.take().map(Entry::Run).or_else(|| state.request.take())?;
         let request = match entry {
             Entry::One(request) => {
@@ -282,7 +283,14 @@ impl Inbox {
                     return None;
                 }
                 self.continuing = run.group.together;
-                let reply = Reply(Some(Target::Member(run.group.clone(), remaining)));
+                // Whole reservations keep both endpoints for adaptive
+                // sizing and failure handling. Interior results are read
+                // in order by the head, without cloning another Arc.
+                let reply = if inside && run.group.together {
+                    Reply(Some(Target::Interior))
+                } else {
+                    Reply(Some(Target::Member(run.group.clone(), remaining)))
+                };
                 let edits = run.edits.take_first();
                 if run.edits.len() != 0 {
                     self.run = Some(run);
@@ -301,7 +309,7 @@ impl Inbox {
             state.request = Some(blocked.request);
             drop(state);
             if let Some(admitted) = blocked.admitted {
-                admitted.send(Ok(()));
+                admitted.admit();
             }
         }
         Some(request)

@@ -126,6 +126,8 @@ impl GroupReceipt {
 enum Target {
     One(Arc<Completion>),
     Member(Arc<Outcomes>, usize),
+    // Only inside a reservation guaranteed to reach its tail in this publication.
+    Interior,
 }
 
 // A dropped queue or failed pipeline can abandon outstanding requests.
@@ -140,23 +142,9 @@ impl Reply {
         (Reply(Some(Target::One(completion.clone()))), Receipt(completion))
     }
 
-    fn defer(mut self, result: DbResult<()>) -> Option<Arc<Completion>> {
-        match self.0.take().unwrap() {
-            Target::One(c) => c.store(result).then_some(c),
-            Target::Member(group, remaining) => {
-                group.results.lock().unwrap().push(result);
-                if remaining == 1 && group.done.store(Ok(())) {
-                    return Some(group.done.clone());
-                }
-                None
-            }
-        }
-    }
-
-    fn send(self, result: DbResult<()>) {
-        if let Some(c) = self.defer(result) {
-            c.ready.notify_one();
-        }
+    fn admit(mut self) {
+        let Some(Target::One(c)) = self.0.take() else { unreachable!() };
+        c.finish(Ok(()));
     }
 
     fn fail(mut self, error: &'static str) {
@@ -175,6 +163,52 @@ impl Reply {
 impl Drop for Reply {
     fn drop(&mut self) {
         self.abandon(CLOSED);
+    }
+}
+
+// Stop near the parallel notification boundary, always finishing a
+// whole reservation on this thread. Only the actual wakeups can move
+// to the helper. Split batches retain a result owner on every ticket.
+fn deliver(
+    replies: &mut impl ExactSizeIterator<Item = (Request, DbResult<()>)>,
+    keep: usize,
+    mut notify: impl FnMut(Arc<Completion>),
+) {
+    while replies.len() > keep {
+        let (mut req, result) = replies.next().unwrap();
+        match req.reply.0.take().unwrap() {
+            Target::One(c) => {
+                if c.store(result) {
+                    notify(c);
+                }
+            }
+            Target::Member(group, remaining) => {
+                let mut results = group.results.lock().unwrap();
+                results.push(result);
+                if remaining > 1 {
+                    if !group.together {
+                        continue;
+                    }
+                    for _ in 2..remaining {
+                        let (inner, value) = replies.next().unwrap();
+                        assert!(matches!(inner.reply.0, Some(Target::Interior)));
+                        results.push(value);
+                    }
+                    // The tail owns failure notification until its result
+                    // is stored. Never consume the next producer's reply.
+                    let (mut tail, value) = replies.next().unwrap();
+                    assert!(matches!(&tail.reply.0,
+                        Some(Target::Member(owner, 1)) if Arc::ptr_eq(owner, &group)));
+                    results.push(value);
+                    tail.reply.0.take();
+                }
+                drop(results);
+                if group.done.store(Ok(())) {
+                    notify(group.done.clone());
+                }
+            }
+            Target::Interior => unreachable!(),
+        }
     }
 }
 
@@ -474,9 +508,7 @@ impl Writer {
                     None
                 };
             }
-            for (req, result) in batch.drain(..) {
-                req.reply.send(result);
-            }
+            deliver(&mut batch.drain(..), 0, |c| c.ready.notify_one());
         }
     }
 }

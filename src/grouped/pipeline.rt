@@ -174,22 +174,16 @@ impl Drop for Signals {
 fn complete(replies: Vec<(Request, DbResult<()>)>, wake: Option<&SyncSender<Signals>>) {
     let mut replies = replies.into_iter();
     if let Some(wake) = wake.filter(|_| replies.len() >= 4) {
-        let count = replies.len() / 2;
+        let keep = replies.len() - replies.len() / 2;
         let mut signals = Signals(Vec::new());
-        for (req, result) in replies.by_ref().take(count) {
-            if let Some(completion) = req.reply.defer(result) {
-                signals.0.push(completion);
-            }
-        }
+        super::deliver(&mut replies, keep, |c| signals.0.push(c));
         // A zero-capacity channel never queues a batch. A busy or
         // unavailable helper leaves the notifications on this thread.
         if !signals.0.is_empty() {
             drop(wake.try_send(signals));
         }
     }
-    for (req, result) in replies {
-        req.reply.send(result);
-    }
+    super::deliver(&mut replies, 0, |c| c.ready.notify_one());
 }
 
 fn publish(

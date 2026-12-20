@@ -322,6 +322,15 @@ impl Writer {
         self.view.build_point_index(max_bytes)
     }
 
+    // Opt in before moving the writer into a grouped or pipelined owner.
+    pub fn reserve_wal(&mut self) -> DbResult<()> {
+        self.view()?;
+        match &mut self.log {
+            Some(disk::Log::Direct(store)) => store.reserve_wal(),
+            _ => Err("writer has no direct log"),
+        }
+    }
+
     pub fn write(&mut self, edits: &[Edit]) -> DbResult<()> {
         self.apply_batch(edits, None)
     }

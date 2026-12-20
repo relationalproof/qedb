@@ -85,11 +85,23 @@ fn run() -> DbResult<()> {
         Some("inline") => Format::Inline,
         _ => return Err("expected default, wal, delta, packed or inline"),
     };
-    let mut db = match args.next().as_deref() {
-        Some("--compact") => Writer::open_compact(&path, format)?,
-        None => Writer::open(&path, format)?,
-        _ => return Err("unknown writer option"),
+    let mut compact = false;
+    let mut reserve = false;
+    for arg in args {
+        match arg.as_str() {
+            "--compact" => compact = true,
+            "--reserve-wal" => reserve = true,
+            _ => return Err("unknown writer option"),
+        }
+    }
+    let mut db = if compact {
+        Writer::open_compact(&path, format)?
+    } else {
+        Writer::open(&path, format)?
     };
+    if reserve {
+        db.reserve_wal()?;
+    }
     println!("READY");
     io::stdout().flush().map_err(|_| "stdout")?;
     for line in io::stdin().lock().lines() {

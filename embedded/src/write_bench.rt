@@ -9,6 +9,12 @@ fn main() {
     let trace = std::fs::read(args.next().unwrap()).unwrap();
     let batch = args.next().unwrap().parse::<usize>().unwrap();
     let mode = args.next();
+    let reserve = match args.next().as_deref() {
+        Some("--reserve-wal") => true,
+        None => false,
+        _ => panic!("unknown write option"),
+    };
+    assert!(args.next().is_none());
     let mut db = match mode.as_deref() {
         Some("packed" | "packed-pipeline") => Writer::open(&path, Format::Packed),
         Some("inline" | "inline-pipeline") => Writer::open(&path, Format::Inline),
@@ -30,6 +36,9 @@ fn main() {
     }
     assert!(batch > 0 && trace.len() == edits.len() * 8 && edits.len() % batch == 0);
     db.write(&[Edit::Increment(0, 1)]).unwrap();
+    if reserve {
+        db.reserve_wal().unwrap();
+    }
     let size = || std::fs::metadata(&path).unwrap().len();
     let before = size();
     let mut publications = None;

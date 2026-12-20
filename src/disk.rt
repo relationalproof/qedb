@@ -177,6 +177,8 @@ pub struct Store {
     published: usize,
     digest: u64,
     sync_before_reuse: bool,
+    // Exclusive file block boundary, local to this locked inode.
+    reserved: Option<usize>,
     repair: Option<Head>,
     group_size: usize,
     pending: usize,
@@ -537,6 +539,7 @@ impl Store {
                 digest: 0,
                 sync_before_reuse: format != Format::Default && length != 0,
                 repair,
+                reserved: None,
                 group_size,
                 pending: 0,
                 delta,
@@ -868,6 +871,35 @@ impl Store {
         Ok(())
     }
 
+    pub fn reserve_wal(&mut self) -> DbResult<()> {
+        if self.format != Format::Delta {
+            return Err("WAL reservation requires QD04");
+        }
+        self.reserved.get_or_insert(0);
+        Ok(())
+    }
+
+    fn reserve_delta(&mut self, frames: usize) -> DbResult<()> {
+        use std::os::fd::AsRawFd;
+        const CHUNK: usize = 256;
+        const KEEP_SIZE: u32 = 1;
+        if let Some(covered) = self.reserved {
+            if let Some(start) = layout::reserve_start(2 + self.blocks, frames, covered) {
+                let rc = std::os::linux::fallocate(
+                    self.file.as_raw_fd() as u32, KEEP_SIZE, start * BLOCK, CHUNK * BLOCK,
+                );
+                match rc {
+                    0 => self.reserved = Some(start + CHUNK),
+                    // EPERM, EINVAL, EFBIG, ENOSPC, ENOSYS, EOPNOTSUPP or EDQUOT.
+                    // A smaller ordinary append may still fit.
+                    -1 | -22 | -27 | -28 | -38 | -95 | -122 => self.reserved = None,
+                    _ => return Err(IO),
+                }
+            }
+        }
+        Ok(())
+    }
+
     fn flush_changes(&mut self, publishing: bool) -> DbResult<()> {
         let mut end = self.delta.len();
         // Spill every frame before a structural change. Only the final
@@ -895,6 +927,7 @@ impl Store {
         // On a short write the pending group cannot be published on exit.
         let pending = self.pending;
         self.pending = 0;
+        self.reserve_delta(end / BLOCK)?;
         write_blocks(&self.file, 2 + self.blocks, &self.delta[..end])?;
         self.digest = digest;
         self.blocks += end / BLOCK;

@@ -167,6 +167,7 @@ fn run() -> DbResult<()> {
     let mut prepared = false;
     let mut checkpoint = false;
     let mut repack = false;
+    let mut reserve = false;
     let mut threshold = None;
     let mut format = Format::Default;
     let mut args = std::env::args().skip(1);
@@ -185,6 +186,10 @@ fn run() -> DbResult<()> {
         }
         if flag == "--serializable" {
             serializable = true;
+            continue;
+        }
+        if flag == "--reserve-wal" {
+            reserve = true;
             continue;
         }
         if flag == "--read-only" {
@@ -253,7 +258,7 @@ fn run() -> DbResult<()> {
             "--export" if export.is_none() => export = Some(path),
             _ => {
                 return Err(
-                    "usage: qedb [--db FILE [--read-only | --serve SOCKET [--serializable] [--overlap] [--pipeline] [--group-wait-us W [--adaptive-group]]] [--wal | --wal-delta | --wal-packed | --wal-inline] [--checkpoint | --repack | --auto-checkpoint N] [--group-commit N] | --import FILE] [--export NEW_FILE] [--check] [--prepared]",
+                    "usage: qedb [--db FILE [--read-only | --serve SOCKET [--serializable] [--overlap] [--pipeline] [--group-wait-us W [--adaptive-group]]] [--wal | --wal-delta [--reserve-wal] | --wal-packed | --wal-inline] [--checkpoint | --repack | --auto-checkpoint N] [--group-commit N] | --import FILE] [--export NEW_FILE] [--check] [--prepared]",
                 );
             }
         }
@@ -291,8 +296,11 @@ fn run() -> DbResult<()> {
     if threshold.is_some() && (checkpoint || native.is_none()) {
         return Err("--auto-checkpoint requires --db without --checkpoint");
     }
+    if reserve && (native.is_none() || db.read_only || format != Format::Delta) {
+        return Err("--reserve-wal requires a writable --db with --wal-delta");
+    }
     if let Some(path) = &native {
-        let (store, pager) = Store::open(
+        let (mut store, pager) = Store::open(
             path,
             // The coordinator controls the only publication barrier in server mode.
             if serve.is_some() {
@@ -305,6 +313,9 @@ fn run() -> DbResult<()> {
             db.read_only,
             false,
         )?;
+        if reserve {
+            store.reserve_wal()?;
+        }
         // A snapshot owns its pages. Release the shared lock before waiting
         // for input so a writer can advance or replace the native file.
         if !db.read_only {

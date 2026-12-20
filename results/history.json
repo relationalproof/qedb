@@ -123,5 +123,8 @@
   ["chunk-groups.json", "Hot key", "7f5952f"],
   ["chunk-random.json", "Random increments", "7f5952f"],
   ["chunk-large.json", "Large groups", "7f5952f"],
-  ["chunk-sql.json", "Large groups vs SQL", "7f5952f"]
+  ["chunk-sql.json", "Large groups vs SQL", "7f5952f"],
+  ["chunk-random-repeat.json", "Random repeat", "7f5952f"],
+  ["chunk-large-repeat.json", "Large groups repeat", "7f5952f"],
+  ["chunk-sql-repeat.json", "Large groups vs SQL repeat", "7f5952f"]
 ]

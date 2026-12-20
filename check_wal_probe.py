@@ -11,6 +11,8 @@ from unittest.mock import patch
 import adaptive_io
 import barrier_bench
 import barrier_faults
+import chunk_bench
+import chunk_faults
 import dashboard
 import handoff_probe
 import inline_probe
@@ -55,6 +57,56 @@ def check_probe_rebuild():
                 barrier_bench.build()
                 for sync in barrier_bench.SYNCS:
                     assert (folder / ("barrier-" + sync)).read_bytes() == b"probe"
+
+
+def check_chunks():
+    assert list(chunk_bench.renewals(32, 4, 64)) == [1, 0, 1, 0]
+    assert list(chunk_bench.renewals(33, 4, 64)) == [1, 1, 0, 1]
+    assert list(chunk_bench.renewals(97, 4, 64)) == [2, 2, 1, 2]
+    assert list(chunk_bench.renewals(97, 4, 0)) == [0]*4
+    keys, wanted = chunk_bench.workload(2, 2, False)
+    assert keys == [2, 2] and wanted == "0|1\n2|1\n"
+    buf = bytearray(BLOCK)
+    struct.pack_into("<qq", buf, 40, 2, 0)
+    struct.pack_into("<qq", buf, 64, 2, 1)
+    chunk_bench.check_records(buf, 0, 2, [2], keys)
+    for key, value in ((0, 0), (2, 3)):
+        struct.pack_into("<qq", buf, 40, key, value)
+        try:
+            chunk_bench.check_records(buf, 0, 2, [2], keys)
+        except ValueError:
+            continue
+        raise AssertionError("accepted an invalid intermediate record")
+    groups = [[50, 25, 2, 0], [50, 25, 0, 0], [50, 25, 2, 0]]
+    run = dict(ns=152, growth=96*BLOCK, calls=6, bytes=96*BLOCK+96, groups=groups)
+    chunk_bench.validate(run, 5408, 3, 64)
+    for changes in (dict(ns=149), dict(growth=96), dict(calls=7), dict(bytes=96*BLOCK),
+                    dict(groups=groups[:2]), dict(groups=groups[::-1]+groups[:1]),
+                    *(dict(groups=[bad]+groups[1:]) for bad in (
+                        [50, 49, 2, 0], [50, 25, 0, 0], [50, 25, -1, 0], [50, 25, 2, 1]))):
+        try:
+            chunk_bench.validate({**run, **changes}, 5408, 3, 64)
+        except ValueError:
+            continue
+        raise AssertionError("accepted invalid chunk measurements")
+    # One failed reservation must disable future hints. Simulate a
+    # successful first call and a failure just before group three.
+    trace = []
+    for name, size, offset in barrier_faults.sequence("fsync", 5408, 8192, None):
+        if offset in (12288, 274432):
+            result = "0" if offset == 12288 else "-1 ENOSPC (No space left) (INJECTED)"
+            trace.append(f"fallocate(3, FALLOC_FL_KEEP_SIZE, {offset}, 262144) = {result}")
+        args = "" if offset is None else f', ""..., {size}, {offset}'
+        trace.append(f"{name}(3{args}) = {size}")
+    chunk_faults.check_trace(trace, 5408, 8192, 64, (2, "ENOSPC"), None)
+    for bad in (trace[:4]+trace[5:], trace+[trace[-1]],
+                [line.replace("274432, 262144", "274431, 262144") for line in trace]):
+        try:
+            chunk_faults.check_trace(bad, 5408, 8192, 64, (2, "ENOSPC"), None)
+        except ValueError:
+            continue
+        raise AssertionError("accepted invalid fallocate trace")
+    print("PASS chunk renewal boundaries, intermediate values and publication timing")
 
 
 def check_publications():
@@ -672,6 +724,7 @@ def main():
     compare_barriers()
     check_probe_sources()
     check_probe_rebuild()
+    check_chunks()
     check_publications()
     check_barrier_dashboard()
     check_frame_trace()

@@ -785,7 +785,13 @@ fn main() {
                       policy == "first-gap");
     }
     if policy == "late-arrivals" {
-        let db = writer.into_burst_pipeline(6, 250).unwrap();
+        assert!(matches!(writer.into_burst_pipeline(6, 1001),
+            Err("maximum group wait exceeds 1000 microseconds")));
+        for cap in [0, 1000] {
+            let idle = Writer::open(&path, Format::Delta).unwrap().into_burst_pipeline(6, cap).unwrap();
+            assert_eq!(idle.published_groups(), Ok(0));
+        }
+        let db = Writer::open(&path, Format::Delta).unwrap().into_burst_pipeline(6, 250).unwrap();
         let mut pending = vec![db.submit_one(Edit::Increment(0, 1)).unwrap()];
         for delta in [2, 4, 8] {
             rendezvous("ready");

@@ -190,6 +190,12 @@ def embedded_test(package):
                     }
                 }"""),
         ("prior.end.elapsed()", "prior.age.unwrap_or_else(|| prior.end.elapsed())"),
+        ("first_gap.get_or_insert_with(Instant::now)", """first_gap.get_or_insert_with(|| {
+                                if std::env::var("QEDB_LATE").is_ok() {
+                                    eprintln!("start");
+                                }
+                                Instant::now()
+                            })"""),
         ("let ns = crate::layout::burst_wait", """let elapsed = if std::env::var("QEDB_BURSTS").is_ok() {
         0
     } else if std::env::var("QEDB_LATE").is_ok() {
@@ -434,6 +440,10 @@ def late_arrivals(exe, test, tmp):
                 with closing(listener.accept()[0]) as first:
                     send()
                     first.sendall(b"Y")
+                # The production initializer must run once even though the
+                # simulated elapsed time is supplied separately at each gap.
+                assert select.select([child.stderr], [], [], 10)[0]
+                assert child.stderr.readline() == b"start\n"
                 for remaining in (250000, 150000):
                     assert select.select([child.stderr], [], [], 10)[0]
                     assert child.stderr.readline() == f"remaining {remaining}\n".encode()

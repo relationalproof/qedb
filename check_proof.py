@@ -87,6 +87,8 @@ def main():
         reject(layout, package, "first + frames <= covered", "first + frames < covered",
                "clause-needed")
         print("PASS Rattle rejects an extra WAL reservation at an exact fit")
+        reject(layout, package, "    cap - elapsed\n", "    cap\n", "clause-remaining")
+        print("PASS Rattle rejects renewing the burst budget on a later gap")
 
 
 if __name__ == "__main__":

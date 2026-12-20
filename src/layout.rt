@@ -422,6 +422,23 @@ pub fn collection_budget(previous: usize, cap: usize, ready: usize, recent: bool
     if share < cap { share } else { cap }
 }
 
+// A burst gets one deadline. The clock starts on the first gap,
+// including when a later submission makes this a larger group.
+#[total]
+pub fn burst_wait(cap: usize, elapsed: usize, ready: usize, recent: bool) -> usize
+    ensures bounded { result ≤ cap }
+    ensures expired { cap ≤ elapsed → result ≡ 0 }
+    ensures isolated { ready < 2 → recent ≡ false → result ≡ 0 }
+    ensures remaining {
+        elapsed < cap → (2 ≤ ready ⊎ recent ≡ true) → elapsed + result ≡ cap
+    }
+{
+    if elapsed >= cap || (ready < 2 && !recent) {
+        return 0;
+    }
+    cap - elapsed
+}
+
 // A narrow in-memory column stores only nonnegative offsets from its
 // minimum. Opposite signed endpoints must select the full-width path.
 #[total]

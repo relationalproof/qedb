@@ -13,20 +13,24 @@ from pathlib import Path
 from embedded_writes import BUILD, group_sample, seed_native, verify
 
 
+def write_trace(trace, width):
+    values = [-i for i in range(4096)]
+    values[0] += 1
+    rng = random.Random(4711)
+    with trace.open("wb") as out:
+        for _ in range(width * 8):
+            i = rng.randrange(4096)
+            values[i] += 1
+            out.write(struct.pack("<q", i * 2))
+    return "".join(f"{2*i}|{v}\n" for i, v in enumerate(values))
+
+
 def compare(folder, runners, trials):
     path, trace = folder / "db", folder / "keys"
     seed_native(path, 4096, "--wal-delta")
     seed = path.read_bytes()
     for width in (16384, 65536):
-        values = [-i for i in range(4096)]
-        values[0] += 1
-        rng = random.Random(4711)
-        with trace.open("wb") as out:
-            for _ in range(width * 8):
-                i = rng.randrange(4096)
-                values[i] += 1
-                out.write(struct.pack("<q", i * 2))
-        expected = "".join(f"{2*i}|{v}\n" for i, v in enumerate(values))
+        expected = write_trace(trace, width)
         for worker in ("queued", "pipeline"):
             samples = trials["samples"][f"{width} {worker}"] = {"old": [], "current": []}
             order = list(runners)

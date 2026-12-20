@@ -460,6 +460,58 @@ fn parked(writer: Writer, policy: &str, action: &str, batch: bool, width: usize)
     println!("done");
 }
 
+// The parent holds the first ticket until all other requests have been
+// placed. The five-edit reservation spans the parallel reply midpoint.
+fn mixed_receipts(writer: Writer, policy: &str, fail: bool) {
+    let db = match policy {
+        "immediate" => writer.into_grouped(13),
+        "adaptive" => writer.into_adaptive(13, 250),
+        "pipeline" => writer.into_pipelined(13),
+        "parallel" => writer.into_pipelined_with_parallel_replies(13),
+        "adaptive-pipeline" => writer.into_adaptive_pipeline(13, 250),
+        _ => panic!(),
+    }.unwrap();
+    let db = std::sync::Arc::new(db);
+    let producer = db.clone();
+    let first = std::thread::spawn(move || producer.submit_one(Edit::Increment(0, 1)).unwrap());
+    rendezvous("started");
+    let nested = db.submit_group(vec![
+        vec![Edit::Increment(0, 1)],
+        vec![Edit::Increment(0, 9), Edit::Insert(0, 1)],
+        vec![Edit::Increment(0, 2)],
+    ]).unwrap();
+    let flat = db.submit_each(vec![
+        Edit::Insert(0, 1), Edit::Increment(0, 4), Edit::Update(0, i64::MAX),
+        Edit::Increment(0, 1), Edit::Update(0, 8),
+    ]).unwrap();
+    let split = db.submit_batch(vec![
+        vec![Edit::Increment(0, 16)], vec![Edit::Insert(0, 1)], vec![Edit::Increment(0, 32)],
+    ]).unwrap();
+    let last = db.submit(vec![Edit::Increment(0, 64)]).unwrap();
+    rendezvous("queued");
+    let first = first.join().unwrap();
+    assert_eq!(db.published_groups(), Ok(0));
+    assert_eq!(db.get(0), Ok(Some(0)));
+    rendezvous("sync");
+    let result = flat.wait();
+    if fail {
+        assert!(result.is_err());
+        assert!(nested.wait().is_err() && split.wait().is_err());
+        assert!(first.wait().is_err() && last.wait().is_err());
+        assert!(db.get(0).is_err());
+    } else {
+        let duplicate = Err("duplicate primary key");
+        assert_eq!(result.unwrap(), vec![duplicate, Ok(()), Ok(()), Err("integer overflow"), Ok(())]);
+        assert_eq!(db.published_groups(), Ok(1));
+        assert_eq!(db.get(0), Ok(Some(120)));
+        let expected = vec![Ok(()), duplicate, Ok(())];
+        assert_eq!(split.wait().unwrap(), expected);
+        assert_eq!(nested.wait().unwrap(), expected);
+        last.wait().unwrap();
+        first.wait().unwrap();
+    }
+}
+
 fn shared_groups(mut writer: Writer, policy: &str, method: &str, fail: bool) {
     let batch = method == "batch";
     let each = method == "each" || method == "each-gate";
@@ -669,6 +721,9 @@ fn main() {
     if policy == "parked-group" || policy == "parked-batch" {
         let width = args.next().unwrap().parse().unwrap();
         return parked(writer, &option.unwrap(), &action, policy == "parked-batch", width);
+    }
+    if policy == "mixed-receipts" {
+        return mixed_receipts(writer, &option.unwrap(), fail);
     }
     if policy == "batch-gate" {
         return batch_gate(writer, &option.unwrap(), fail);

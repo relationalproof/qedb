@@ -385,6 +385,44 @@ def bursts(exe, test, tmp, pipeline=False, reservations=False):
     assert subprocess.check_output(cli, input=SCAN, text=True) == f"0|{sum(sizes) + int(pipeline)}\n"
 
 
+def mixed_receipts(exe, test, tmp, policy, fail):
+    db, gate = tmp / "db", str(tmp / "mixed")
+    cli = [exe, "--db", db, "--wal-delta", "--check"]
+    subprocess.run(cli, input=CREATE+";INSERT INTO kv VALUES(0,0);", text=True, check=True)
+    env = dict(os.environ, QEDB_QUEUE_GATE=gate, QEDB_SYNC_GATE=gate, QEDB_WAITERS="1")
+    cmd = [test, db, "delta", "fail" if fail else "ok", "mixed-receipts", policy]
+    with socket.socket(socket.AF_UNIX) as listener:
+        listener.settimeout(10)
+        listener.bind(gate)
+        listener.listen()
+        with subprocess.Popen(cmd, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                              stderr=subprocess.PIPE, bufsize=0) as child:
+            def expect(message, stream=child.stdout):
+                assert select.select([stream], [], [], 10)[0], message
+                assert stream.readline() == message + b"\n", message
+            try:
+                expect(b"started")
+                with closing(listener.accept()[0]) as first:
+                    child.stdin.write(b"go\n")
+                    expect(b"queued")
+                    first.sendall(b"Y")
+                with closing(listener.accept()[0]) as sync:
+                    child.stdin.write(b"go\n")
+                    expect(b"sync")
+                    child.stdin.write(b"go\n")
+                    if "pipeline" in policy or policy == "parallel":
+                        expect(b"staged", child.stderr)
+                    # The flat receipt must actually be asleep across sync.
+                    expect(b"waiting", child.stderr)
+                    sync.sendall(b"N" if fail else b"Y")
+                assert child.wait(10) == 0
+            finally:
+                if child.poll() is None:
+                    child.kill()
+    actual = subprocess.check_output(cli, input=SCAN, text=True)
+    assert actual in (("0|0\n", "0|120\n") if fail else ("0|120\n",))
+
+
 def shared_gate(exe, test, tmp, policy, fail, method):
     db, gate = tmp / "data", str(tmp / "shared")
     cli = [exe, "--db", db, "--wal-inline", "--check"]
@@ -855,6 +893,8 @@ if __name__ == "__main__":
                 queue_order(Path(sys.argv[1]).resolve(), grouped, Path(tmp), fail)
         for policy in ("immediate", "adaptive", "pipeline", "adaptive-pipeline", "parallel"):
             for fail in (False, True):
+                with tempfile.TemporaryDirectory() as tmp:
+                    mixed_receipts(Path(sys.argv[1]).resolve(), grouped, Path(tmp), policy, fail)
                 for method in ("shared-gate", "each-gate"):
                     with tempfile.TemporaryDirectory() as tmp:
                         shared_gate(Path(sys.argv[1]).resolve(), grouped, Path(tmp), policy, fail, method)
@@ -872,6 +912,7 @@ if __name__ == "__main__":
         print("PASS multi-frame QD04 publication, 32-frame spill, first and second sync failure")
         print("PASS full successor offered during sync, discarded on failure without file growth")
         print("PASS two full queue laps, parked producer, receipt outcomes, failed sync and reopen")
+        print("PASS mixed receipts across the parallel wakeup boundary, failure and reopen")
         print("PASS group reservation across ticket wrap, blocked admission, visibility and sync failure")
         for policy in ("immediate", "pipeline", "adaptive-pipeline", "parallel"):
             for fail in (0, 1, 2):

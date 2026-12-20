@@ -245,7 +245,7 @@ def delivery_studies(data, path, label, revision):
 
 
 def stream_studies(data, path, label, revision):
-    from stream_bench import CASES, PENDING, POLICIES, RETAINED, validate
+    from stream_bench import CASES, PENDING, POLICIES, RETAINED, SERIAL, validate
     pending = data.get("pending", False)
     retained = data.get("retained", False)
     if type(pending) is not bool or type(retained) is not bool or pending and retained:
@@ -256,6 +256,12 @@ def stream_studies(data, path, label, revision):
         mode, policies = "Pending receipts", PENDING
     else:
         mode, policies = "Pipeline waits", POLICIES
+    if "cpus" in data:
+        cpus = data["cpus"]
+        if (not isinstance(cpus, list) or not cpus or any(type(c) is not int or c < 0 for c in cpus)
+                or cpus != sorted(set(cpus))):
+            raise ValueError("invalid pipeline CPU affinity")
+        mode += " · CPUs " + ",".join(map(str, cpus))
     if retained or pending:
         hashes = data.get("sha256", {})
         if (set(hashes) != set(policies) or len(set(hashes.values())) != len(policies)
@@ -268,8 +274,11 @@ def stream_studies(data, path, label, revision):
             or not data["filesystem"] or not data["platform"]):
         raise ValueError("invalid stream settings")
     cases = [(r["width"], r["limit"], r["rounds"], r["idle_us"]) for r in data["samples"]]
-    if cases != CASES:
+    serial = data.get("serial", False)
+    if type(serial) is not bool or cases != (SERIAL if serial else CASES):
         raise ValueError("incomplete pipeline workload rotation")
+    if serial:
+        mode += " · 1,024 rounds"
     for (width, limit, rounds, idle), case in zip(cases, data["samples"]):
         ops = width * rounds
         samples = case["samples"]

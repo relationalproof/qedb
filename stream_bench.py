@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 import json
+import os
 import platform
 import re
 import statistics
@@ -20,6 +21,7 @@ POLICIES = {"Regular": ("regular", 0), "Adaptive 250": ("adaptive", 250),
 PENDING = ("Burst 250", "Pending 250")
 RETAINED = ("Prior 250", "Pending 250", "Burst 250")
 # Edits per round, queue limit, rounds and sleep between rounds (microseconds).
+SERIAL = [(1, 128, 1024, 0)]
 CASES = [(1, 128, 128, 0), (1, 128, 32, 2000), (64, 128, 128, 0), (65536, 65536, 8, 0)]
 
 
@@ -88,6 +90,8 @@ def main():
     parser.add_argument("--reverse", action="store_true")
     parser.add_argument("--pending", type=Path, help="pair a temporary pending-receipt build with Burst 250")
     parser.add_argument("--prior", type=Path, help="also compare a prior Burst 250 binary with --pending")
+    parser.add_argument("--cpus", type=int, nargs="+", help="restrict the producer and workers to these Linux CPUs")
+    parser.add_argument("--serial", action="store_true", help="run only 1,024 consecutive single-edit rounds")
     args = parser.parse_args()
     if args.prior and not args.pending:
         parser.error("--prior requires --pending")
@@ -103,16 +107,29 @@ def main():
     filesystem = subprocess.check_output(["stat", "-f", "-c", "%T", args.dir], text=True).strip()
     data = dict(stream=True, platform=platform.platform(), rows=4096, seed=4711, reserve_wal=True,
                 filesystem=filesystem, repeats=args.repeats, reverse=args.reverse, samples=[])
+    if args.cpus:
+        requested = set(args.cpus)
+        if not requested <= os.sched_getaffinity(0):
+            parser.error("requested CPUs outside process affinity")
+        os.sched_setaffinity(0, requested)
+        if os.sched_getaffinity(0) != requested:
+            parser.error("could not set requested CPU affinity")
+        data["cpus"] = sorted(requested)
     if args.pending:
         data["retained" if args.prior else "pending"] = True
         hashes = {name: hashlib.sha256(exe.read_bytes()).hexdigest() for name, exe in runners.items()}
         if len(set(hashes.values())) != len(runners):
             parser.error("expected distinct pipeline binaries")
         data["sha256"] = hashes
-    for case in CASES:
+    if args.serial:
+        data["serial"] = True
+    for case in SERIAL if args.serial else CASES:
         with tempfile.TemporaryDirectory(dir=args.dir) as tmp:
             data["samples"].append(compare(Path(tmp), case, args.repeats, args.reverse, runners))
     text = re.sub(r"\[\s+(\d+),\s+(\d+),\s+(\d+)\s+\]", r"[\1, \2, \3]", json.dumps(data, indent=2))
+    if args.serial:
+        # A single publication per round. Keep each trial on one line.
+        text = re.sub(r"\],\n +\[", "], [", text)
     args.json.write_text(text+"\n")
 
 

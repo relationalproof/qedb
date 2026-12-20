@@ -912,14 +912,19 @@ def check_stream_dashboard():
             pass
         else:
             raise AssertionError("accepted identical pending probe and baseline binaries")
-        data.update(retained=True, pending=False, repeats=3,
+        data.update(retained=True, pending=False, serial=False, repeats=3,
                     sha256=dict(zip(stream_bench.RETAINED, ("1"*64, "2"*64, "3"*64))))
         for case in data["samples"]:
             case["samples"] = {k: case["samples"]["Burst 250"][:3] for k in stream_bench.RETAINED}
         path.write_text(json.dumps(data))
         held, *_ = dashboard.study(path, "held", "local")
         assert held["key"] != probe["key"] and set(held["series"]) == set(stream_bench.RETAINED)
-        for obj, key, bad in [(data, "pending", True), (data, "retained", 1),
+        data["cpus"] = [0, 1]
+        path.write_text(json.dumps(data))
+        pinned, *_ = dashboard.study(path, "pinned", "local")
+        assert pinned["key"] != held["key"] and "CPUs 0,1" in pinned["title"]
+        for obj, key, bad in [(data, "serial", True), (data, "cpus", []), (data, "cpus", [0, 0]), (data, "cpus", [-1]),
+                              (data, "pending", True), (data, "retained", 1),
                               (data["sha256"], "Prior 250", "2"*64), (data, "repeats", 4)]:
             old, obj[key] = obj[key], bad
             path.write_text(json.dumps(data))

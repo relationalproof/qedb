@@ -333,7 +333,15 @@ def direct_limit(tmp):
                    input="UPDATE kv SET value=value+1 WHERE id=0;"*65536,
                    text=True, timeout=30, check=True)
     assert db.read_bytes() == recovered
-    print("PASS direct group maximum, short append, retry and byte-identical CLI group")
+    for policy in ("immediate", "pipeline"):
+        db.write_bytes(seed)
+        subprocess.run([*runner, "fail", "each-limit", policy], preexec_fn=cut_append,
+                       timeout=15, check=True)
+        assert db.stat().st_size == len(seed) + 32*4096 + 7
+        assert subprocess.check_output(cli, input=SCAN+";", text=True) == "0|0\n"
+        subprocess.run([*runner, "ok", "each-limit", policy], timeout=15, check=True)
+        assert db.read_bytes() == recovered
+    print("PASS direct and single-edit maximum groups, short append, retry and identical CLI bytes")
 
 
 def group_trials(tmp):

@@ -140,5 +140,13 @@
   ["stream-memory-repeat.json", "Pipeline waits reversed", "0b18457"],
   ["stream-disk-repeat.json", "Pipeline waits reversed", "0b18457"],
   ["stream-pending.json", "Pending receipts", "3b472a9"],
-  ["stream-pending-repeat.json", "Pending receipts reversed", "3b472a9"]
+  ["stream-pending-repeat.json", "Pending receipts reversed", "3b472a9"],
+  ["retained-memory.json", "Retained receipts", "c8ea206"],
+  ["retained-disk.json", "Retained receipts", "c8ea206"],
+  ["retained-affinity.json", "Retained receipts", "6393519"],
+  ["retained-serial.json", "Retained receipts", "6393519"],
+  ["retained-memory-repeat.json", "Retained receipts reversed", "c8ea206"],
+  ["retained-disk-repeat.json", "Retained receipts reversed", "c8ea206"],
+  ["retained-affinity-repeat.json", "Retained receipts reversed", "6393519"],
+  ["retained-serial-repeat.json", "Retained receipts reversed", "6393519"]
 ]

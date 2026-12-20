@@ -2,6 +2,7 @@
 """Exercise QD04 reservation, checkpoint replacement and competing writers."""
 import argparse
 import os
+import re
 import sqlite3
 import subprocess
 import tempfile
@@ -93,14 +94,72 @@ def contention(folder):
     print("PASS 8-client writes, conflicting open and checkpoint, overlap, pipeline and embedded reuse")
 
 
+def fault_checks(folder, strace):
+    db, log = folder / "injected", folder / "calls"
+    cli(db, SEED, "--wal-delta")
+    seed = db.read_bytes()
+    width = 256*169
+    # The first 256 frames can already be in the page cache at renewal.
+    # A failed allocation must never publish those frames by itself.
+    def attempt(updates, *, fault=None, when=1, reserve=True, fatal=False):
+        db.write_bytes(seed)
+        cmd = [strace, "-qq", "-P", db, "-o", log, "-e", "trace=fallocate"]
+        if fault:
+            cmd.extend(["-e", f"inject=fallocate:error={fault}:when={when}"])
+        cmd.extend([ENGINE, "--db", db, "--wal-delta", "--group-commit", "65536"])
+        if reserve:
+            cmd.append("--reserve-wal")
+        child = subprocess.run(cmd, input=ADD * updates, text=True, capture_output=True, timeout=30)
+        assert child.returncode == int(fatal), child
+        lines = log.read_text().splitlines()
+        expected = 0 if not reserve else when if fault else (updates + width-1)//width
+        assert len(lines) == expected, lines
+        for i, line in enumerate(lines):
+            result = rf"-1 {fault} .*\(INJECTED\)" if fault and i+1 == when else "0"
+            offset = len(seed) + i*1048576
+            assert re.fullmatch(
+                rf"fallocate\(\d+, FALLOC_FL_KEEP_SIZE, {offset}, 1048576\)\s+= {result}", line), line
+        if fatal:
+            assert "I/O error" in child.stderr
+            assert db.read_bytes()[:len(seed)] == seed
+            assert cli(db, SCAN, "--wal-delta", "--read-only") == "0|0\n"
+            cli(db, ADD * updates, *FLAGS, "--group-commit", "65536")
+        assert cli(db, SCAN, "--wal-delta", "--read-only") == f"0|{updates}\n"
+        return db.read_bytes()
+
+    attempt(width)
+    reference = attempt(width+1, reserve=False)
+    assert attempt(width+1) == reference
+    for fault in ("ENOSPC", "EOPNOTSUPP", "EDQUOT", "ENOSYS", "EFBIG", "EPERM", "EINVAL"):
+        assert attempt(width+1, fault=fault) == reference
+    for when in (1, 2):
+        assert attempt(width+1, fault="EIO", when=when, fatal=True) == reference
+    # A failed reservation must close the embedded handle to both reads
+    # and writes, even if every transaction was already validated.
+    for request in ("add 0 1", "group add 0 1|add 0 2"):
+        db.write_bytes(seed)
+        child = subprocess.run(
+            [strace, "-qq", "-P", db, "-o", log, "-e", "trace=fallocate", "-e",
+             "inject=fallocate:error=EIO:when=1", WRITER, db, "delta", "--reserve-wal"],
+            input=request + "\nscan\nadd 0 1\n", text=True, check=True,
+            capture_output=True, timeout=10)
+        assert child.stdout == ("READY\nERR QEDB I/O error\n"
+                                + "ERR commit failed, reopen database\n"*2), child
+        assert "INJECTED" in log.read_text() and db.read_bytes() == seed
+    print("PASS CLI reservation offsets, disabled mode, fallback, EIO, retry and embedded failure")
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--dir", type=Path, default=Path("build"))
+    parser.add_argument("--strace", help="also trace and inject allocation failures on Linux")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(dir=args.dir.resolve()) as tmp:
         folder = Path(tmp)
         checkpoints(folder)
         contention(folder)
+        if args.strace:
+            fault_checks(folder, args.strace)
 
 
 if __name__ == "__main__":

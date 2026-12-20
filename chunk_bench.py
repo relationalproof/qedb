@@ -27,46 +27,24 @@ def build():
     with tempfile.TemporaryDirectory(dir=BUILD, prefix="chunk_") as tmp:
         folder = Path(tmp)
         package, patch = prepare_probe(folder, grouped=True)
-        # Declare the libc dependency only in the temporary Bazel package.
-        # The probe verdict assumes exactly this foreign entry point.
-        patch("../BUILD.bazel", 'name = "qedb_embed",', 'name = "qedb_embed", cc_deps = [],')
-        patch("../embedded/BUILD.bazel", 'name = "write_bench",',
-              'name = "write_bench", cc_deps = [], axioms = ["qedb_embed::disk::fallocate"],')
+        # Use the shipping reservation path. Only vary the chunk size and
+        # collect timing and fallback observations in this temporary target.
         patch("disk.rt", "pub sync_ns: u128,", """pub sync_ns: u128,
-    pub chunk: usize, reserved: usize, pub reserve_ns: u128, pub misses: usize,""")
-        patch("disk.rt", "sync_ns: 0,", "sync_ns: 0, chunk: 0, reserved: 0, reserve_ns: 0, misses: 0,")
-        # Keep the experiment out of production. The offset is the first
-        # unreserved byte. Each flush spans at most 32 frames.
-        patch("disk.rt", "const BLOCK: usize", """unsafe extern "C" {
-    // Only scalar inputs. Invalid descriptors, modes and ranges yield
-    // an OS error. No pointer or caller-owned buffer crosses this ABI.
-    safe fn fallocate(fd: i32, mode: i32, offset: i64, len: i64) -> i32;
-}
-
-const BLOCK: usize""")
-        anchor = "write_blocks(&self.file, 2 + self.blocks, &self.delta[..end])?;"
-        patch("disk.rt", anchor, """if self.chunk != 0 {
-            use std::os::fd::AsRawFd;
-            let at = (2 + self.blocks) * BLOCK;
-            if self.reserved < at + end {
-                let start = at.max(self.reserved);
-                let size = self.chunk * BLOCK;
-                assert!(size >= end);
-                let clock = std::time::Instant::now();
-                // Linux x86-64 off_t is i64. The file stays open throughout.
-                // FALLOC_FL_KEEP_SIZE leaves logical EOF under write_blocks.
-                let rc = fallocate(self.file.as_raw_fd(), 1, start as i64, size as i64);
-                self.reserve_ns += clock.elapsed().as_nanos();
-                if rc == 0 {
-                    self.reserved = start + size;
-                } else {
-                    self.misses += 1;
-                    self.chunk = 0;
-                }
-            }
-        }
-        """ + anchor)
+    pub chunk: usize, pub reserve_ns: u128, pub misses: usize,""")
+        patch("disk.rt", "sync_ns: 0,", "sync_ns: 0, chunk: 0, reserve_ns: 0, misses: 0,")
+        patch("disk.rt", "const CHUNK: usize = 256;", "let chunk = self.chunk;")
+        patch("disk.rt", "CHUNK * BLOCK", "chunk * BLOCK")
+        patch("disk.rt", "start + CHUNK", "start + chunk")
+        call = "let rc = std::os::linux::fallocate("
+        patch("disk.rt", call, "let clock = std::time::Instant::now(); " + call)
+        patch("disk.rt", "match rc {", """self.reserve_ns += clock.elapsed().as_nanos();
+                if rc != 0 { self.misses += 1; }
+                match rc {""")
         patch("grouped.rt", "pub fn take_sync", """pub fn chunk(&mut self, blocks: usize) {
+        if blocks > 0 {
+            assert!(matches!(blocks, 64 | 256 | 512));
+            self.reserve_wal().unwrap();
+        }
         self.direct().unwrap().chunk = blocks;
     }
     pub fn take_reservation(&mut self) -> (u128, usize) {

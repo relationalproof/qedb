@@ -346,12 +346,19 @@ def group_trials(tmp):
         # Repeat one slot across all the independent transactions.
         trace.write_bytes(struct.pack("<q", 2) * (batch*3))
         expected = "".join(f"{2*i}|{-i + (i == 0) + 3*batch*(i == 1)}\n" for i in range(256))
+        direct_image = None
         for name, mode in GROUP_MODES.items():
-            path.write_bytes(seed)
-            output = subprocess.check_output([QEDB, path, trace, str(batch), mode], text=True, timeout=15)
-            sample = group_sample(output, name, 3, batch)
-            assert path.stat().st_size == len(seed) + 4096 + sample["growth"]
-            verify(name, path, expected, None)
+            for extra in ([], ["--reserve-wal"]):
+                path.write_bytes(seed)
+                output = subprocess.check_output([QEDB, path, trace, str(batch), mode, *extra],
+                                                 text=True, timeout=15)
+                sample = group_sample(output, name, 3, batch)
+                assert path.stat().st_size == len(seed) + 4096 + sample["growth"]
+                verify(name, path, expected, None)
+                if name == "Direct group":
+                    if direct_image is not None:
+                        assert path.read_bytes() == direct_image
+                    direct_image = path.read_bytes()
     for bad in ("groups 3 10 4096", "groups 2 10 12288", "groups 4 10 16384",
                 "groups 3 10 12289", "groups 3 10 16384", "wrong 3 10 12288"):
         try:

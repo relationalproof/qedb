@@ -9,7 +9,8 @@ remove or reclassify a failing supported case to restore a green run.
 once and must agree in memory, on disk with the default, `--wal`,
 `--wal-delta`, `--wal-packed` and `--wal-inline` formats (each with individual
 and grouped writes), on reopen, in a read-only snapshot and again after a
-native checkpoint.
+native checkpoint. QD04 runs with and without `--reserve-wal`. The same
+SQL and group size must produce byte-identical logical files.
 The oracle is the local Python SQLite library. Record its version. New SQL
 features need matching success, boundary and failure cases. When implementing
 a previously unsupported feature, promote its probe into the declared suite.

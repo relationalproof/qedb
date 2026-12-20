@@ -231,16 +231,24 @@ def check(exe, statements, expected_status):
         wal_grouped = engine + ["--db", Path(tmp) / "wal-group.qedb", "--wal", "--group-commit", "8"]
         delta = engine + ["--db", Path(tmp) / "delta.qedb", "--wal-delta"]
         delta_group = engine + ["--db", Path(tmp) / "dgroup.qedb", "--wal-delta", "--group-commit", "8"]
+        reserved = engine + ["--db", Path(tmp) / "reserve.qedb", "--wal-delta", "--reserve-wal"]
+        reserved_group = engine + ["--db", Path(tmp) / "rgroup.qedb", "--wal-delta",
+                                   "--reserve-wal", "--group-commit", "8"]
         packed = engine + ["--db", Path(tmp) / "packed.qedb", "--wal-packed"]
         packed_group = engine + ["--db", Path(tmp) / "pgroup.qedb", "--wal-packed", "--group-commit", "8"]
         inline = engine + ["--db", Path(tmp) / "inline.qedb", "--wal-inline"]
         inline_group = engine + ["--db", Path(tmp) / "igroup.qedb", "--wal-inline", "--group-commit", "8"]
-        files = (disk, grouped, wal, wal_grouped, delta, delta_group,
+        files = (disk, grouped, wal, wal_grouped, delta, delta_group, reserved, reserved_group,
                  packed, packed_group, inline, inline_group)
         for cmd in (engine, *files):
             actual = execute(cmd, statements)
             if actual != expected:
                 raise ValueError(f"{cmd}: expected {expected!r}, got {actual!r}")
+        for left, right in ((delta, reserved), (delta_group, reserved_group)):
+            original = left[left.index("--db") + 1]
+            allocated = right[right.index("--db") + 1]
+            if original.read_bytes() != allocated.read_bytes():
+                raise ValueError("reservation changed the QD04 file image")
         # A batch can end in the middle of a transaction, or after an error.
         # Closing both connections must expose exactly the same committed state.
         committed = oracle(sql_db, (SCAN,))
@@ -248,6 +256,7 @@ def check(exe, statements, expected_status):
             if execute(cmd, (SCAN,)) != committed:
                 raise ValueError(f"{cmd}: different state after reopen")
             plain = cmd[:cmd.index("--group-commit")] if "--group-commit" in cmd else cmd
+            plain = [arg for arg in plain if arg != "--reserve-wal"]
             if execute([*plain, "--read-only"], (SCAN,)) != committed:
                 raise ValueError(f"{cmd}: different state in read-only snapshot")
             if execute([*cmd, "--checkpoint"], ()) != (0, "") or execute(cmd, (SCAN,)) != committed:
@@ -256,7 +265,7 @@ def check(exe, statements, expected_status):
 
 def main():
     exe = Path(sys.argv[1]).resolve()
-    print(f"SQLite {sqlite3.sqlite_version} differential cases (memory, five disk formats, grouped, reopen)")
+    print(f"SQLite {sqlite3.sqlite_version} differential cases (memory, five disk formats, QD04 reservation, grouped, reopen)")
     total = passed = 0
     for group, cases in {**CASES, "errors": ERRORS}.items():
         count = 0

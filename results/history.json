@@ -136,5 +136,9 @@
   ["worker-writes.json", "Receipt delivery vs SQL", "85d4984"],
   ["delivery-repeat.json", "Receipt delivery repeat", "85d4984"],
   ["stream-memory.json", "Pipeline waits", "0b18457"],
-  ["stream-disk.json", "Pipeline waits", "0b18457"]
+  ["stream-disk.json", "Pipeline waits", "0b18457"],
+  ["stream-memory-repeat.json", "Pipeline waits reversed", "0b18457"],
+  ["stream-disk-repeat.json", "Pipeline waits reversed", "0b18457"],
+  ["stream-pending.json", "Pending receipts", "3b472a9"],
+  ["stream-pending-repeat.json", "Pending receipts reversed", "3b472a9"]
 ]

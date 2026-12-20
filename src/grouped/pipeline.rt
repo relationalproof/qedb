@@ -31,16 +31,18 @@ impl Window {
 
 // Only the first gap after the permit starts a clock. Draining more
 // requests spends that same budget. A single submission can wait only
-// after a recent publication combining multiple submissions.
+// after a recent multi-submission publication or when its predecessor's
+// individual receipt is still held by the client.
 fn receive_burst(
     requests: &mut Inbox,
     cap: usize,
     start: Instant,
     previous: Option<&Window>,
+    retained: bool,
     count: usize,
 ) -> Option<Request> {
     let recent = previous.is_some_and(|prior| {
-        prior.size > 1 && prior.end.elapsed().as_micros() < cap as u128
+        (prior.size > 1 || retained) && prior.end.elapsed().as_micros() < cap as u128
     });
     let elapsed = start.elapsed().as_nanos().min(usize::MAX as u128) as usize;
     let ns = crate::layout::burst_wait(cap * 1000, elapsed, count, recent);
@@ -115,6 +117,7 @@ fn prepare(
     send: SyncSender<Group>,
 ) {
     let mut older = 0;
+    let mut last_single = std::sync::Weak::<super::Completion>::new();
     while let Some(first) = requests.recv() {
         let base = writer.view.rows.pager.len();
         let mut pages = Publication::default();
@@ -165,7 +168,12 @@ fn prepare(
                         let count = super::collection_size(&replies);
                         if burst_cap > 0 {
                             let start = first_gap.get_or_insert_with(Instant::now);
-                            return receive_burst(&mut requests, burst_cap, *start, window.as_ref(), count);
+                            // The permit follows reply delivery. At this point
+                            // only a client can still own the last receipt.
+                            let retained = replies.len() == 1
+                                && matches!(&replies[0].0.reply.0, Some(super::Target::One(_)))
+                                && last_single.strong_count() > 0;
+                            return receive_burst(&mut requests, burst_cap, *start, window.as_ref(), retained, count);
                         }
                         window.as_ref()?.receive(&mut requests, count)
                     });
@@ -173,6 +181,12 @@ fn prepare(
                 let result = writer.apply_batch(&req.edits, Some(&mut pages));
                 replies.push((req, result));
             }
+        }
+        if burst_cap > 0 {
+            last_single = match &replies[0].0.reply.0 {
+                Some(super::Target::One(c)) if replies.len() == 1 => super::Arc::downgrade(c),
+                _ => std::sync::Weak::new(),
+            };
         }
         let records = writer.log.as_mut().unwrap().take_batch().unwrap();
         let pages = pages.freeze(&mut writer.view.rows.pager, base);

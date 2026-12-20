@@ -331,6 +331,39 @@ fn bursts(writer: Writer, pipeline: bool, reservations: bool, burst: bool) {
     }
 }
 
+// Submit exactly one request per observation. The parent releases each
+// sync separately and reports the prior publication as expired at round 7.
+fn retained_receipts(writer: Writer) {
+    let db = writer.into_burst_pipeline(6, 250).unwrap();
+    let add = Edit::Increment(0, 1);
+    let mut held = Vec::new();
+    let mut shared = None;
+    for round in 0..8 {
+        if round == 4 {
+            shared = Some(db.submit_each(vec![add]).unwrap());
+        } else {
+            let receipt = db.submit_one(add).unwrap();
+            match round {
+                0 | 7 => receipt.wait().unwrap(),
+                1 => drop(receipt),
+                _ => held.push(receipt),
+            }
+        }
+        rendezvous("next");
+    }
+    // Keep even the rejected receipt alive until the next group finishes.
+    let bad = db.submit_one(Edit::Insert(0, 99)).unwrap();
+    rendezvous("next");
+    db.submit_one(add).unwrap().wait().unwrap();
+    assert_eq!(bad.wait(), Err("duplicate primary key"));
+    for receipt in held {
+        receipt.wait().unwrap();
+    }
+    assert_eq!(shared.unwrap().wait().unwrap(), vec![Ok(())]);
+    assert_eq!(db.published_groups(), Ok(9));
+    assert_eq!(db.get(0), Ok(Some(9)));
+}
+
 fn direct_group(mut writer: Writer, fail: bool) {
     assert!(writer.build_point_index(4096).unwrap() > 0);
     let insert = [Edit::Insert(0, 99)];
@@ -791,6 +824,9 @@ fn main() {
     if matches!(policy.as_str(), "bursts" | "pipeline-bursts" | "first-gap") {
         return bursts(writer, policy != "bursts", option.as_deref() == Some("reservations"),
                       policy == "first-gap");
+    }
+    if policy == "retained" {
+        return retained_receipts(writer);
     }
     if policy == "late-arrivals" {
         assert!(matches!(writer.into_burst_pipeline(6, 1001),

@@ -416,6 +416,42 @@ def bursts(exe, test, tmp, pipeline=False, reservations=False, burst=False):
     assert subprocess.check_output(cli, input=SCAN, text=True) == f"0|{sum(sizes) + int(pipeline)}\n"
 
 
+def retained_receipts(exe, test, tmp):
+    db, gate = tmp / "db", str(tmp / "held")
+    cli = [exe, "--db", db, "--wal-delta", "--check"]
+    subprocess.run(cli, input=CREATE+";INSERT INTO kv VALUES(0,0);", text=True, check=True)
+    env = dict(os.environ, QEDB_SYNC_GATE=gate, QEDB_BURSTS="1")
+    with socket.socket(socket.AF_UNIX) as listener:
+        listener.settimeout(10)
+        listener.bind(gate)
+        listener.listen()
+        with subprocess.Popen([test, db, "delta", "ok", "retained"], env=env,
+                              stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                              stderr=subprocess.PIPE, bufsize=0) as child:
+            def expect(pipe, line):
+                assert select.select([pipe], [], [], 10)[0], line
+                actual = pipe.readline()
+                assert actual == (line + "\n").encode(), (line, actual)
+            try:
+                for i in range(10):
+                    # Only 2→3 and 5→6 have consecutive individual requests
+                    # and a live, held receipt. Round 7 ages out, 8 rolls back.
+                    if i in (3, 6):
+                        expect(child.stderr, "wait")
+                    expect(child.stderr, f"{i} 1 6 {int(i not in (0, 9))}")
+                    if i != 8:
+                        with closing(listener.accept()[0]) as sync:
+                            sync.sendall(b"Y")
+                    if i != 9:
+                        expect(child.stdout, "next")
+                        child.stdin.write(b"go\n")
+                assert child.wait(10) == 0 and not child.stderr.read()
+            finally:
+                if child.poll() is None:
+                    child.kill()
+    assert subprocess.check_output(cli, input=SCAN, text=True) == "0|9\n"
+
+
 def late_arrivals(exe, test, tmp):
     # Pause execution of the first edit until the next ticket is ready.
     # Advance the simulated clock only when an empty slot is observed.
@@ -956,6 +992,9 @@ if __name__ == "__main__":
                 bursts(Path(sys.argv[1]).resolve(), grouped, Path(tmp), True, reserved, burst=True)
         with tempfile.TemporaryDirectory() as tmp:
             late_arrivals(Path(sys.argv[1]).resolve(), grouped, Path(tmp))
+        with tempfile.TemporaryDirectory() as tmp:
+            retained_receipts(Path(sys.argv[1]).resolve(), grouped, Path(tmp))
+        print("PASS retained, consumed, dropped, shared, expired and rejected receipt scheduling")
         print("PASS first-gap deadline, late arrivals, learned partial bursts and recordless reset")
         print("PASS isolated reservations skip timers, mixed reservations learn full size and reopen")
         for mode, flags in [("default", []), ("wal", ["--wal"]), ("delta", ["--wal-delta"]),

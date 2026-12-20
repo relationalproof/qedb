@@ -34,6 +34,10 @@ def checkpoints(folder):
     for extra in ([], ["--wal"], ["--wal-inline"], ["--wal-packed"], ["--wal-delta", "--read-only"]):
         cli(db, "", "--reserve-wal", *extra, error="--reserve-wal requires")
         assert not db.exists()
+    for mode in ("default", "wal", "packed", "inline"):
+        child = subprocess.run([WRITER, db, mode, "--reserve-wal"], capture_output=True,
+                               text=True, input="", timeout=10)
+        assert child.returncode == 1 and "requires QD04" in child.stderr and not db.exists()
     ref = folder / "control"
     # Cover the last block of the first extent and the first block of
     # the second without hundreds of independent disk syncs.

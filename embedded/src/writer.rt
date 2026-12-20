@@ -94,6 +94,10 @@ fn run() -> DbResult<()> {
             _ => return Err("unknown writer option"),
         }
     }
+    // Opening a writer can create a schema. Reject a bad combination first.
+    if reserve && format != Format::Delta {
+        return Err("WAL reservation requires QD04");
+    }
     let mut db = if compact {
         Writer::open_compact(&path, format)?
     } else {

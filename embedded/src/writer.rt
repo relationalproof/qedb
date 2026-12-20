@@ -1,14 +1,10 @@
 #![dialect(Rust)]
 
-use qedb_embed::{DbResult, Edit, Format, Writer};
-use std::io::{self, BufRead, Write};
+mod edit_input;
 
-fn number(field: Option<&str>) -> DbResult<i64> {
-    field
-        .ok_or("missing field")?
-        .parse()
-        .map_err(|_| "bad integer")
-}
+use edit_input::{number, parse_edits};
+use qedb_embed::{DbResult, Format, Writer};
+use std::io::{self, BufRead, Write};
 
 fn command(db: &mut Writer, line: &str) -> DbResult<()> {
     if line == "bytes" {
@@ -51,27 +47,6 @@ fn command(db: &mut Writer, line: &str) -> DbResult<()> {
         return Ok(());
     }
     db.write(&parse_edits(line)?)
-}
-
-fn parse_edits(line: &str) -> DbResult<Vec<Edit>> {
-    let mut edits = Vec::new();
-    for op in line.split(';') {
-        let mut fields = op.split_ascii_whitespace();
-        let kind = fields.next().ok_or("missing edit")?;
-        let key = number(fields.next())?;
-        edits.push(match kind {
-            "insert" => Edit::Insert(key, number(fields.next())?),
-            "replace" => Edit::Replace(key, number(fields.next())?),
-            "update" => Edit::Update(key, number(fields.next())?),
-            "add" => Edit::Increment(key, number(fields.next())?),
-            "delete" => Edit::Delete(key),
-            _ => return Err("unknown edit"),
-        });
-        if fields.next().is_some() {
-            return Err("unexpected field");
-        }
-    }
-    Ok(edits)
 }
 
 fn run() -> DbResult<()> {

@@ -287,6 +287,44 @@ def shared_groups(tmp, mode, flags):
     print("PASS concurrent group, single-edit and batch receipts, group limits, rejected edits, drop and shutdown", mode)
 
 
+def each_trace(tmp, mode, flags):
+    """Compare every single-edit result, reader view and recovered image."""
+    path = tmp / f"each-trace-{mode}"
+    cli = [ENGINE, "--db", path, *flags, "--check"]
+    seed = CREATE + ";INSERT INTO kv VALUES(-300,1);INSERT INTO kv VALUES(300,2);"
+    subprocess.run(cli, input=seed, text=True, check=True)
+    original = path.read_bytes()
+    rng = random.Random(962)
+    trace, expected = [], []
+    with closing(sqlite3.connect(":memory:", isolation_level=None)) as ref:
+        ref.executescript(seed)
+        for width in (1, 512, 1, 2, 169, 170, 1, 257, 511, 512, 1):
+            edits = []
+            for _ in range(width):
+                kind, key = rng.choice(list(SQL)), rng.randint(-300, 300)
+                params = (key,) if kind == "delete" else (key, rng.randint(-999, 999))
+                edits.append(" ".join(map(str, (kind, *params))))
+                try:
+                    ref.execute(SQL[kind], params)
+                    expected.append("OK\n")
+                except sqlite3.IntegrityError:
+                    expected.append("ERR duplicate primary key\n")
+            trace.append(";".join(edits))
+            expected.append(rows(ref.execute(SCAN)))
+    assert "ERR duplicate primary key\n" in expected
+    for policy in ("immediate", "pipeline"):
+        path.write_bytes(original)
+        cmd = [ROOT / "bazel-bin/embedded/group_check", path, mode, "ok", "each-trace", policy]
+        observed = subprocess.check_output(cmd, input="\n".join(trace)+"\n", text=True, timeout=20)
+        assert observed == "".join(expected), (mode, policy)
+        assert subprocess.check_output(cli, input=SCAN+";", text=True) == expected[-1]
+        if policy == "immediate":
+            reference = path.read_bytes()
+        else:
+            assert path.read_bytes() == reference
+    print("PASS single-edit outcomes and indexed snapshots against SQLite, identical reopen bytes", mode)
+
+
 def staged_edits(tmp, mode, flags):
     db = tmp / f"staged-{mode}"
     cli = [ENGINE, "--db", db, *flags, "--check"]
@@ -567,6 +605,7 @@ if __name__ == "__main__":
             encoded_updates(Path(tmp), mode, flags)
             grouped_routes(Path(tmp), mode, flags)
             shared_groups(Path(tmp), mode, flags)
+            each_trace(Path(tmp), mode, flags)
             staged_edits(Path(tmp), mode, flags)
         compact_recovery(Path(tmp))
         compact_transactions(Path(tmp))

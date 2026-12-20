@@ -1,5 +1,7 @@
 #![dialect(Rust)]
 
+mod edit_input;
+
 // The Python test holds the store at the final sync of each publication.
 use qedb_embed::{Edit, Format, Writer};
 use std::io::{self, Write};
@@ -613,6 +615,36 @@ fn staged_edits(writer: Writer, pipeline: bool) {
     }
 }
 
+// One line is a round of independent transactions. Emit every outcome
+// and the indexed reader view so Python can compare both with SQLite.
+fn each_trace(mut writer: Writer, pipeline: bool) {
+    use std::io::BufRead;
+    writer.build_point_index(16384).unwrap();
+    let db = if pipeline { writer.into_pipelined(512) } else { writer.into_grouped(512) }.unwrap();
+    let keys: Vec<i64> = (-300..=300).collect();
+    let mut values = vec![None; keys.len()];
+    for line in io::stdin().lock().lines() {
+        let mut edits = edit_input::parse_edits(&line.unwrap()).unwrap();
+        let outcomes = if edits.len() == 1 {
+            vec![db.submit_one(edits.pop().unwrap()).unwrap().wait()]
+        } else {
+            db.submit_each(edits).unwrap().wait().unwrap()
+        };
+        for outcome in outcomes {
+            match outcome {
+                Ok(()) => println!("OK"),
+                Err(error) => println!("ERR {}", error),
+            }
+        }
+        db.get_many(&keys, &mut values).unwrap();
+        for (id, value) in keys.iter().zip(&values) {
+            if let Some(value) = value {
+                println!("{}|{}", id, value);
+            }
+        }
+    }
+}
+
 fn main() {
     let mut args = std::env::args().skip(1);
     let path = args.next().unwrap();
@@ -646,6 +678,9 @@ fn main() {
     }
     if policy == "staged-edits" {
         return staged_edits(writer, option.as_deref() == Some("pipeline"));
+    }
+    if policy == "each-trace" {
+        return each_trace(writer, option.as_deref() == Some("pipeline"));
     }
     if policy == "each-limit" {
         let db = if option.as_deref() == Some("pipeline") {

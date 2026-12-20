@@ -16,6 +16,7 @@ import chunk_faults
 import dashboard
 import handoff_probe
 import inline_probe
+import pending_probe
 import pipeline_order
 import pipeline_probe
 import shared_bench
@@ -30,6 +31,13 @@ from wal_probe import counters
 
 
 def check_probe_sources():
+    with tempfile.TemporaryDirectory(dir=stream_bench.BUILD) as tmp:
+        folder = Path(tmp)
+        pending_probe.prepare(folder)
+        assert "c.status.try_lock()" in (folder / "src/grouped/pipeline.rt").read_text()
+        for name in ("src/disk.rt", "embedded/src/stream_bench.rt"):
+            assert (folder / name).read_bytes() == (stream_bench.BASE / name).read_bytes()
+
     # Build the same temporary source layout used by the inline and group
     # timers, without submitting another Bazel job from the unit tests.
     for grouped in (False, True):
@@ -889,6 +897,20 @@ def check_stream_dashboard():
             except ValueError:
                 continue
             raise AssertionError("accepted invalid pipeline rotation")
+        data.update(pending=True, sha256=dict(zip(stream_bench.PENDING, ("a"*64, "b"*64))))
+        for case in data["samples"]:
+            case["samples"] = {k: case["samples"]["Burst 250"] for k in stream_bench.PENDING}
+        path.write_text(json.dumps(data))
+        probe, *_ = dashboard.study(path, "pending", "local")
+        assert probe["key"] != first["key"] and "Pending 250" in probe["series"]
+        data["sha256"]["Pending 250"] = "a"*64
+        path.write_text(json.dumps(data))
+        try:
+            list(dashboard.study(path, "invalid", "local"))
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("accepted identical pending probe and baseline binaries")
     print("PASS pipeline policy rotation, active throughput and round latency ranks")
 
 

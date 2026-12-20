@@ -13,7 +13,7 @@ from check_overlap import ANCHOR
 from embedded_mixed import BASE, BUILD, MIXED, save_oracle, seed
 
 
-def instrument_sync(folder):
+def copy_probe(folder):
     package = folder.relative_to(BASE)
     shutil.copy(BASE / "BUILD.bazel", folder)
     for subdir in ("src", "proofs", "embedded"):
@@ -28,6 +28,11 @@ def instrument_sync(folder):
             raise ValueError(f"review {name} probe anchor {anchor!r}")
         path.write_text(code.replace(anchor, replacement))
 
+    return package, patch
+
+
+def instrument_sync(folder):
+    package, patch = copy_probe(folder)
     # The runner has one store and one publishing thread. Buffer observations
     # on that thread until shutdown so printing cannot delay any receipts.
     patch("disk.rt", ANCHOR, """        let probe = std::time::Instant::now();

@@ -245,11 +245,18 @@ def delivery_studies(data, path, label, revision):
 
 
 def stream_studies(data, path, label, revision):
-    from stream_bench import CASES, POLICIES, validate
+    from stream_bench import CASES, PENDING, POLICIES, validate
+    pending = data.get("pending", False)
+    policies = PENDING if pending else POLICIES
+    if pending:
+        hashes = data["sha256"]
+        if (set(hashes) != set(PENDING) or len(set(hashes.values())) != 2
+                or any(not re.fullmatch("[0-9a-f]{64}", v) for v in hashes.values())):
+            raise ValueError("invalid pending probe binaries")
     repeats = data["repeats"]
     if (data["rows"] != 4096 or data["seed"] != 4711 or data["reserve_wal"] is not True
             or type(data["reverse"]) is not bool or type(repeats) is not int
-            or repeats <= 0 or repeats % len(POLICIES)
+            or repeats <= 0 or repeats % len(policies) or type(pending) is not bool
             or not data["filesystem"] or not data["platform"]):
         raise ValueError("invalid stream settings")
     cases = [(r["width"], r["limit"], r["rounds"], r["idle_us"]) for r in data["samples"]]
@@ -258,7 +265,7 @@ def stream_studies(data, path, label, revision):
     for (width, limit, rounds, idle), case in zip(cases, data["samples"]):
         ops = width * rounds
         samples = case["samples"]
-        if set(samples) != set(POLICIES):
+        if set(samples) != set(policies):
             raise ValueError("missing pipeline policy")
         series = {}
         for name, runs in samples.items():
@@ -273,12 +280,13 @@ def stream_studies(data, path, label, revision):
                                 round_p99=summary([d[(99 * rounds - 1) // 100] for d in durations], repeats),
                                 submit=summary([sum(e[1] for e in r["events"]) for r in runs], repeats),
                                 bytes=summary([r["growth"] for r in runs], repeats))
-        title = f'{width:,} edits · Pipeline waits · {data["filesystem"]}'
+        mode = "Pending receipts" if pending else "Pipeline waits"
+        title = f'{width:,} edits · {mode} · {data["filesystem"]}'
         yield dict(kind="Writes", title=title + (f' · {idle:,} µs idle' if idle else ''),
                    detail=f'{rounds} rounds · {limit:,} slots · individual receipts',
                    label=label, revision=revision, file=path.name, rows=data["rows"], ops=ops,
                    repeats=repeats, env=[data["platform"], None, None],
-                   key=["Stream", width, limit, rounds, idle, data["filesystem"], data["platform"]],
+                   key=["Stream", width, limit, rounds, idle, data["filesystem"], data["platform"], mode],
                    series=series)
 
 

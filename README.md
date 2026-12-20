@@ -98,10 +98,10 @@ bounds, delta record layout, recovery decisions, key versions,
 read interval merging, signed counter arithmetic, point index offsets,
 adaptive wait budgets, repack sizes, compact column offsets, leaf
 directory distances, rank table capacity, WAL record offsets, inline
-header bounds, publication ordering and queue ticket arithmetic.
-Twenty-three deliberately broken variants must fail verification.
-The proofs cover specific
-properties. They do not establish correctness of the entire engine.
+header bounds, publication ordering, queue ticket arithmetic and WAL
+reservation boundaries. Twenty-four deliberately broken variants must
+fail verification. The proofs cover specific properties. They do not
+establish correctness of the entire engine.
 
 The [compatibility goal](GOAL.md) requires every declared case to match
 SQLite. The latest run passed **71/71** against SQLite 3.54.1. Twelve probes
@@ -115,6 +115,13 @@ Download the [offline dashboard](results/dashboard.html) and open the
 file in a browser to compare throughput, write latency and group sizes
 across runs. The [benchmark index](results/README.md) includes the
 commands for adding local measurements.
+
+QD04 writers can [reserve WAL space](docs/cli.md#optional-qd04-space-reservation)
+in **1 MiB** chunks with `--wal-delta --reserve-wal` or
+`Writer::reserve_wal()`. The option is off by default. It can use extra
+disk space for short sessions. The [reservation study](results/reservations.md)
+compares direct, queued and pipelined writers with the option on and
+off, alongside SQLite and Turso controls.
 
 The [group size study](results/chunks.md) measures how long ready
 transactions wait for one shared sync. With 131,072 random increments

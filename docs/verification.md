@@ -88,7 +88,7 @@ mark table is borrowed between transactions and must be clean again
 before the next edit. These are runtime checks. The layout proofs do
 not establish reference lifetimes or concurrent publication safety.
 
-The [proof test](../check_proof.py) checks twenty-three deliberately broken builds.
+The [proof test](../check_proof.py) checks twenty-four deliberately broken builds.
 Rattle must reject a split that drops an entry, an overflow check that
 ignores an earlier maximum, a merge that omits the left prefix offset and
 a recovery decision that accepts an unvalidated previous group. It must
@@ -234,6 +234,22 @@ separately in both the latest and the older slot. It checks the
 snapshot selected on reopen, measures a full 4 KiB replacement of the
 invalid slot and compares the result with an undamaged retry byte for
 byte. The proof does not establish filesystem persistence.
+
+The twenty-fourth mutant reserves another extent on an exact fit.
+For a buffered write of 1 to 32 frames starting at a valid file block,
+`reserve_start` returns a position exactly when the write crosses the
+previous exclusive boundary. The position is the larger of the start
+block and the previous boundary. The new 256-block extent covers the
+end of the write. The proof concerns block arithmetic. It does not
+guarantee that the filesystem grants the request, releases blocks
+on close or persists a transaction.
+
+[Reservation checks](../check_reserve.py) exercise checkpoint replacement,
+writer exclusion and competing clients. The optional strace run injects
+allocation failures, including an I/O error after 256 frames of an
+unpublished group have been written. It checks the earlier snapshot
+and byte-identical retry. The engine uses Rattle's standard library
+Linux system call with no additional foreign axiom.
 
 [Inline recovery tests](../check.py) cut a header write at each byte of
 a short publication and simulate short writes to either slot. They check

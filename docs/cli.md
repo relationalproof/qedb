@@ -146,6 +146,49 @@ In [pipelined sessions](sessions.md#pipelined-writes), consecutive updates
 to one key can use a single record for the final value of that run.
 The Rattle `delta_offset` contract checks every record boundary.
 
+### Optional QD04 space reservation
+
+For a writer that appends many QD04 update records, add `--reserve-wal`
+to a writable `--db FILE --wal-delta` command. This also works with
+`--serve`. The option is off by default and applies to that open writer
+only. A read-only open still takes just `--wal-delta --read-only`.
+
+```sh
+dir=$(mktemp -d)
+./bazel-bin/qedb --db "$dir/log" --wal-delta --reserve-wal <<'SQL'
+BEGIN;
+CREATE TABLE kv(id INTEGER PRIMARY KEY, value INTEGER NOT NULL);
+INSERT INTO kv VALUES(7, 40);
+COMMIT;
+UPDATE kv SET value=value+2 WHERE id=7;
+SQL
+echo 'SELECT value FROM kv WHERE id=7;' | ./bazel-bin/qedb --db "$dir/log" --wal-delta --read-only
+./bazel-bin/qedb --db "$dir/log" --wal-delta --checkpoint </dev/null
+```
+
+The second command prints `42`. Before writing a delta buffer that
+extends beyond the space reserved by this writer, QEDB requests
+another 1 MiB using Linux `fallocate` with `FALLOC_FL_KEEP_SIZE`.
+Full page images, header writes and checkpoint files request no
+space ahead. The setting leaves the log format, logical file length,
+checkpoint trigger and sync policy unchanged. On reopen the first
+request starts at the next delta write, even when the previous writer
+left space allocated beyond EOF.
+
+Budget for unused space on each file. A short session can reserve
+almost 1 MiB more than it writes. Closing a writer can leave those
+blocks allocated. Check `du` as well as the logical length. A successful
+checkpoint or repack replaces the inode with a compact file. Open
+descriptors to the old inode can delay reclamation. The filesystem
+can also retain data in snapshots.
+
+When preallocation is unsupported, denied or too large for the
+available space, the writer disables the hint and attempts the normal
+write. A smaller write can still fail. Allocation I/O errors, failed
+writes and failed syncs follow the normal failure path. Reopen and
+check committed state before retrying. See the [writer measurements](../results/reservations.md)
+for the costs in three submission modes.
+
 ### Variable-width WAL records
 
 Use `--db FILE --wal-packed` on a **new file** to select experimental

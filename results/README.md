@@ -32,6 +32,11 @@ Commit the samples, manifest and refreshed dashboard together.
 
 ## Studies
 
+The [QD04 reservation study](reservations.md) measures the shipping
+writer with and without the 1 MiB option. Under **Writes**, select
+**ready updates per round** and **QD04 reservation**. Compare each
+reserved path with its direct, queued or pipelined counterpart.
+
 The [group size study](chunks.md) fixes the number of increments
 and varies the number of transactions sharing each sync. In **Writes**,
 choose **QD04 group size** for throughput and group latency, or

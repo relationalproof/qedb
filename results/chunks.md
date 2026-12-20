@@ -4,8 +4,8 @@ For an application that already has many increments ready, sharing
 a sync across more transactions had a larger effect than preallocating
 space. Wider groups also delayed the first result. QEDB keeps the
 [existing group API](../docs/embedded.md#publishing-ready-transactions-together)
-and ordinary append. Bounded reservation is available in the Linux
-benchmark only.
+and ordinary append. The [current writer](reservations.md) offers 1 MiB reservations
+as an option. The measurements below use the earlier prototype.
 
 ## What the production writer does
 
@@ -153,8 +153,8 @@ width does not eliminate differences in load across widths or runs.
 
 ## Verification and failure handling
 
-The probe uses a temporary Rattle build with a conditional verdict
-that assumes the libc entry point `qedb_embed::disk::fallocate`. The
+The [original probe](https://github.com/relationalproof/qedb/blob/7f5952f/chunk_bench.py) used a temporary Rattle build with a conditional verdict
+that assumed the libc entry point `qedb_embed::disk::fallocate`. The
 benchmark and operating system are outside the proof. Production
 targets have no new foreign dependency. Each timed run must complete
 every reservation and produce the expected number of writes, bytes,
@@ -181,7 +181,9 @@ unknown.
 
 Run from the repository root on x86-64 Linux with the Rattle toolchain,
 the SQL benchmark prerequisites and strace with syscall injection.
-Use a filesystem supporting keep-size reservations. To repeat the
+Use a filesystem supporting keep-size reservations. Use revision
+`7f5952f` for the original libc probe. The current harness instruments
+the production Rattle syscall path. To repeat the
 trials, use the same binary and fresh output paths.
 
 ```bash

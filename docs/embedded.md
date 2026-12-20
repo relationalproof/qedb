@@ -221,6 +221,28 @@ EOF_WRITER
 See [the write benchmark](../results/embedded-writes.md) for WAL growth,
 throughput and the cost of maintaining a dense index.
 
+### Reserving space for QD04 updates
+
+```rust
+use qedb_embed::{DbResult, Edit, Format, Writer};
+
+fn write_with_reservation(path: &str) -> DbResult<()> {
+    let mut db = Writer::open(path, Format::Delta)?;
+    db.reserve_wal()?;
+    db.write(&[Edit::Replace(7, 40)])?;
+    db.write(&[Edit::Increment(7, 2)])
+}
+```
+
+`Writer::reserve_wal()` enables a best-effort [1 MiB reservation](cli.md#optional-qd04-space-reservation)
+for delta buffers. Call it on a QD04 writer before handing it to a
+grouped or pipelined worker. Calling it twice preserves the boundary.
+Other formats return an error. Enabling the option performs no I/O.
+The first delta flush makes the allocation request. A successful
+return from `reserve_wal()` therefore cannot guarantee space for the
+next write. The writer example also accepts `delta --reserve-wal`
+and `delta --compact --reserve-wal`.
+
 ## Publishing ready transactions together
 
 Use `Writer::write_group(&[&[Edit]])` when one caller already has

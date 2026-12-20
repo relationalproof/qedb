@@ -17,7 +17,7 @@ from frame_io import inline_sizes
 from reader_bench import instrument_sync
 
 
-def instrument(folder, data_sync=False, *, grouped=False):
+def prepare_probe(folder, data_sync=False, *, grouped=False):
     package, patch = instrument_sync(folder)
     if data_sync:
         # Change only the measured publication barrier in the temporary
@@ -75,6 +75,15 @@ fn main() {""")
             eprintln!("{}", ns);
         }
         %s""" % (measured, "" if grouped else "elapsed"))
+    return package, patch
+
+
+def instrument(folder, data_sync=False, *, grouped=False):
+    package, _ = prepare_probe(folder, data_sync, grouped=grouped)
+    return build_probe(package)
+
+
+def build_probe(package):
     subprocess.run(["./build.sh", f"//{package}/embedded:write_bench"], cwd=BASE, check=True)
     return BASE / "bazel-bin" / package / "embedded/write_bench"
 

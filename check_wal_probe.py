@@ -26,6 +26,23 @@ from producer_frames import BLOCK, frame_counts
 from wal_probe import counters
 
 
+def check_probe_sources():
+    # Build the same temporary source layout used by the inline and group
+    # timers, without submitting another Bazel job from the unit tests.
+    for grouped in (False, True):
+        for data_sync in (False, True):
+            with tempfile.TemporaryDirectory(dir=inline_probe.BUILD) as tmp:
+                folder = Path(tmp)
+                package, _ = inline_probe.prepare_probe(folder, data_sync, grouped=grouped)
+                assert package == folder.relative_to(inline_probe.BASE)
+                code = (folder / "embedded/src/write_bench.rt").read_text()
+                assert code.count("samples.push(db.take_sync())") == 1
+                assert ("assert!(db.view().is_err())" in code) == grouped
+                disk = (folder / "src/disk.rt").read_text()
+                assert disk.count("self.file.sync_data()") == int(data_sync)
+                assert disk.count("self.sync_ns = probe.elapsed()") == 1
+
+
 def check_probe_rebuild():
     with tempfile.TemporaryDirectory() as tmp:
         folder = Path(tmp)
@@ -653,6 +670,7 @@ def main():
     full_pipeline_handoffs()
     check_bursts()
     compare_barriers()
+    check_probe_sources()
     check_probe_rebuild()
     check_publications()
     check_barrier_dashboard()

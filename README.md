@@ -439,3 +439,7 @@ and Turso handled 9,863 and 9,655 increments/s respectively.
 The [benchmark index](results/README.md) also covers prepared statements,
 range sums, WAL replay, checkpoint costs and separate upstream Turso runs.
 Every study includes its workload and reproduction commands.
+
+## License
+
+QEDB is licensed under the [Apache License, Version 2.0](LICENSE).
